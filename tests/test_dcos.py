@@ -1230,6 +1230,41 @@ def test_palette_mouse(t):
     t.see("the folder above; ~ goes home")
 
 
+def test_width_is_kept(t):
+    settings(t, "# mine\nhidden = yes\nsplit = 30\n")
+    path = t.home + "/.config/dcos/config"
+    border = lambda: t.screen().split("\n")[2].index("\u2502")
+    def saved(n):
+        with open(path) as f:
+            return f.read() == f"# mine\nhidden = yes\nsplit = {n}\n"
+    t.start()
+    assert border() == 36 and saved(30)
+    t.type("\x1b[<0;37;9M\x1b[<32;50;9M\x1b[<32;61;9M\x1b[<0;61;9m")
+    t.wait(lambda: border() == 60, "not moved")
+    t.wait(lambda: saved(50), "the mouse: not saved")
+    t.keys("C-Space", "<")
+    t.keys("Escape")
+    t.wait(lambda: saved(47), "the keys: not saved")
+    t.keys("C-Space", ">")              # at once before the end
+    time.sleep(0.1)
+    t.keys("Escape")
+    time.sleep(0.1)
+    t.keys("q")
+    t.see("code 0 done")
+    assert saved(50)
+    t.tmux("kill-server")
+    t.file(".config/dcos/layouts/x", f"folder = {t.dir}\nsplit = 20\n", t.home)
+    t.start(boot=False)
+    t.see("programs ready")
+    assert border() == 60
+    t.type(":")
+    t.wait(lambda: re.search(r"x +layout", t.screen()), "no layout")
+    t.keys("Enter")
+    t.wait(lambda: border() == 24, "not the width of the layout")
+    time.sleep(0.8)
+    assert saved(50)                    # a layout does not change it
+
+
 def test_close_with_the_mouse(t):
     with_top(t)
     x, y = at(t, "\u00d7")

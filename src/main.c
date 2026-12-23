@@ -31,7 +31,7 @@
 #include "song.h"
 #include "term.h"
 
-#define VERSION "0.4.1"
+#define VERSION "0.4.2"
 
 static const char usage[] =
     "dcos " VERSION " - files and the dc programs side by side in a Linux terminal\n\n"
@@ -62,6 +62,7 @@ static int npanes, cur;
 static bool in_program;    /* the keys go to the program */
 static bool zoom, prefixed, running = true, dirty = true;
 static int split = 40;     /* width of the files, per cent */
+static uint64_t split_save_at; /* it was changed, and is saved then; or 0 */
 /* Two programs can be seen, one above the other. The keys go to panes[cur],
  * which is always one of the two. Without stacked only slot[0] is in use. */
 static bool stacked;
@@ -1761,11 +1762,29 @@ static void move_lower_border(int by)
     fit_panes();
 }
 
-static void move_border(int by)
+/* The width that the user chose is kept. Moving the border changes it many times
+ * in a row, so it is saved a moment later. */
+static void set_split(int to)
 {
-    split = iclamp(split + by, 15, 80);
+    to = iclamp(to, 15, 80);
+    if (to != split)
+        split_save_at = now_ms() + 500;
+    split = to;
     fit_panes();
 }
+
+static void save_split(void)
+{
+    char v[16];
+    if (!split_save_at)
+        return;
+    split_save_at = 0;
+    snprintf(v, sizeof v, "%d", split);
+    if (dk_set(own_config, "split", v) != 0)
+        complain("The width was not saved: %s", strerror(errno));
+}
+
+static void move_border(int by) { set_split(split + by); }
 
 static void scroll_back(int by)
 {
@@ -2167,6 +2186,7 @@ static void open_layout(const char *name)
         return;
     }
     snprintf(layout_name, sizeof layout_name, "%s", name);
+    save_split(); /* that of the layout is only for now */
     split = l.split;
     upper = l.upper;
     stacked = zoom = false;
@@ -2485,8 +2505,7 @@ static void mouse(const Event *ev)
     }
     if (dragging) {
         if (ev->act == MA_MOVE) {
-            split = iclamp((ev->x * 100 + W - 1) / W, 15, 80);
-            fit_panes();
+            set_split((ev->x * 100 + W - 1) / W);
         }
         return;
     }
@@ -2993,6 +3012,10 @@ int main(int argc, char **argv)
             wait = (int)(load_at - t);
         if (songs && (wait < 0 || t + (uint64_t)wait > song_at))
             wait = (int)(song_at - t);
+        if (split_save_at && t >= split_save_at)
+            save_split();
+        if (split_save_at && (wait < 0 || t + (uint64_t)wait > split_save_at))
+            wait = (int)(split_save_at - t);
         int look = panes_wait(t);
         if (look >= 0 && (wait < 0 || wait > look))
             wait = look;
@@ -3040,6 +3063,7 @@ int main(int argc, char **argv)
         session_remove();
         close(listener);
     }
+    save_split();
     job_stop();
     job_wait();
     while (npanes)

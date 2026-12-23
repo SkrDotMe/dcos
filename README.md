@@ -216,7 +216,7 @@ not rely on that lock alone.
 ```ini
 theme = nord          # only for dcos; leave it out to follow the shared theme
 prefix = ctrl-space   # or ctrl-a and so on, or f1 to f12
-split = 40            # width of the files, per cent (15-80)
+split = 40            # width of the files, per cent (15-80); moving the border sets it
 hidden = no           # yes shows hidden files from the start
 load = yes            # no hides the load of the machine
 song = yes            # no hides the song that dcamp plays
