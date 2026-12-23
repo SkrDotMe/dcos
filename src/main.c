@@ -31,7 +31,7 @@
 #include "song.h"
 #include "term.h"
 
-#define VERSION "0.4.0"
+#define VERSION "0.4.1"
 
 static const char usage[] =
     "dcos " VERSION " - files and the dc programs side by side in a Linux terminal\n\n"
@@ -996,17 +996,24 @@ static void draw_preview(Span s)
         scr_text(s.x + 1, 1 + i, s.w - 1, scr_style(preview.dim ? DK_DIM : DK_TEXT, DK_BG, 0), preview.line[i]);
 }
 
-/* Draws the tabs, or with find_x >= 0 tells which of them is there. */
-static int tabs(Span s, int find_x)
+static const char *cross(void) { return ascii_only ? "x" : "\u00d7"; }
+
+/* Draws the tabs, or with find_x >= 0 tells which of them is there, and whether
+ * it is the cross that closes it. */
+static int tabs(Span s, int find_x, bool *on_cross)
 {
     static const char *const notes[] = {"", " bell", " ready", " quiet", " ended"};
     int x = s.x;
     for (int i = 0; i < npanes; i++) {
         char t[64];
         snprintf(t, sizeof t, " %d %s%s ", i + 1, panes[i]->name, panes[i]->told ? " ended" : notes[panes[i]->note]);
-        int w = (int)strlen(t);
-        if (find_x >= x && find_x < x + w)
+        if (i == cur)
+            snprintf(t + strlen(t), sizeof t - strlen(t), "%s ", cross());
+        int w = scr_width(t);
+        if (find_x >= x && find_x < x + w) {
+            *on_cross = i == cur && find_x >= x + w - 3;
             return i;
+        }
         if (find_x < 0) {
             Style st = i == cur ? in_program ? scr_selected() : scr_style(DK_BRIGHT, DK_PANEL, VA_BOLD)
                        : panes[i]->note ? scr_style(DK_WARN, DK_PANEL, VA_BOLD)
@@ -1028,6 +1035,8 @@ static void draw_cells(const Pane *p, Area a)
     }
 }
 
+static int lower_cross; /* where the one on the name of the lower program begins */
+
 static void draw_program(Pane *p)
 {
     Area a = area(p);
@@ -1039,7 +1048,8 @@ static void draw_program(Pane *p)
     if (p == slot[1] && both()) {
         char t[64];
         scr_fill(a.x, a.y - 1, a.w, 1, scr_style(DK_TEXT, DK_PANEL, 0));
-        snprintf(t, sizeof t, " %d %s%s ", index_of(p) + 1, p->name, p->told ? " ended" : "");
+        snprintf(t, sizeof t, " %d %s%s %s ", index_of(p) + 1, p->name, p->told ? " ended" : "", cross());
+        lower_cross = a.x + scr_width(t) - 3;
         scr_text(a.x, a.y - 1, a.w, p != pane() ? scr_style(DK_DIM, DK_PANEL, 0)
                  : in_program ? scr_selected() : scr_style(DK_BRIGHT, DK_PANEL, VA_BOLD), t);
     }
@@ -1057,7 +1067,7 @@ static void draw_program(Pane *p)
 static void draw_programs(Span s)
 {
     scr_fill(s.x, 0, s.w, 1, scr_style(DK_TEXT, DK_PANEL, 0));
-    tabs(s, -1);
+    tabs(s, -1, NULL);
     if (both())
         draw_program(slot[slot[0] == pane()]);
     draw_program(pane());
@@ -1316,6 +1326,8 @@ static int draw_song(int y, int x, int most)
     return w + sign + 2;
 }
 
+static int answers_x; /* where "y yes  n no" is, for the mouse */
+
 static void draw_status(void)
 {
     static const Hint in_files[] = {{"Enter", "open"}, {"Space", "mark"}, {"c", "copy"}, {"x", "cut"}, {"v", "paste"},
@@ -1337,6 +1349,7 @@ static void draw_status(void)
     }
     if (mode == M_CONFIRM) {
         int x = 1 + scr_text(1, y, width - 14, scr_style(DK_WARN, DK_PANEL, VA_BOLD), prompt.label) + 2;
+        answers_x = x;
         draw_hints(x, y, width - x, (Hint[]){{"y", "yes"}, {"n", "no"}}, 2);
         return;
     }
@@ -1688,7 +1701,7 @@ static void ask_close(void)
 {
     if (!pane())
         return;
-    if (pane()->told)
+    if (pane()->told || strcmp(pane()->name, "dcsaver") == 0) /* it has nothing to lose */
         close_current();
     else
         confirm(close_current, "Close %s? What is not saved may be lost", pane()->name);
@@ -2433,12 +2446,26 @@ static void box_mouse(const Event *ev)
     }
 }
 
+/* A click ends dcsaver as a key does. Esc does not open it when it is locked. */
+static void end_dcsaver(Pane *p) { pane_send(p, "\x1b", 1); }
+
 static void mouse(const Event *ev)
 {
     static enum { NOT, SIDE, HEIGHT } dragging;
     static const Pane *held; /* a button was pressed on it */
-    if (saver || W < MIN_W || H < MIN_H || mode == M_PROMPT || mode == M_CONFIRM)
+    if (saver) {
+        if (ev->act == MA_DOWN)
+            end_dcsaver(saver);
         return;
+    }
+    if (W < MIN_W || H < MIN_H || mode == M_PROMPT)
+        return;
+    if (mode == M_CONFIRM) {
+        int x = ev->x - answers_x;
+        if (ev->act == MA_DOWN && ev->y == H - 1 && x >= 0 && x < 11 && x != 5 && x != 6)
+            key(&(Event){.type = EV_KEY, .key = x < 5 ? 'y' : 'n'});
+        return;
+    }
     if (mode != M_MAIN) {
         box_mouse(ev);
         return;
@@ -2490,8 +2517,9 @@ static void mouse(const Event *ev)
     if (!p || ev->y > rows())
         return;
     if (ev->y == 0) {
-        int t = ev->act == MA_DOWN ? tabs(s, ev->x) : -1;
-        if (t >= 0 && ev->btn == 2) {
+        bool on_cross = false;
+        int t = ev->act == MA_DOWN ? tabs(s, ev->x, &on_cross) : -1;
+        if (t >= 0 && (ev->btn == 2 || (ev->btn == 1 && on_cross))) {
             show_pane(t);
             ask_close();
         } else if (t >= 0) {
@@ -2501,6 +2529,11 @@ static void mouse(const Event *ev)
     }
     if (both()) {
         if (ev->act == MA_DOWN && ev->y == area(slot[1]).y - 1) {
+            if (ev->btn == 1 && ev->x >= lower_cross && ev->x < lower_cross + 3) {
+                show_pane(index_of(slot[1]));
+                ask_close();
+                return;
+            }
             dragging = HEIGHT;
             return;
         }
@@ -2515,6 +2548,10 @@ static void mouse(const Event *ev)
         held = NULL;
     if (ev->act == MA_DOWN && (!in_program || p != pane()))
         show_pane(index_of(p));
+    else if (ev->act == MA_DOWN && strcmp(p->name, "dcsaver") == 0 && !p->told) {
+        end_dcsaver(p);
+        return;
+    }
     char b[32];
     Area a = area(p);
     int n = vt_mouse(p->vt, ev->act, ev->btn, ev->wheel, ev->mods, iclamp(ev->x - a.x, 0, a.w - 1),

@@ -1230,6 +1230,54 @@ def test_palette_mouse(t):
     t.see("the folder above; ~ goes home")
 
 
+def test_close_with_the_mouse(t):
+    with_top(t)
+    x, y = at(t, "\u00d7")
+    click(t, x, y)
+    t.see("Close dctop?")
+    x, y = at(t, "n no")
+    click(t, x + 2, y)
+    t.gone("Close dctop?")
+    t.see("1 dctop")
+    t.keys("C-Space", "s")
+    t.see("2 shell")
+    t.see("\u2502$")
+    line = next(i for i, l in enumerate(t.screen().split("\n")) if i and " 2 shell \u00d7" in l)
+    x = t.screen().split("\n")[line].index("\u00d7")
+    click(t, 60, 4)                     # the upper one has the keys
+    click(t, x, line)
+    t.see("Close shell?")
+    x, y = at(t, "y yes")
+    click(t, x, y)
+    t.gone("2 shell")
+    t.see("1 dctop \u00d7")
+
+
+def test_click_ends_dcsaver(t):
+    t.program("dcsaver", SAVER)
+    t.start()
+    t.type(":")
+    t.type("screensaver now")
+    t.keys("Enter")
+    t.see("stars")
+    t.type("\x1b[<35;30;9M")            # a movement does not
+    time.sleep(0.4)
+    assert "stars" in t.screen()
+    click(t, 30, 8)
+    t.gone("stars")
+    t.see("Enter open")
+    for closing in ("click", "cross"):  # and in a tab
+        t.type("a")
+        t.see("Type to search")
+        t.type("dcsaver")
+        t.keys("Enter")
+        t.see("1 dcsaver \u00d7")
+        t.see("stars")
+        click(t, *((70, 10) if closing == "click" else at(t, "\u00d7")))
+        t.gone("1 dcsaver")
+        t.see("Enter open")
+
+
 def test_mouse(t):
     t.file("a.json", "{}")
     t.file("b.json", "{}")

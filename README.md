@@ -120,7 +120,8 @@ Every key goes to the program, except `Ctrl+Space`. After it:
 | `Ctrl+Space` | send `Ctrl+Space` to the program (dc96 opens its Start menu with it) |
 
 The mouse works too: click a file, double-click to open it, click a tab, drag the
-borders. The mouse goes to a program that uses it. To select text with the terminal,
+borders. The `×` on the tab closes the program, and so does the middle button on any tab;
+`yes` and `no` can be clicked. A click ends dcsaver. The mouse goes to a program that uses it. To select text with the terminal,
 hold `Shift`.
 
 In a window narrower than 80 columns one side is shown at a time, without the load.
@@ -205,7 +206,7 @@ If dcamp is playing, the song is on the last line too.
 
 `:` and *Screensaver now* starts dcsaver in the whole window. *Screensaver after 10
 minutes* starts it when no key has been pressed; it is off until you turn it on. Any key
-ends it, and `L` in dcsaver locks it. Leaving dcos ends it, also when it is locked, so do
+or a click ends it, and `L` in dcsaver locks it. Leaving dcos ends it, also when it is locked, so do
 not rely on that lock alone.
 
 ## Settings
