@@ -42,7 +42,8 @@ class T:
         os.mkdir(self.bin)
         self.sock = "dcos-" + os.path.basename(self.home)
         self.env = {"HOME": self.home, "PATH": self.bin + ":/usr/bin:/bin", "TERM": "xterm-256color",
-                    "SHELL": "/bin/sh", "PS1": "$ ", "LANG": "C.UTF-8", "ASAN_OPTIONS": "detect_leaks=0"}
+                    "SHELL": "/bin/sh", "PS1": "$ ", "LANG": "C.UTF-8", "ASAN_OPTIONS": "detect_leaks=0",
+                    "DCOS_TMPDIR": self.home}
         for p in ("dcedit", "dcjson", "dctop"):
             self.program(p)
 
@@ -113,8 +114,27 @@ class T:
     def names(self):
         return sorted(os.listdir(self.dir))
 
+    def sessions(self):
+        """The background processes of this test's dcos."""
+        found = []
+        for p in filter(str.isdigit, os.listdir("/proc")):
+            try:
+                with open(f"/proc/{p}/environ", "rb") as f:
+                    mine = f"HOME={self.home}\0".encode() in f.read()
+                if mine and os.readlink(f"/proc/{p}/exe") == DCOS and os.getsid(int(p)) == int(p):
+                    found.append(int(p))
+            except OSError:
+                pass
+        return found
+
     def close(self):
         self.tmux("kill-server")
+        for p in self.sessions():
+            os.kill(p, signal.SIGTERM)
+        end = time.time() + 5
+        while self.sessions() and time.time() < end:
+            time.sleep(0.03)
+        assert not self.sessions(), "a session does not end"
         try:
             with open(self.home + "/err", errors="replace") as f:
                 err = f.read()
@@ -122,6 +142,143 @@ class T:
             err = ""
         shutil.rmtree(self.home, ignore_errors=True)
         assert "Sanitizer" not in err and "runtime error" not in err, err
+
+
+def with_top(t, **a):
+    t.start(**a)
+    t.type("a")
+    t.see("Type to search")
+    t.type("dctop")
+    t.keys("Enter")
+    t.see("dctop <>")
+
+
+def test_detach(t):
+    with_top(t)
+    t.type("k")
+    t.see("key k")
+    first = t.sessions()
+    t.keys("C-Space")
+    t.see("d detach")
+    t.type("d")
+    t.see("[detached: dcos comes back to it]")
+    t.see("code 0 done")
+    assert "dctop" not in t.screen() and len(first) == 1 and t.sessions() == first
+    t.tmux("kill-server")
+    t.start(w=100, h=24, boot=False)    # another size
+    t.see("key k")
+    t.see("size 22 ")
+    t.type("j")
+    t.see("key j")
+    t.keys("C-Space", ":")
+    t.type("detach")
+    t.see("leave everything")
+    t.keys("Enter")
+    t.see("code 0 done")
+    t.tmux("kill-server")
+    os.mkdir(t.dir + "/sub")
+    t.start("sub", boot=False)          # to a folder
+    t.see("~/work/sub")
+    t.see("1 dctop")
+    t.keys("q")
+    t.see("close dctop?")
+    t.type("y")
+    t.see("code 0 done")
+    t.wait(lambda: not t.sessions(), "the session goes on")
+    assert not os.path.exists(f"{t.home}/dcos-{os.getuid()}/session")
+
+
+def test_lost_terminal(t):
+    with_top(t)
+    t.tmux("kill-server")
+    time.sleep(0.5)
+    assert len(t.sessions()) == 1
+    t.start(boot=False)
+    t.see("dctop <>")
+    t.type("q")
+    t.gone("1 dctop")
+    t.tmux("kill-server")               # nothing runs: nothing is left
+    t.wait(lambda: not t.sessions(), "the session goes on")
+
+
+def test_client_killed(t):
+    with_top(t)
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        pid = t.tmux("list-panes", "-F", "#{pane_pid}").strip()
+        with open(f"/proc/{pid}/task/{pid}/children") as f:
+            os.kill(int(f.read().split()[0]), sig)
+        t.see("done")
+        assert "dctop" not in t.screen() and len(t.sessions()) == 1, t.screen()
+        t.tmux("kill-server")
+        t.start(boot=False)
+        t.see("dctop <>")
+
+
+def test_moves_to_another_terminal(t):
+    with_top(t)
+    t.tmux("new-window", "-d", "-t", "t:9", f"cd {t.dir}; {DCOS} 2>>{t.home}/err; exec sleep 60")
+    t.see("[dcos was opened in another terminal]")
+    t.see("code 0 done")
+    t.tmux("select-window", "-t", "t:9")
+    t.see("dctop <>")
+    assert len(t.sessions()) == 1
+
+
+def test_new_beside_a_session(t):
+    with_top(t)
+    t.tmux("new-window", "-t", "t:9", f"cd {t.dir}; {DCOS} --new 2>>{t.home}/err; echo code $?; exec sleep 60")
+    t.see("programs ready")
+    assert "1 dctop" not in t.screen()
+    t.type(":")
+    t.see(" Find ")
+    t.type("detach")
+    t.keys("Enter")
+    t.see("another session is running")
+    t.keys("q")
+    t.see("code 0")
+    t.tmux("select-window", "-t", "t:9")
+    assert len(t.sessions()) == 1
+
+
+def test_no_session_inside_itself(t):
+    t.env["DCOS"] = "1"
+    t.start()
+    assert not t.sessions()
+    t.keys("C-p")
+    t.type("detach")
+    t.keys("Enter")
+    t.see("runs inside another")
+    t.keys("q")
+    t.see("code 0 done")
+
+
+def test_unsafe_socket_folder(t):
+    os.mkdir(f"{t.home}/dcos-{os.getuid()}", 0o755)
+    os.chmod(f"{t.home}/dcos-{os.getuid()}", 0o755)
+    t.start()                           # works, but cannot be left
+    assert not t.sessions()
+    t.keys("C-p")
+    t.type("detach")
+    t.keys("Enter")
+    t.see("is not a private folder")
+
+
+def test_job_goes_on_detached(t):
+    t.file("a", "a")
+    with_top(t)
+    t.keys("C-Space", "Tab")
+    t.see("Enter open")
+    t.type("$")
+    t.see("2 shell")
+    t.type(f"sleep 1; echo late > {t.dir}/late")
+    t.keys("Enter")
+    t.keys("C-Space", "d")
+    t.see("code 0 done")
+    t.wait(lambda: "late" in t.names(), "the shell stopped")
+    t.tmux("kill-server")
+    t.start(boot=False)
+    t.see("late")
+    t.see("2 shell")
 
 
 def test_check_at_start(t):
@@ -492,12 +649,158 @@ def test_signal_restores_the_terminal(t):
     t.start()
     t.type("$")
     t.see("1 shell")
-    pid = t.tmux("list-panes", "-F", "#{pane_pid}").strip()
-    child = subprocess.run(["pgrep", "-P", pid], text=True, capture_output=True).stdout.split()[0]
-    inner = subprocess.run(["pgrep", "-P", child], text=True, capture_output=True).stdout.split()
-    os.kill(int(child), signal.SIGTERM)
+    child, = t.sessions()
+    inner = subprocess.run(["pgrep", "-P", str(child)], text=True, capture_output=True).stdout.split()
+    assert inner
+    os.kill(child, signal.SIGTERM)
     t.see("code 0 done")
     t.wait(lambda: not any(os.path.exists(f"/proc/{p}") for p in inner), "the shell was left behind")
+
+
+def test_load(t):
+    t.start()
+    t.wait(lambda: re.search(r"CPU +\d+%  MEM +\d+% *$", t.screen().rstrip()), "no load")
+    t.type("$")
+    t.see("Ctrl+Space dcos")
+    assert "MEM" in t.screen()
+    t.keys("C-Space")
+    t.type(":")
+    t.see(" Find ")
+    t.type("load")
+    t.see("Show or hide the load")
+    t.keys("Enter")
+    t.see("The load is hidden")
+    assert "MEM" not in t.screen()
+    with open(t.home + "/.config/dcos/config") as f:
+        assert f.read() == "load = no\n"
+    t.keys("C-Space", "q")
+    t.see("Quit, and close")
+    t.type("y")
+    t.see("code 0 done")
+    t.tmux("kill-server")
+    t.start(boot=False)
+    t.see("programs ready")
+    time.sleep(0.7)
+    assert "MEM" not in t.screen()
+
+
+def test_no_load_in_narrow_window(t):
+    t.start(w=70)
+    time.sleep(0.7)
+    assert "MEM" not in t.screen()
+
+
+def test_palette_files(t):
+    t.file("one/two/three/station.json", "{}")
+    t.file("one/other.txt")
+    t.file(".git/station.old")
+    os.symlink("..", t.dir + "/one/loop")
+    t.start()
+    t.type(":")
+    t.see("6 files")             # not what is hidden, nor through the link
+    t.type("station")
+    t.see("one/two/three/station.json")
+    assert "station.old" not in t.screen()
+    t.keys("Tab")
+    t.see("~/work/one/two/three")
+    t.gone(" Find ")
+    t.see("1 of 1")
+    t.keys("BSpace", "BSpace", "BSpace")
+    t.see("~/work ")
+    t.keys("C-p")
+    t.see(" Find ")
+    t.type("sttnjsn")            # only some of the letters
+    t.see("one/two/three/station.json")
+    t.keys("Enter")
+    t.see(f"dcjson <{t.dir}/one/two/three/station.json>")
+    t.keys("C-Space", "Tab")
+    t.type(":")
+    t.type("two/ three")
+    t.see("one/two/three/ ")
+    t.type("zzz")
+    t.see("Nothing matches")
+    t.keys("Escape")
+    t.gone(" Find ")
+    t.see("~/work ")
+
+
+def test_palette_actions_and_programs(t):
+    t.file("a", "a")
+    t.start()
+    t.type(":")
+    t.see("New folder")
+    assert "Close the program" not in t.screen()
+    t.type("dctop")
+    t.see("Processes, with a memory")
+    t.keys("Enter")
+    t.see("dctop <>")
+    t.keys("C-Space")
+    t.type(":")
+    t.see("tab 1")
+    t.type("trash")
+    t.see("Move to the trash")
+    t.keys("Enter")
+    t.see("Moved to the trash: 1 item")
+    assert t.names() == []
+    t.type(":")
+    t.type("close the")
+    t.see("Close the program")
+    t.keys("Enter")
+    t.see("Close dctop?")
+    t.type("y")
+    t.gone("1 dctop")
+    t.type(":")
+    t.type("new fold")
+    t.see("New folder")
+    t.keys("Enter")
+    t.see("New folder:")
+    t.type("ö")
+    t.keys("Enter")
+    t.wait(lambda: t.names() == ["ö"], "no folder")
+
+
+def test_palette_when_a_program_ends(t):
+    t.program("dcmon", "#!/bin/sh\n[ \"$1\" ] && exit\nprintf '\\033[?1049hshort'; sleep 1; printf '\\033[?1049l'\n")
+    t.start()
+    t.type(":")
+    t.type("dcmon")
+    t.keys("Enter")
+    t.see("short")
+    t.keys("C-Space")
+    t.type(":")
+    t.see("tab 1")
+    t.gone("tab 1")
+    t.see(" Find ")
+    t.keys("Escape")
+    t.see("Enter open")
+
+
+def test_palette_in_a_big_tree(t):
+    for i in range(300):
+        os.makedirs(f"{t.dir}/d{i}")
+        for k in range(200):
+            open(f"{t.dir}/d{i}/file{k}", "w").close()
+    t.start()
+    t.type(":")
+    t.type("d299/file199")
+    t.see("50000 files, not all")
+    t.keys("C-u")
+    t.type("d99 file4")          # whole words go first
+    t.wait(lambda: re.search(r"files, not all.*\n.*\n.*│ d99/file4 ", t.screen()), "not the first")
+    t.keys("Escape")
+    t.gone(" Find ")
+
+
+def test_palette_mouse(t):
+    t.start()
+    t.type(":")
+    t.type("help")
+    t.see("Help  ")
+    rows = t.screen().split("\n")
+    y = next(i for i, l in enumerate(rows) if "Help  " in l)
+    x = rows[y].index("Help")
+    t.type(f"\x1b[<0;{x + 1};{y + 1}M\x1b[<0;{x + 1};{y + 1}m")
+    t.see("the folder above; ~ goes home")
 
 
 def test_mouse(t):

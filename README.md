@@ -9,13 +9,19 @@ right, in one Linux terminal. Written in plain C with nothing but libc.
   music in dcamp, captures in dcprobe, and any other text in dcedit.
 - **Up to nine programs at once**, as tabs. They go on running while you look at
   something else.
+- **One search for everything:** `:` finds actions, programs, open tabs and the files
+  in this folder and below it.
+- **The load of the machine** on the last line, whatever program is open.
+- **Leave and come back:** `Ctrl+Space` `d` leaves everything running, and `dcos` comes
+  back to it, also after a lost SSH connection.
 - **A check at the start** tells which dc programs are installed. It is shown the
   first time and when something has changed.
 - **Careful with files:** nothing is written over, deleting means the trash, and
   `u` takes back the last 20 changes.
 - **The themes of [dckit](../dckit)**, shared with the other dc programs. Programs
   that use the 16 basic colors get those of the theme too.
-- **Light:** it does nothing at all while nothing happens, and uses about 2 MB.
+- **Light:** it uses about 2 MB, and while nothing happens it only looks at the load
+  every two seconds. With `load = no` it does nothing at all.
 
 dcos is a good file manager without any of the other programs as well: text then
 opens in `$VISUAL`, `$EDITOR` or the editor that is found.
@@ -25,6 +31,10 @@ opens in `$VISUAL`, `$EDITOR` or the editor that is found.
 A JSON file open in dcjson, with two files marked on the left. The theme is nord.
 
 ![A JSON file in dcjson beside the list of files](screenshots/json.png)
+
+Finding something by a part of its name.
+
+![Actions, programs and files that match the letters la](screenshots/find.png)
 
 Choosing a theme. dcedit and a shell are open as tabs.
 
@@ -53,6 +63,7 @@ architecture. The other dc programs are looked for in `$PATH`.
 ```sh
 dcos              # this folder
 dcos ~/projects   # another one
+dcos --new        # not the session that is running already
 dcos --list       # which programs there are
 ```
 
@@ -69,6 +80,7 @@ dcos --list       # which programs there are
 | `n`, `R` | new folder, rename |
 | `e`, `o` | edit as text, open with another program |
 | `/` `.` `s` | filter, hidden files, order |
+| `:`, `Ctrl+P` | find an action, a program or a file |
 | `$` | a shell in this folder |
 | `a`, `t`, `?`, `q` | programs, theme, help, quit |
 | `Tab` | to the program |
@@ -84,18 +96,54 @@ Every key goes to the program, except `Ctrl+Space`. After it:
 |---|---|
 | `Tab` | to the files, and back |
 | `z` | the program in the whole window, and back |
+| `:` | find an action, a program or a file |
 | `a`, `$` | start another program, a shell |
 | `1`-`9`, `n`, `p` | choose a program, the next, the previous |
 | `<` `>` | move the border |
 | `PgUp` `PgDn` | read what has scrolled away in a shell; also `Shift+PgUp` |
 | `x`, `q` | close the program, quit |
+| `d` | detach: leave everything running |
 | `Ctrl+Space` | send `Ctrl+Space` to the program (dc96 opens its Start menu with it) |
 
 The mouse works too: click a file, double-click to open it, click a tab, drag the
 border. The mouse goes to a program that uses it. To select text with the terminal,
 hold `Shift`.
 
-In a window narrower than 80 columns one side is shown at a time.
+In a window narrower than 80 columns one side is shown at a time, without the load.
+
+### Leaving and coming back
+
+`Ctrl+Space` `d` detaches: the terminal is free again, and the programs, copying and
+undo go on in the background. The next `dcos` shows them again, in a terminal of any
+size and colors. `dcos folder` also goes to that folder.
+
+The same happens when the window is closed or the connection is lost. If no program
+was running then, dcos just ends.
+
+There is one session for a user, shown in one terminal at a time: opening it in another
+one moves it there. `dcos --new` starts a separate dcos instead, which cannot be
+detached. A dcos inside dcos cannot be either.
+
+Programs that run already do not hear of a new SSH agent or display; the ones that are
+started after coming back do.
+
+### Finding
+
+`:` opens a list of everything that can be done, and typing makes it shorter. Every
+word has to match, in any order: `plan docs` finds `docs/plan.md`. Some of the letters
+are enough too, so `lntrn` finds `lantern.c`, but better matches go first.
+
+`Enter` does the action, starts the program or opens the file. `Tab` shows the file in
+its folder instead. Hidden files are found when they are shown in the list. Links are
+not followed, other disks are left out, and in a very large folder the 50,000 nearest
+files are found.
+
+### The load
+
+`CPU` is the use of all processors together, so 100% means that every one of them is
+busy. `MEM` is the memory in use, without the caches that the system gives up when needed.
+The numbers turn yellow at 80% and red at 95%. Hide them with `:` and
+*Show or hide the load*.
 
 ## Settings
 
@@ -106,6 +154,7 @@ theme = nord          # only for dcos; leave it out to follow the shared theme
 prefix = ctrl-space   # or ctrl-a and so on, or f1 to f12
 split = 40            # width of the files, per cent (15-80)
 hidden = no           # yes shows hidden files from the start
+load = yes            # no hides the load of the machine
 ```
 
 `theme`, `background`, `color`, `mouse` and `ascii` in the shared
@@ -131,8 +180,9 @@ as its last argument.
 
 ## Good to know
 
-- **Programs end with dcos.** Over SSH, run dcos inside tmux if the programs must
-  survive a lost connection.
+- **Quitting ends the programs**, and so does turning the machine off. Some systems
+  also end them at logout (`KillUserProcesses` of systemd). WSL may stop the whole
+  Linux when no window is open, and a detached session with it.
 - Copies get their names when they are complete, so a stopped or failed copy leaves
   nothing behind. If the name is taken, the new one becomes `name (2)`.
 - Sockets, pipes and devices are not copied, and neither is a folder with one in it.
@@ -150,9 +200,12 @@ as its last argument.
 | `src/main.c` | layout, keys, mouse, dialogs |
 | `src/apps.c` | the programs: finding, versions, which one opens a file |
 | `src/files.c` | the list of files |
+| `src/find.c` | the files below a folder, and matching |
+| `src/load.c` | the load of the machine |
 | `src/jobs.c` | copying, moving, trash and undo, in a process of their own |
 | `src/pane.c` | a program on a pseudo-terminal |
 | `src/vt.c` | the terminal emulator, from dc96 |
+| `src/session.c` | the background process and its connection to a terminal |
 | `src/term.c` | keys, mouse and output of the real terminal, from dc96 |
 | `src/screen.c` | drawing, colors, sending only what changed |
 | `src/dckit.h` | themes and settings common to the dc programs (a copy) |

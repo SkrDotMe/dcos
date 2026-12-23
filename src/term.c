@@ -14,7 +14,12 @@
 static struct termios saved_tio;
 static volatile sig_atomic_t active, got_winch, got_quit, got_child;
 static int wake_fd[2] = {-1, -1};
-static bool mouse_on = true;
+
+/* The terminal that is in use, or -1. It can change while dcos runs. */
+static int in_fd = -1, out_fd = -1;
+static int terminal_no; /* how many there have been */
+static char *queue;     /* bytes that the terminal has not taken yet */
+static size_t queued, queue_cap;
 
 /* input bytes that are not decoded yet */
 static char *in;
@@ -36,31 +41,70 @@ static const char mouse_seq[] = "\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1006h";
 static const char off_seq[] =
     "\x1b[?2004l\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[?7h\x1b[0m\x1b[2J\x1b[?25h\x1b[?1049l";
 
-void term_write(const char *s, size_t n)
+static void flush_queue(void)
 {
-    while (n) {
-        ssize_t w = write(STDOUT_FILENO, s, n);
-        if (w > 0) {
-            s += w;
-            n -= (size_t)w;
-        } else if (w < 0 && errno == EAGAIN) {
-            struct pollfd p = {STDOUT_FILENO, POLLOUT, 0};
-            poll(&p, 1, 1000);
-        } else if (w < 0 && errno != EINTR) {
-            return;
-        }
+    size_t at = 0;
+    while (at < queued) {
+        ssize_t w = write(out_fd, queue + at, queued - at);
+        if (w > 0)
+            at += (size_t)w;
+        else if (w < 0 && errno == EAGAIN)
+            break;
+        else if (w == 0 || errno != EINTR)
+            at = queued; /* it is gone, which reading will tell */
     }
+    queued -= at;
+    memmove(queue, queue + at, queued);
 }
 
-/* Also called from signal handlers: only async-signal-safe calls here. */
-void term_shutdown(void)
+/* Never waits: a terminal behind a dead connection must not stop the programs. */
+void term_write(const char *s, size_t n)
+{
+    if (out_fd < 0 || queued + n > 1 << 23)
+        return;
+    if (queued + n > queue_cap)
+        queue = xrealloc(queue, queue_cap = (queued + n) * 2);
+    memcpy(queue + queued, s, n);
+    queued += n;
+    flush_queue();
+}
+
+bool term_pending(void) { return queued > 0; }
+bool term_attached(void) { return out_fd >= 0; }
+
+void term_reset_screen(int fd)
+{
+    ssize_t r = write(fd, off_seq, sizeof off_seq - 1);
+    (void)r;
+}
+
+/* For signal handlers and exit(): only async-signal-safe calls here. */
+static void restore(void)
 {
     if (!active)
         return;
     active = 0;
-    ssize_t r = write(STDOUT_FILENO, off_seq, sizeof off_seq - 1);
-    (void)r;
-    tcsetattr(STDIN_FILENO, TCSAFLUSH, &saved_tio);
+    term_reset_screen(out_fd);
+    tcsetattr(in_fd, TCSANOW, &saved_tio);
+}
+
+void term_detach(void)
+{
+    if (out_fd < 0)
+        return;
+    uint64_t end = now_ms() + 300;
+    while (queued && now_ms() < end) { /* a part of a sequence would swallow the next */
+        struct pollfd p = {out_fd, POLLOUT, 0};
+        if (poll(&p, 1, (int)(end - now_ms())) > 0 && p.revents & (POLLHUP | POLLERR))
+            break;
+        flush_queue();
+    }
+    restore();
+    tcflush(in_fd, TCIFLUSH); /* not for the shell: answers and mouse movements */
+    close(in_fd);
+    close(out_fd);
+    in_fd = out_fd = -1;
+    queued = in_len = 0;
 }
 
 static void wake(void)
@@ -74,7 +118,7 @@ static void wake(void)
 static void on_winch(int sig) { (void)sig; got_winch = 1; wake(); }
 static void on_child(int sig) { (void)sig; got_child = 1; wake(); }
 static void on_quit(int sig) { (void)sig; got_quit = 1; wake(); }
-static void on_crash(int sig) { term_shutdown(); raise(sig); } /* SA_RESETHAND: default action */
+static void on_crash(int sig) { restore(); raise(sig); } /* SA_RESETHAND: default action */
 
 static void hook(int sig, void (*fn)(int), int flags)
 {
@@ -86,19 +130,52 @@ static void hook(int sig, void (*fn)(int), int flags)
     sigaction(sig, &sa, NULL);
 }
 
-bool term_init(void)
+bool term_init(bool background)
 {
-    if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO)) {
-        fputs("dcos: needs an interactive terminal\n", stderr);
+    if (pipe2(wake_fd, O_NONBLOCK | O_CLOEXEC) != 0)
         return false;
-    }
-    if (tcgetattr(STDIN_FILENO, &saved_tio) != 0 || pipe(wake_fd) != 0) {
-        perror("dcos");
+    hook(SIGWINCH, on_winch, SA_RESTART);
+    hook(SIGCHLD, on_child, SA_RESTART | SA_NOCLDSTOP);
+    hook(SIGTERM, on_quit, 0);
+    hook(SIGHUP, background ? SIG_IGN : on_quit, 0);
+    hook(SIGINT, background ? SIG_IGN : on_quit, 0);
+    hook(SIGPIPE, SIG_IGN, 0);
+    static const int fatal[] = {SIGSEGV, SIGABRT, SIGBUS, SIGFPE, SIGILL};
+    for (int i = 0; i < LEN(fatal); i++)
+        hook(fatal[i], on_crash, (int)SA_RESETHAND);
+    atexit(restore);
+    return true;
+}
+
+/* The same terminal opened again, so that not waiting for it concerns only dcos
+ * and not the shell. If that cannot be, the old one will do. */
+static int open_again(int fd)
+{
+    char path[40];
+    unsigned a = 0, b = 1;
+    snprintf(path, sizeof path, "/proc/self/fd/%d", fd);
+    int n = open(path, O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
+    /* /dev/tty means another terminal to another process: compare the devices. */
+    if (n >= 0 && ioctl(fd, TIOCGDEV, &a) == 0 && ioctl(n, TIOCGDEV, &b) == 0 && a == b)
+        return n;
+    if (n >= 0)
+        close(n);
+    return fcntl(fd, F_DUPFD_CLOEXEC, 3);
+}
+
+bool term_attach(int from, int to, bool mouse)
+{
+    if (!isatty(from) || !isatty(to) || tcgetattr(from, &saved_tio) != 0)
         return false;
-    }
-    for (int i = 0; i < 2; i++) {
-        fcntl(wake_fd[i], F_SETFL, O_NONBLOCK);
-        fcntl(wake_fd[i], F_SETFD, FD_CLOEXEC);
+    in_fd = open_again(from);
+    out_fd = open_again(to);
+    if (in_fd < 0 || out_fd < 0) {
+        if (in_fd >= 0)
+            close(in_fd);
+        if (out_fd >= 0)
+            close(out_fd);
+        in_fd = out_fd = -1;
+        return false;
     }
     struct termios t = saved_tio;
     t.c_iflag &= ~(tcflag_t)(BRKINT | ICRNL | INPCK | ISTRIP | IXON | INLCR | IGNCR);
@@ -107,31 +184,22 @@ bool term_init(void)
     t.c_lflag &= ~(tcflag_t)(ECHO | ICANON | IEXTEN | ISIG);
     t.c_cc[VMIN] = 0;
     t.c_cc[VTIME] = 0;
+    queued = in_len = 0;
+    terminal_no++;
     active = 1;
-    hook(SIGWINCH, on_winch, SA_RESTART);
-    hook(SIGCHLD, on_child, SA_RESTART | SA_NOCLDSTOP);
-    hook(SIGTERM, on_quit, 0);
-    hook(SIGHUP, on_quit, 0);
-    hook(SIGINT, on_quit, 0);
-    hook(SIGPIPE, SIG_IGN, 0);
-    static const int fatal[] = {SIGSEGV, SIGABRT, SIGBUS, SIGFPE, SIGILL};
-    for (int i = 0; i < LEN(fatal); i++)
-        hook(fatal[i], on_crash, (int)SA_RESETHAND);
-    atexit(term_shutdown);
-    tcsetattr(STDIN_FILENO, TCSAFLUSH, &t);
+    tcsetattr(in_fd, TCSAFLUSH, &t);
     term_write(on_seq, sizeof on_seq - 1);
-    if (mouse_on)
+    if (mouse)
         term_write(mouse_seq, sizeof mouse_seq - 1);
-
     return true;
 }
 
-void term_mouse(bool on) { mouse_on = on; }
+void term_resized(void) { got_winch = 1; }
 
 void term_size(int *w, int *h)
 {
     struct winsize ws;
-    if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == 0 && ws.ws_col && ws.ws_row) {
+    if (ioctl(out_fd, TIOCGWINSZ, &ws) == 0 && ws.ws_col && ws.ws_row) {
         *w = ws.ws_col;
         *h = ws.ws_row;
     } else {
@@ -443,13 +511,14 @@ bool term_poll(Event *ev, int timeout)
         }
         if (partial) /* decides whether Esc was a key or the start of a sequence */
             wait = 30;
-        struct pollfd p[2 + LEN(watches)] = {{STDIN_FILENO, POLLIN, 0}, {wake_fd[0], POLLIN, 0}};
+        struct pollfd p[3 + LEN(watches)] = {{in_fd, POLLIN, 0}, {wake_fd[0], POLLIN, 0}, {queued ? out_fd : -1, POLLOUT, 0}};
+        int terminal = terminal_no;
         Watch w[LEN(watches)];
         int nw = nwatch;
         memcpy(w, watches, sizeof w);
         for (int i = 0; i < nw; i++)
-            p[2 + i] = (struct pollfd){w[i].fd, POLLIN, 0};
-        int r = poll(p, (nfds_t)(2 + nw), wait);
+            p[3 + i] = (struct pollfd){w[i].fd, POLLIN, 0};
+        int r = poll(p, (nfds_t)(3 + nw), wait);
         if (r < 0) {
             if (errno != EINTR)
                 got_quit = 1;
@@ -464,7 +533,7 @@ bool term_poll(Event *ev, int timeout)
         }
         bool any = false; /* a callback may unwatch others: check each is still there */
         for (int i = 0; i < nw; i++)
-            if (p[2 + i].revents)
+            if (p[3 + i].revents)
                 for (int k = 0; k < nwatch; k++)
                     if (watches[k].fd == w[i].fd && watches[k].ctx == w[i].ctx) {
                         watches[k].ready(watches[k].ctx);
@@ -476,14 +545,23 @@ bool term_poll(Event *ev, int timeout)
             while (read(wake_fd[0], junk, sizeof junk) > 0)
                 ;
         }
+        if (in_fd < 0 || terminal != terminal_no)
+            return true; /* a callback has changed the terminal */
+        if (p[2].revents) {
+            flush_queue();
+            any |= !queued;
+        }
         if (p[0].revents) {
             if (in_len + 4096 > in_cap)
                 in = xrealloc(in, in_cap = (in_len + 4096) * 2);
-            ssize_t n = read(STDIN_FILENO, in + in_len, 4096);
-            if (n > 0)
+            ssize_t n = read(in_fd, in + in_len, 4096);
+            if (n > 0) {
                 in_len += (size_t)n;
-            else if (n == 0 || (errno != EINTR && errno != EAGAIN))
-                got_quit = 1; /* the terminal is gone */
+            } else if (p[0].revents & (POLLHUP | POLLERR | POLLNVAL)
+                       || (n < 0 && errno != EINTR && errno != EAGAIN)) {
+                ev->type = EV_GONE;
+                return true;
+            }
         }
         if (any && !(p[0].revents && in_len))
             return true;

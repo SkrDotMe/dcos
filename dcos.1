@@ -1,4 +1,4 @@
-.TH DCOS 1 "December 2026" "dcos 0.1.0"
+.TH DCOS 1 "December 2026" "dcos 0.3.0"
 .SH NAME
 dcos \- files and the dc programs side by side
 .SH SYNOPSIS
@@ -12,6 +12,13 @@ tabs.
 .PP
 At the first start, and when something has changed, dcos shows which of the dc
 programs are installed. Without a terminal as its output it only prints that list.
+.PP
+.B Ctrl+Space d
+detaches: the programs go on in the background, and the next
+.B dcos
+comes back to them. The same happens when the terminal is closed or the connection
+is lost, if programs are running. There is one session for a user, in one terminal
+at a time.
 .SH OPTIONS
 .TP
 .BR \-t ", " \-\-theme " \fINAME\fR"
@@ -24,6 +31,9 @@ The key that calls dcos from a program:
 .BR ctrl\-space " (the default), " ctrl\-a
 and so on, or
 .BR f1 " to " f12 .
+.TP
+.B \-\-new
+Start a separate dcos even if a session is running. It cannot be detached.
 .TP
 .B \-\-check
 Show the check even if nothing has changed.
@@ -43,14 +53,16 @@ Show the help or the version.
 .SH KEYS
 Press
 .B ?
-for all of them. In a program every key goes to the program, except
+for all of them, or
+.B :
+to find an action, a program or a file by a part of its name. In a program every key goes to the program, except
 .BR Ctrl+Space ,
 which is followed by a command:
-.BR Tab " to the files, " z " for the whole window, " a " for another program, " x " to close, " q " to quit."
+.BR Tab " to the files, " z " for the whole window, " a " for another program, " x " to close, " d " to detach, " q " to quit."
 .SH FILES
 .TP
 .I ~/.config/dcos/config
-.BR theme ", " prefix ", " split " (15\-80, per cent) and " hidden " (yes or no),"
+.BR theme ", " prefix ", " split " (15\-80, per cent), " hidden " and " load " (yes or no),"
 as
 .IR "key = value" .
 .TP
@@ -65,8 +77,14 @@ Settings shared by the dc programs.
 .TP
 .I ~/.cache/dcos/programs
 The programs that were found the last time.
+.TP
+.I /tmp/dcos\-UID/session
+The socket of the session.
 .SH ENVIRONMENT
 .BR PATH ", " SHELL ", " VISUAL ", " EDITOR ", " NO_COLOR .
+.TP
+.B DCOS_TMPDIR
+The folder for the socket instead of /tmp.
 .SH EXIT STATUS
 0, 1 if dcos could not start, 2 for a mistake on the command line.
 .SH SEE ALSO

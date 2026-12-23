@@ -12,7 +12,7 @@ enum { /* keys without a character live above the Unicode range */
     K_F1, K_F2, K_F3, K_F4, K_F5, K_F6, K_F7, K_F8, K_F9, K_F10, K_F11, K_F12
 };
 
-typedef enum { EV_NONE, EV_KEY, EV_MOUSE, EV_PASTE, EV_RESIZE, EV_QUIT } EventType;
+typedef enum { EV_NONE, EV_KEY, EV_MOUSE, EV_PASTE, EV_RESIZE, EV_GONE, EV_QUIT } EventType;
 typedef enum { MA_DOWN, MA_UP, MA_MOVE, MA_WHEEL } MouseAction;
 
 typedef struct Event {
@@ -27,9 +27,16 @@ typedef struct Event {
     size_t len;
 } Event;
 
-void term_mouse(bool on); /* before term_init */
-bool term_init(void);
-void term_shutdown(void);
+/* Signals. A background process does not end when a terminal does. */
+bool term_init(bool background);
+/* Takes a terminal into use, and gives it back as it was. In between there may be
+ * none: then nothing is read and what is written is thrown away. */
+bool term_attach(int from, int to, bool mouse);
+void term_detach(void);
+bool term_attached(void);
+bool term_pending(void); /* the terminal has not taken everything yet */
+void term_resized(void);
+void term_reset_screen(int fd);
 void term_size(int *w, int *h);
 void term_write(const char *s, size_t n);
 /* Waits up to timeout ms (-1 = forever). Returns false if nothing happened, and

@@ -126,24 +126,56 @@ static bool executable(const char *p)
     return stat(p, &st) == 0 && S_ISREG(st.st_mode) && access(p, X_OK) == 0;
 }
 
+/* The folders of $PATH, open during a search. In WSL many of them are on the
+ * Windows side, where walking the whole path for every program takes long. */
+static struct { int fd; char name[PATH_SIZE]; } *dirs;
+static int ndirs;
+
+static void open_dirs(void)
+{
+    const char *p = getenv("PATH");
+    if (!p || !*p)
+        p = "/usr/local/bin:/usr/bin:/bin";
+    for (;; p++) {
+        size_t n = strcspn(p, ":");
+        dirs = xrealloc(dirs, (size_t)(ndirs + 1) * sizeof *dirs);
+        /* An empty part would mean the current directory, which is not asked. */
+        if (n && *p == '/' && fmt(dirs[ndirs].name, sizeof dirs[ndirs].name, "%.*s", (int)n, p)) {
+            dirs[ndirs].fd = open(dirs[ndirs].name, O_PATH | O_DIRECTORY | O_CLOEXEC);
+            ndirs += dirs[ndirs].fd >= 0;
+        }
+        p += n;
+        if (!*p)
+            break;
+    }
+}
+
+static void close_dirs(void)
+{
+    for (int i = 0; i < ndirs; i++)
+        close(dirs[i].fd);
+    free(dirs);
+    dirs = NULL;
+    ndirs = 0;
+}
+
 bool in_path(const char *program, char *out, size_t size)
 {
     if (strchr(program, '/'))
         return executable(program) && fmt(out, size, "%s", program);
-    const char *p = getenv("PATH");
-    if (!p || !*p)
-        p = "/usr/local/bin:/usr/bin:/bin";
-    for (;;) {
-        size_t n = strcspn(p, ":");
-        /* An empty part would mean the current directory, which is not asked. */
-        if (n && *p == '/' && fmt(out, size, "%.*s/%s", (int)n, p, program) && executable(out))
-            return true;
-        if (!p[n])
-            break;
-        p += n + 1;
+    bool mine = !dirs, ok = false;
+    if (mine)
+        open_dirs();
+    for (int i = 0; i < ndirs && !ok; i++) {
+        struct stat st;
+        ok = fstatat(dirs[i].fd, program, &st, 0) == 0 && S_ISREG(st.st_mode)
+             && faccessat(dirs[i].fd, program, X_OK, 0) == 0 && path_join(out, size, dirs[i].name, program);
     }
-    out[0] = 0;
-    return false;
+    if (mine)
+        close_dirs();
+    if (!ok)
+        out[0] = 0;
+    return ok;
 }
 
 static void locate(App *a)
@@ -346,12 +378,14 @@ bool apps_load(void)
         snprintf(a->about, sizeof a->about, "%s", family[i].about);
     }
     read_user();
+    open_dirs();
     for (int i = 0; i < napps; i++) {
         locate(&apps[i]);
         /* With another command it is not our program, so it is not asked. */
         if (strcmp(apps[i].command, apps[i].name) != 0)
             apps[i].dc = false;
     }
+    close_dirs();
     return remember();
 }
 

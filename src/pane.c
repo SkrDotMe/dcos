@@ -104,6 +104,7 @@ static void child(const char *command, const char *file, const char *dir, const 
     setenv("TERM", "xterm-256color", 1);
     setenv("COLORTERM", "truecolor", 1);
     setenv("TERM_PROGRAM", "dcos", 1);
+    setenv("DCOS", "1", 1); /* so that a dcos in it knows */
     /* The terminal is dcos now, not the one that these tell about. */
     static const char *const outer[] = {"COLUMNS", "LINES", "TMUX", "TMUX_PANE", "STY", "WT_SESSION",
                                         "KITTY_WINDOW_ID", "VTE_VERSION", "TERM_PROGRAM_VERSION"};

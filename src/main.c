@@ -9,6 +9,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/inotify.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -19,12 +20,15 @@
 
 #include "apps.h"
 #include "files.h"
+#include "find.h"
 #include "jobs.h"
+#include "load.h"
 #include "pane.h"
 #include "screen.h"
+#include "session.h"
 #include "term.h"
 
-#define VERSION "0.1.0"
+#define VERSION "0.3.0"
 
 static const char usage[] =
     "dcos " VERSION " - files and the dc programs side by side in a Linux terminal\n\n"
@@ -32,18 +36,21 @@ static const char usage[] =
     "  -t, --theme NAME     color theme; --theme list shows them\n"
     "      --prefix KEY     the key that calls dcos from a program, such as ctrl-space,\n"
     "                       ctrl-a or f12 (default ctrl-space)\n"
+    "      --new            do not go back to the session that is running\n"
     "      --check          show the start-up check even if nothing has changed\n"
     "      --list           print which programs there are, and exit\n"
     "      --colors N       0, 16, 256 or 24bit; normally detected\n"
     "      --ascii          draw lines with ASCII characters\n"
     "  -h, --help           show this help\n"
     "  -V, --version        show the version\n\n"
+    "Without --new, dcos goes back to the session that was left with Ctrl+Space d,\n"
+    "and to the folder if one is given.\n\n"
     "Settings are in ~/.config/dcos/config and the shared ones in ~/.config/dc/config.\n"
     "Programs of your own are in ~/.config/dcos/apps. See man dcos.\n";
 
 enum { MAX_PANES = 9, WIDE = 80, MIN_W = 40, MIN_H = 10, UNDOS = 20 };
 
-typedef enum { M_MAIN, M_BOOT, M_APPS, M_THEMES, M_HELP, M_PROMPT, M_CONFIRM } Mode;
+typedef enum { M_MAIN, M_BOOT, M_APPS, M_THEMES, M_HELP, M_PALETTE, M_PROMPT, M_CONFIRM } Mode;
 
 static Files files;
 static Pane *panes[MAX_PANES];
@@ -57,6 +64,9 @@ static Mode mode;
 static int W, H;
 static char message[600];
 static bool message_bad;
+
+static bool show_load = true;
+static Load load = {-1, -1};
 
 static int theme_no, color_bits;
 static bool painted = true;
@@ -240,7 +250,7 @@ static void run_app(const App *a, const char *file)
 static void edit(const char *path)
 {
     static const char *const fallback[] = {"nano", "vim", "vi", "less"};
-    char found[PATH_SIZE];
+    char where[PATH_SIZE];
     App *a = app_named("dcedit");
     if (a && a->path[0]) {
         run_app(a, path);
@@ -250,7 +260,7 @@ static void edit(const char *path)
     if (!e || !*e)
         e = getenv("EDITOR");
     for (int i = 0; (!e || !*e) && i < LEN(fallback); i++)
-        if (in_path(fallback[i], found, sizeof found))
+        if (in_path(fallback[i], where, sizeof where))
             e = fallback[i];
     if (e && *e && strlen(e) < 500)
         run("editor", e, path);
@@ -258,22 +268,22 @@ static void edit(const char *path)
         complain("There is no text editor. Install dcedit or set $EDITOR");
 }
 
-static void open_current(void)
+static void open_path(const char *path)
 {
-    char path[PATH_SIZE];
-    Entry *e = files_current(&files);
-    if (!e)
-        return;
-    if (!current_path(path, sizeof path)) {
-        complain("The path is too long");
-    } else if (e->dir) {
+    const char *name = path_base(path);
+    struct stat st;
+    if (stat(path, &st) != 0) {
+        int e = errno;
+        if (lstat(path, &st) == 0 && S_ISLNK(st.st_mode))
+            complain("%s is a link to something that is not there", name);
+        else
+            complain("%s: %s", name, strerror(e));
+    } else if (S_ISDIR(st.st_mode)) {
         go(path, NULL);
-    } else if (e->broken) {
-        complain("%s is a link to something that is not there", e->name);
-    } else if (!S_ISREG(e->mode)) {
-        complain("%s is not a regular file", e->name);
+    } else if (!S_ISREG(st.st_mode)) {
+        complain("%s is not a regular file", name);
     } else if (access(path, R_OK) != 0) {
-        complain("%s: %s", e->name, strerror(errno));
+        complain("%s: %s", name, strerror(errno));
     } else {
         App *a = app_for(path);
         if (a)
@@ -281,9 +291,20 @@ static void open_current(void)
         else if (is_text(path))
             edit(path);
         else
-            complain("No program opens %s. Press o to choose one", e->name);
+            complain("No program opens %s. Press o to choose one", name);
     }
 }
+
+static void open_current(void)
+{
+    char path[PATH_SIZE];
+    if (current_path(path, sizeof path))
+        open_path(path);
+    else if (files.nv)
+        complain("The path is too long");
+}
+
+static void list_picks(void);
 
 static void drop_pane(int i)
 {
@@ -299,6 +320,8 @@ static void drop_pane(int i)
     fit_panes();
     dirty = true;
     stale = true; /* it may have changed something, and not every disk tells */
+    if (mode == M_PALETTE) /* the tabs have other numbers now */
+        list_picks();
 }
 
 static void look_after_panes(void)
@@ -854,16 +877,19 @@ static const Hint help[] = {
     {"e  o", "edit as text, open with another program"},
     {"/  .  s", "filter, hidden files, order"},
     {"$", "a shell in this folder"},
+    {":", "find an action, a program or a file; also Ctrl+P"},
     {"a  t  q", "programs, theme, quit"},
     {"Tab", "to the program"},
     {"", ""},
     {"", "PREFIX, and then"},
     {"Tab", "to the files, and back"},
     {"z", "the program in the whole window, and back"},
+    {":", "find an action, a program or a file"},
     {"a  $", "start another program, a shell"},
     {"1-9 n p", "choose a program, the next, the previous"},
     {"< >", "move the border"},
     {"PgUp PgDn", "read what has scrolled away in a shell"},
+    {"d", "detach: leave everything running; dcos comes back"},
     {"x  t  q", "close the program, theme, quit"},
 };
 static int help_top;
@@ -888,6 +914,52 @@ static void draw_help(void)
     }
 }
 
+/* The palette: one search for everything. */
+typedef enum { P_TAB, P_ACTION, P_APP, P_FILE } PickKind;
+typedef struct { PickKind kind; int ref, score; } Pick;
+
+static const struct {
+    const char *name, *key;
+    /* Whose key it is: IN_DCOS and IN_PROGRAM come after the prefix, and the
+     * latter needs a program. OWN has none. */
+    enum { IN_FILES, IN_DCOS, IN_PROGRAM, OWN } where;
+    int press;
+} actions[] = {
+    {"New folder", "n", IN_FILES, 'n'},
+    {"Rename", "R", IN_FILES, 'R'},
+    {"Copy", "c", IN_FILES, 'c'},
+    {"Cut", "x", IN_FILES, 'x'},
+    {"Paste", "v", IN_FILES, 'v'},
+    {"Move to the trash", "d", IN_FILES, 'd'},
+    {"Undo", "u", IN_FILES, 'u'},
+    {"Edit as text", "e", IN_FILES, 'e'},
+    {"Open with another program", "o", IN_FILES, 'o'},
+    {"Filter the list", "/", IN_FILES, '/'},
+    {"Show or hide hidden files", ".", IN_FILES, '.'},
+    {"Change the order", "s", IN_FILES, 's'},
+    {"Turn the marks around", "*", IN_FILES, '*'},
+    {"Read the folder again", "r", IN_FILES, 'r'},
+    {"Go home", "~", IN_FILES, '~'},
+    {"Go to the folder above", "Backspace", IN_FILES, K_BACKSPACE},
+    {"Shell in this folder", "$", IN_FILES, '$'},
+    {"Theme", "t", IN_FILES, 't'},
+    {"Show or hide the load", "", OWN, 0},
+    {"Help", "?", IN_FILES, '?'},
+    {"Detach: leave everything running", "d", IN_DCOS, 'd'},
+    {"Quit", "q", IN_FILES, 'q'},
+    {"Zoom the program", "z", IN_PROGRAM, 'z'},
+    {"Close the program", "x", IN_PROGRAM, 'x'},
+};
+
+static bool after_prefix(int i) { return actions[i].where == IN_DCOS || actions[i].where == IN_PROGRAM; }
+
+static Pick *picks;
+static int npicks;
+static uint64_t picked_at;  /* when the list was made */
+static bool finding;        /* folders are still being read */
+
+static void draw_palette(void);
+
 /* A question on the last line: a text, or yes and no. */
 static struct {
     char label[200], text[NAME_MAX + 1];
@@ -897,31 +969,52 @@ static struct {
 } prompt;
 static void (*confirmed)(void);
 
+static bool load_shown(void) { return show_load && W >= WIDE && term_attached(); }
+
+/* At the right end of the last line. Returns the columns it took. */
+static int draw_load(int y)
+{
+    char t[16];
+    int v[2] = {load.cpu, load.mem}, x = W - 20;
+    if (!load_shown())
+        return 0;
+    for (int i = 0; i < 2; i++, x += 10) {
+        scr_text(x, y, 3, scr_style(DK_DIM, DK_PANEL, 0), i ? "MEM" : "CPU");
+        if (v[i] < 0)
+            snprintf(t, sizeof t, "   -");
+        else
+            snprintf(t, sizeof t, "%3d%%", v[i]);
+        scr_text(x + 4, y, 4, scr_style(v[i] >= 95 ? DK_BAD : v[i] >= 80 ? DK_WARN : DK_TEXT, DK_PANEL, 0), t);
+    }
+    return 21;
+}
+
 static void draw_status(void)
 {
     static const Hint in_files[] = {{"Enter", "open"}, {"Space", "mark"}, {"c", "copy"}, {"x", "cut"}, {"v", "paste"},
-                                    {"d", "trash"}, {"u", "undo"}, {"a", "programs"}, {"?", "help"}, {"Tab", "program"}};
-    static const Hint after[] = {{"Tab", "files"}, {"z", "zoom"}, {"a", "programs"}, {"1-9", "choose"}, {"x", "close"},
-                                 {"<>", "border"}, {"?", "help"}, {"q", "quit"}, {"Esc", "back"}};
+                                    {"d", "trash"}, {"u", "undo"}, {":", "find"}, {"?", "help"}, {"a", "programs"}, {"Tab", "program"}};
+    static const Hint after[] = {{"Tab", "files"}, {"z", "zoom"}, {"a", "programs"}, {":", "find"}, {"1-9", "choose"}, {"x", "close"},
+                                 {"d", "detach"}, {"<>", "border"}, {"?", "help"}, {"q", "quit"}, {"Esc", "back"}};
     char t[300];
     int y = H - 1;
     scr_fill(0, y, W, 1, scr_style(DK_TEXT, DK_PANEL, 0));
+    int width = W - draw_load(y);
     if (mode == M_PROMPT) {
-        int x = 1 + scr_text(1, y, W / 2, scr_style(DK_ACCENT, DK_PANEL, VA_BOLD), prompt.label) + 1;
+        int x = 1 + scr_text(1, y, width / 2, scr_style(DK_ACCENT, DK_PANEL, VA_BOLD), prompt.label) + 1;
         char before[NAME_MAX + 1];
         snprintf(before, sizeof before, "%.*s", (int)prompt.at, prompt.text);
-        int bw = scr_tail(x, y, W - x - 10, scr_style(DK_TEXT, DK_PANEL, 0), before);
-        scr_text(x + bw, y, W - x - bw - 1, scr_style(DK_TEXT, DK_PANEL, 0), prompt.text + prompt.at);
+        int bw = scr_tail(x, y, width - x - 10, scr_style(DK_TEXT, DK_PANEL, 0), before);
+        scr_text(x + bw, y, width - x - bw - 1, scr_style(DK_TEXT, DK_PANEL, 0), prompt.text + prompt.at);
         scr_cursor(x + bw, y, true);
         return;
     }
     if (mode == M_CONFIRM) {
-        int x = 1 + scr_text(1, y, W - 14, scr_style(DK_WARN, DK_PANEL, VA_BOLD), prompt.label) + 2;
-        draw_hints(x, y, W - x, (Hint[]){{"y", "yes"}, {"n", "no"}}, 2);
+        int x = 1 + scr_text(1, y, width - 14, scr_style(DK_WARN, DK_PANEL, VA_BOLD), prompt.label) + 2;
+        draw_hints(x, y, width - x, (Hint[]){{"y", "yes"}, {"n", "no"}}, 2);
         return;
     }
     if (prefixed) {
-        draw_hints(1, y, W - 2, after, LEN(after));
+        draw_hints(1, y, width - 2, after, LEN(after));
         return;
     }
     const Job *j = job_running();
@@ -929,15 +1022,15 @@ static void draw_status(void)
         char size[16];
         size_text(size, j->bytes);
         snprintf(t, sizeof t, "Working: %d of %d, %s copied. Ctrl+C stops", j->done + j->failed, j->n, size);
-        scr_text(1, y, W - 2, scr_style(DK_WARN, DK_PANEL, VA_BOLD), t);
+        scr_text(1, y, width - 2, scr_style(DK_WARN, DK_PANEL, VA_BOLD), t);
         return;
     }
     if (message[0]) {
-        scr_text(1, y, W - 2, scr_style(message_bad ? DK_BAD : DK_GOOD, DK_PANEL, 0), message);
+        scr_text(1, y, width - 2, scr_style(message_bad ? DK_BAD : DK_GOOD, DK_PANEL, 0), message);
         return;
     }
     if (in_program) {
-        draw_hints(1, y, W - 2, (Hint[]){{prefix_name, "dcos"}}, 1);
+        draw_hints(1, y, width - 2, (Hint[]){{prefix_name, "dcos"}}, 1);
         return;
     }
     int marked = files_marked(&files);
@@ -946,8 +1039,8 @@ static void draw_status(void)
     else
         snprintf(t, sizeof t, "%d of %d", files.nv ? files.cur + 1 : 0, files.nv);
     int w = (int)strlen(t);
-    scr_text(W - w - 1, y, w, scr_style(marked ? DK_WARN : DK_DIM, DK_PANEL, 0), t);
-    draw_hints(1, y, W - w - 4, in_files, LEN(in_files) - !npanes);
+    scr_text(width - w - 1, y, w, scr_style(marked ? DK_WARN : DK_DIM, DK_PANEL, 0), t);
+    draw_hints(1, y, width - w - 4, in_files, LEN(in_files) - !npanes);
 }
 
 static void draw(void)
@@ -978,9 +1071,71 @@ static void draw(void)
     case M_APPS: draw_apps(false); break;
     case M_THEMES: draw_themes(); break;
     case M_HELP: draw_help(); break;
+    case M_PALETTE: draw_palette(); break;
     default: break;
     }
     scr_flush();
+}
+
+static const char *pick_name(const Pick *p, char *buf, size_t size)
+{
+    const App *a;
+    switch (p->kind) {
+    case P_TAB: return panes[p->ref]->name;
+    case P_ACTION: return actions[p->ref].name;
+    case P_FILE: return found[p->ref];
+    case P_APP: break;
+    }
+    a = &apps[p->ref];
+    snprintf(buf, size, "%s  %s", a->name, a->about);
+    return buf;
+}
+
+static void draw_palette(void)
+{
+    char b[160], t[64];
+    open_box(76, 20, "Find");
+    int x = box.x + 1, w = box.w - 2, y = box.y + 1;
+    scr_text(x + 1, y, 1, scr_style(DK_ACCENT, DK_PANEL, VA_BOLD), ":");
+    snprintf(b, sizeof b, "%.*s", (int)imin((int)prompt.at, 150), prompt.text);
+    int bw = scr_tail(x + 3, y, w - 24, scr_style(DK_TEXT, DK_PANEL, 0), prompt.at < 150 ? b : prompt.text);
+    scr_text(x + 3 + bw, y, w - 24 - bw, scr_style(DK_TEXT, DK_PANEL, 0), prompt.text + prompt.at);
+    scr_cursor(x + 3 + bw, y, true);
+    snprintf(t, sizeof t, "%d files%s", nfound, finding ? " ..." : nfound >= FIND_MAX ? ", not all" : "");
+    int tw = (int)strlen(t);
+    scr_text(x + w - tw - 1, y, tw, scr_style(DK_DIM, DK_PANEL, 0), t);
+
+    box.n = box.h - 6;
+    box.top = iclamp(iclamp(box.top, pick - box.n + 1, pick), 0, imax(npicks - box.n, 0));
+    if (!npicks)
+        scr_text(x + 1, y + 2, w - 2, scr_style(DK_DIM, DK_PANEL, 0), finding ? "Looking ..." : "Nothing matches");
+    for (int i = 0; i < box.n && box.top + i < npicks; i++) {
+        const Pick *p = &picks[box.top + i];
+        bool sel = box.top + i == pick;
+        const char *name = pick_name(p, b, sizeof b), *side = "file";
+        int fg = DK_TEXT;
+        switch (p->kind) {
+        case P_TAB: snprintf(t, sizeof t, "tab %d", p->ref + 1); side = t; fg = DK_GOOD; break;
+        case P_ACTION:
+            snprintf(t, sizeof t, "%s%s%s", after_prefix(p->ref) ? prefix_name : "", after_prefix(p->ref) ? " " : "",
+                     actions[p->ref].key);
+            side = t;
+            break;
+        case P_APP: side = "program"; fg = DK_ACCENT2; break;
+        case P_FILE:
+            if (name[strlen(name) - 1] == '/')
+                side = "folder", fg = DK_ACCENT;
+            break;
+        }
+        int row = y + 2 + i, sw = (int)strlen(side);
+        Style s = sel ? scr_selected() : scr_style(fg, DK_PANEL, 0);
+        if (sel)
+            scr_fill(x, row, w, 1, s);
+        scr_tail(x + 1, row, w - sw - 4, s, name);
+        scr_text(x + w - sw - 1, row, sw, sel ? s : scr_style(DK_DIM, DK_PANEL, 0), side);
+    }
+    draw_hints(x + 1, box.y + box.h - 2, w - 2, (Hint[]){{"Enter", "do or open"}, {"Tab", "show in the folder"},
+                                                         {"Esc", "back"}}, 3);
 }
 
 /* ---- questions --------------------------------------------------------- */
@@ -1234,6 +1389,9 @@ static void send_key(const Event *ev)
     pane_send(p, b, (size_t)n);
 }
 
+static void open_palette(void);
+static void detach(void);
+
 static void prefix_command(const Event *ev)
 {
     bool keep = false;
@@ -1251,6 +1409,7 @@ static void prefix_command(const Event *ev)
     case K_TAB: focus(!in_program); break;
     case 'z': toggle_zoom(); break;
     case 'a': open_apps(NULL); break;
+    case ':': open_palette(); break;
     case '$': open_shell(); break;
     case 'n': if (npanes) show_pane((cur + 1) % npanes); break;
     case 'p': if (npanes) show_pane((cur + npanes - 1) % npanes); break;
@@ -1259,6 +1418,7 @@ static void prefix_command(const Event *ev)
     case '>': case K_RIGHT: move_border(3); keep = true; break;
     case K_PGUP: scroll_back(rows() - 1); keep = true; break;
     case K_PGDN: scroll_back(1 - rows()); keep = true; break;
+    case 'd': detach(); break;
     case 't': open_themes(); break;
     case '?': help_top = 0; mode = M_HELP; break;
     case 'q': quit(); break;
@@ -1277,6 +1437,8 @@ static void files_key(const Event *ev)
                 job_stop();
             else
                 quit();
+        } else if (ev->key == 'p') {
+            open_palette();
         }
         return;
     }
@@ -1338,6 +1500,7 @@ static void files_key(const Event *ev)
             open_apps(path);
         break;
     case 'a': open_apps(NULL); break;
+    case ':': open_palette(); break;
     case '$': case '!': open_shell(); break;
     case 't': open_themes(); break;
     case '?': case K_F1: help_top = 0; mode = M_HELP; break;
@@ -1393,6 +1556,171 @@ static void keep_theme(void)
         complain("Theme %s, %s", dk_theme_get(theme_no)->name, how);
 }
 
+static int by_score(const void *a, const void *b)
+{
+    const Pick *x = a, *y = b;
+    return x->score != y->score ? y->score - x->score : x->kind != y->kind ? (int)x->kind - (int)y->kind
+                                                                          : x->ref - y->ref;
+}
+
+static bool runs_plain(const char *name)
+{
+    for (int i = 0; i < npanes; i++)
+        if (panes[i]->plain && !panes[i]->told && strcmp(panes[i]->name, name) == 0)
+            return true;
+    return false;
+}
+
+static void add_pick(PickKind kind, int ref, int extra)
+{
+    char b[160];
+    Pick p = {kind, ref, 0};
+    int s = match(prompt.text, pick_name(&p, b, sizeof b));
+    if (s < 0)
+        return;
+    p.score = prompt.text[0] ? s + extra : 0; /* without a text the order is that of the kinds */
+    picks[npicks++] = p;
+}
+
+static void list_picks(void)
+{
+    Pick was = npicks && pick ? picks[pick] : (Pick){P_FILE, -1, 0};
+    picks = xrealloc(picks, (size_t)(MAX_PANES + LEN(actions) + napps + nfound) * sizeof *picks);
+    npicks = 0;
+    for (int i = 0; i < npanes; i++)
+        add_pick(P_TAB, i, 120);
+    for (int i = 0; i < LEN(actions); i++)
+        if (actions[i].where != IN_PROGRAM || npanes)
+            add_pick(P_ACTION, i, 90);
+    for (int i = 0; i < napps; i++)
+        if (apps[i].path[0] && !runs_plain(apps[i].name))
+            add_pick(P_APP, i, 100);
+    for (int i = 0; i < nfound; i++)
+        add_pick(P_FILE, i, 0);
+    qsort(picks, (size_t)npicks, sizeof *picks, by_score);
+    /* The list grows while folders are read: stay on what was chosen. */
+    pick = 0;
+    for (int i = 0; was.ref >= 0 && i < npicks; i++)
+        if (picks[i].kind == was.kind && picks[i].ref == was.ref)
+            pick = i;
+    picked_at = now_ms();
+    dirty = true;
+}
+
+static void palette_changed(void)
+{
+    pick = box.top = 0;
+    list_picks();
+}
+
+static void open_palette(void)
+{
+    ask("", "", NULL, palette_changed);
+    mode = M_PALETTE;
+    find_start(files.dir, files.hidden);
+    finding = find_step(15);
+    npicks = 0;
+    palette_changed();
+}
+
+static void close_palette(void)
+{
+    mode = M_MAIN;
+    finding = false;
+    npicks = 0;
+    find_end();
+}
+
+/* Reads more folders, a little at a time. */
+static void palette_work(void)
+{
+    finding = find_step(8);
+    if (!finding || now_ms() - picked_at > 150)
+        list_picks();
+}
+
+static void toggle_load(void)
+{
+    show_load = !show_load;
+    if (dk_set(own_config, "load", show_load ? "yes" : "no") == 0)
+        say("The load is %s", show_load ? "shown" : "hidden");
+    else
+        complain("Not saved: %s", strerror(errno));
+}
+
+static void files_key(const Event *ev);
+
+static void do_pick(bool show)
+{
+    char path[PATH_SIZE], dir[PATH_SIZE];
+    if (!npicks)
+        return;
+    Pick p = picks[pick];
+    if (show && p.kind != P_FILE)
+        return;
+    bool ok = p.kind != P_FILE || path_join(path, sizeof path, files.dir, found[p.ref]);
+    close_palette();
+    if (!ok) {
+        complain("The path is too long");
+        return;
+    }
+    switch (p.kind) {
+    case P_TAB: show_pane(p.ref); break;
+    case P_APP: run_app(&apps[p.ref], NULL); break;
+    case P_ACTION: {
+        Event ev = {.type = EV_KEY, .key = actions[p.ref].press};
+        if (actions[p.ref].where == OWN) {
+            toggle_load();
+        } else if (after_prefix(p.ref)) {
+            prefix_command(&ev);
+        } else {
+            focus(false); /* where its question or result is seen */
+            files_key(&ev);
+        }
+        break;
+    }
+    case P_FILE: {
+        size_t n = strlen(path);
+        bool folder = path[n - 1] == '/';
+        if (folder)
+            path[n - 1] = 0;
+        if (show || folder)
+            focus(false);
+        if (!show) {
+            open_path(path);
+        } else {
+            snprintf(dir, sizeof dir, "%s", path);
+            if (parent(dir) && go(dir, NULL) && !files_select(&files, path_base(path))) {
+                files.filter[0] = 0; /* it was the same folder, with a filter */
+                files_arrange(&files);
+                files_select(&files, path_base(path));
+            }
+        }
+        break;
+    }
+    }
+}
+
+static void palette_key(const Event *ev)
+{
+    switch (ev->key) {
+    case K_ESC: close_palette(); return;
+    case K_ENTER: do_pick(false); return;
+    case K_TAB: do_pick(true); return;
+    case K_UP: pick--; break;
+    case K_DOWN: pick++; break;
+    case K_PGUP: pick -= box.n; break;
+    case K_PGDN: pick += box.n; break;
+    default:
+        if (ev->mods & MOD_CTRL && (ev->key == 'c' || ev->key == 'p'))
+            close_palette();
+        else
+            prompt_key(ev);
+        return;
+    }
+    pick = iclamp(pick, 0, imax(npicks - 1, 0));
+}
+
 static void themes_key(const Event *ev)
 {
     int n = dk_theme_count(), to = pick;
@@ -1416,6 +1744,7 @@ static void key(const Event *ev)
     case M_BOOT: mode = M_MAIN; return;
     case M_APPS: apps_key(ev); return;
     case M_THEMES: themes_key(ev); return;
+    case M_PALETTE: palette_key(ev); return;
     case M_PROMPT: prompt_key(ev); return;
     case M_CONFIRM:
         if (ev->key == 'y' || ev->key == 'Y') {
@@ -1459,7 +1788,16 @@ static void box_mouse(const Event *ev)
         key(&k);
     } else if (ev->act == MA_DOWN) {
         bool in = ev->x >= box.x && ev->x < box.x + box.w && ev->y >= box.y && ev->y < box.y + box.h;
-        int row = ev->y - box.y - (mode == M_APPS ? 3 : 1);
+        int row = ev->y - box.y - (mode == M_THEMES ? 1 : 3);
+        if (mode == M_PALETTE) {
+            if (!in) {
+                close_palette();
+            } else if (row >= 0 && row < box.n && box.top + row < npicks) {
+                pick = box.top + row;
+                do_pick(false);
+            }
+            return;
+        }
         if (mode == M_BOOT || mode == M_HELP || (!in && mode == M_APPS)) {
             mode = M_MAIN;
         } else if (!in) {
@@ -1553,7 +1891,7 @@ static void mouse(const Event *ev)
 
 static void pasted(const Event *ev)
 {
-    if (mode == M_PROMPT) {
+    if (mode == M_PROMPT || mode == M_PALETTE) {
         prompt_insert(ev->text, strcspn(ev->text, "\r\n"));
         if (prompt.changed)
             prompt.changed();
@@ -1563,6 +1901,107 @@ static void pasted(const Event *ev)
         pane_send(pane(), s, n);
         free(s);
     }
+}
+
+/* ---- the session ------------------------------------------------------- */
+
+static int listener = -1, client = -1; /* sockets; no listener: it ends with its terminal */
+static char no_session[300];           /* why there is no listener */
+
+static bool set_prefix(const char *s);
+
+/* The client says where its terminal is, and then only that something happened. */
+static void leave_client(char what)
+{
+    if (client < 0)
+        return;
+    term_unwatch(client);
+    term_detach();
+    session_say(client, what);
+    close(client);
+    client = -1;
+}
+
+static void detach(void)
+{
+    if (listener < 0)
+        complain("Cannot detach: %s", no_session);
+    else
+        leave_client(SAY_DETACHED);
+}
+
+/* The window was closed or the connection was lost. */
+static void lost_client(void)
+{
+    leave_client(SAY_DETACHED);
+    bool any = job_running() != NULL;
+    for (int i = 0; i < npanes; i++)
+        any |= !panes[i]->told;
+    if (!any)
+        running = false; /* there is nothing to come back to */
+}
+
+static void client_ready(void *ctx)
+{
+    char b[16];
+    (void)ctx;
+    ssize_t n = recv(client, b, sizeof b, MSG_DONTWAIT);
+    if (n < 0 && (errno == EAGAIN || errno == EINTR))
+        return;
+    if (n <= 0 || memchr(b, SAY_LOST, (size_t)n))
+        lost_client();
+    else
+        term_resized();
+}
+
+static void new_client(void *ctx)
+{
+    static Hello h;
+    int tty[2];
+    (void)ctx;
+    int fd = session_accept(listener, &h, tty);
+    if (fd < 0)
+        return;
+    bool again = W > 0;
+    leave_client(SAY_MOVED);
+    bool ok = term_attach(tty[0], tty[1], h.mouse);
+    close(tty[0]);
+    close(tty[1]);
+    if (!ok || !term_watch(fd, client_ready, NULL)) {
+        term_detach();
+        session_say(fd, SAY_REFUSED);
+        close(fd);
+        return;
+    }
+    client = fd;
+    session_say(fd, SAY_TAKEN);
+    for (int i = 0; i < ENV_KEPT; i++) { /* for the programs that are started from now on */
+        char *eq = strchr(h.env[i], '=');
+        if (eq) {
+            *eq = 0;
+            setenv(h.env[i], eq + 1, 1);
+        } else if (h.env[i][0]) {
+            unsetenv(h.env[i]);
+        }
+    }
+    color_bits = h.bits;
+    scr_ascii(h.ascii);
+    if (h.prefix[0])
+        set_prefix(h.prefix);
+    use_theme(h.theme[0] ? dk_theme_find(h.theme) : theme_no);
+    term_size(&W, &H);
+    fit_panes();
+    scr_redraw();
+    prefixed = false;
+    if (again && mode == M_MAIN) {
+        message[0] = 0;
+        if (apps_load() || h.check)
+            mode = M_BOOT; /* programs have come or gone meanwhile */
+        if (h.dir[0] && go(h.dir, NULL))
+            focus(false);
+        stale = true;
+    }
+    dirty = true;
 }
 
 /* ---- start ------------------------------------------------------------- */
@@ -1614,9 +2053,9 @@ static void list(void)
 int main(int argc, char **argv)
 {
     struct dk_config shared;
-    const char *folder = ".", *theme = NULL, *prefix = NULL, *settings_problem = NULL;
+    const char *folder = NULL, *theme = NULL, *prefix = NULL, *settings_problem = NULL;
     char value[200];
-    bool check = false, only_list = false;
+    bool check = false, only_list = false, fresh = false;
     int bits = -1, ascii = -1;
 
     dk_load(&shared);
@@ -1631,6 +2070,8 @@ int main(int argc, char **argv)
             return 0;
         } else if (!strcmp(a, "--check")) {
             check = true;
+        } else if (!strcmp(a, "--new")) {
+            fresh = true;
         } else if (!strcmp(a, "--list")) {
             only_list = true;
         } else if (!strcmp(a, "--ascii")) {
@@ -1678,24 +2119,101 @@ int main(int argc, char **argv)
     }
     if (dk_get(own_config, "hidden", value, sizeof value))
         files.hidden = !strcasecmp(value, "yes");
+    if (dk_get(own_config, "load", value, sizeof value))
+        show_load = strcasecmp(value, "no") != 0;
     color_bits = bits >= 0 ? bits : shared.color >= 0 ? shared.color : dk_color_bits();
     painted = shared.background != 0;
     scr_ascii(ascii == 1 || shared.ascii == 1);
-    term_mouse(shared.mouse != 0);
 
-    bool changed = apps_load();
     if (only_list || !isatty(STDOUT_FILENO)) {
+        apps_load();
         list();
         return 0;
     }
-    char *start_dir = realpath(folder, NULL);
+    if (!isatty(STDIN_FILENO)) {
+        fputs("dcos: needs an interactive terminal\n", stderr);
+        return 1;
+    }
+    char *start_dir = realpath(folder ? folder : ".", NULL);
+    static Hello hello;
+    hello_init(&hello);
+    hello.bits = color_bits;
+    hello.mouse = shared.mouse != 0;
+    hello.check = check;
+    hello.ascii = ascii == 1 || shared.ascii == 1;
+    if (theme)
+        snprintf(hello.theme, sizeof hello.theme, "%s", dk_theme_get(theme_no)->name);
+    if (prefix)
+        snprintf(hello.prefix, sizeof hello.prefix, "%s", prefix);
+    if (getenv("DCOS")) {
+        /* A session shown inside itself would draw itself for ever. */
+        snprintf(no_session, sizeof no_session, "this dcos runs inside another");
+    } else {
+        if (folder && !start_dir) {
+            fprintf(stderr, "dcos: %s: %s\n", folder, strerror(errno));
+            return 1;
+        }
+        if (folder)
+            fmt(hello.dir, sizeof hello.dir, "%s", start_dir);
+        int fd;
+        for (int tries = 0; (fd = session_find(&listener, no_session, sizeof no_session)) >= 0 && !fresh; tries++) {
+            int code = client_run(fd, &hello); /* -1: it was just ending */
+            if (code < 0 && tries < 50) {
+                usleep(20000);
+                continue;
+            }
+            if (code < 0)
+                fputs("dcos: the session does not answer\n", stderr);
+            free(start_dir);
+            return code < 0 ? 1 : code;
+        }
+        if (fd >= 0) {
+            close(fd);
+            snprintf(no_session, sizeof no_session, "another session is running, and there can be one");
+        }
+    }
+    bool changed = apps_load();
     if (!start_dir || !files_load(&files, start_dir)) {
-        fprintf(stderr, "dcos: %s: %s\n", folder, strerror(errno));
+        fprintf(stderr, "dcos: %s: %s\n", folder ? folder : ".", strerror(errno));
+        if (listener >= 0)
+            session_remove();
         return 1;
     }
     free(start_dir);
-    if (!term_init())
+    if (listener >= 0) {
+        pid_t pid = fork();
+        if (pid > 0) {
+            close(listener);
+            int code = client_run(session_connect(), &hello);
+            if (code < 0)
+                fputs("dcos: the session did not start\n", stderr);
+            return code < 0 ? 1 : code;
+        }
+        if (pid < 0) {
+            snprintf(no_session, sizeof no_session, "%s", strerror(errno));
+            session_remove();
+            close(listener);
+            listener = -1;
+        } else {
+            struct stat st;
+            int null = open("/dev/null", O_RDWR);
+            setsid();
+            dup2(null, 0);
+            dup2(null, 1);
+            if (fstat(2, &st) != 0 || !S_ISREG(st.st_mode)) /* a log is kept */
+                dup2(null, 2);
+            if (null > 2)
+                close(null);
+            if (chdir("/") != 0) /* no disk is held in use */
+                return 1;
+        }
+    }
+    if (!term_init(listener >= 0) || (listener < 0 && !term_attach(0, 1, hello.mouse))) {
+        perror("dcos");
         return 1;
+    }
+    if (listener >= 0)
+        term_watch(listener, new_client, NULL);
     notify_fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
     if (notify_fd >= 0)
         term_watch(notify_fd, notified, NULL);
@@ -1710,8 +2228,10 @@ int main(int argc, char **argv)
     else if (settings_problem)
         complain("~/.config/dcos/config: %s has a value that is not understood", settings_problem);
 
-    uint64_t drawn = 0;
-    term_size(&W, &H);
+    uint64_t drawn = 0, load_at = 0; /* when to read it next */
+    uint64_t born = now_ms();
+    if (term_attached())
+        term_size(&W, &H);
     while (running) {
         look_after_panes();
         uint64_t t = now_ms();
@@ -1719,9 +2239,19 @@ int main(int argc, char **argv)
             reload();
         if (pane() && pane()->changed && (in_program || !alone()))
             dirty = true;
+        if (load_shown() && t >= load_at) {
+            Load l = load_read();
+            load_at = t + (l.cpu < 0 ? 500 : 2000);
+            dirty |= l.cpu != load.cpu || l.mem != load.mem;
+            load = l;
+        }
+        if (mode == M_PALETTE && finding)
+            palette_work();
         int wait = -1;
         /* Programs that write much are drawn 60 times a second, keys at once. */
-        if (dirty && t - drawn >= 16) {
+        if (!term_attached() || term_pending()) {
+            /* The picture is drawn when there is somebody to take it. */
+        } else if (dirty && t - drawn >= 16) {
             draw();
             dirty = false;
             drawn = t;
@@ -1733,6 +2263,14 @@ int main(int argc, char **argv)
         for (int i = 0; i < npanes; i++)
             if (panes[i]->on && (wait < 0 || wait > 20))
                 wait = 20;
+        if (load_shown() && (wait < 0 || t + (uint64_t)wait > load_at))
+            wait = (int)(load_at - t);
+        if (mode == M_PALETTE && finding)
+            wait = 0;
+        if (!W) { /* the first client is on its way */
+            wait = 1000;
+            running = t - born < 5000;
+        }
         Event ev;
         if (!term_poll(&ev, wait))
             continue;
@@ -1749,14 +2287,26 @@ int main(int argc, char **argv)
             scr_redraw();
             dirty = true;
             break;
+        case EV_GONE:
+            if (listener >= 0)
+                lost_client();
+            else
+                running = false;
+            break;
         case EV_QUIT: running = false; break;
         case EV_NONE: dirty |= job_running() != NULL; break;
         }
+    }
+    if (listener >= 0) { /* first: from now on a new dcos is a new session */
+        term_unwatch(listener);
+        session_remove();
+        close(listener);
     }
     job_stop();
     job_wait();
     while (npanes)
         drop_pane(npanes - 1);
-    term_shutdown();
+    leave_client(SAY_ENDED);
+    term_detach();
     return 0;
 }
