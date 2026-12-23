@@ -3,14 +3,7 @@
 The dc programs under one roof: your files on the left, a program running on the
 right, in one Linux terminal. Written in plain C with nothing but libc.
 
-```
- ~/projects                          │ 1 dctop  2 dcjson
- docs/                  23 Dec 22:02 │ dctop  myhost  up 3 days       ● live 22:02:21
- config.json      4.1 K 23 Dec 22:02 │ CPU      12% ▁▂▅▇▅▃▂▁    MEM ▊      772M/22.9G
- notes.md          17 B 23 Dec 22:02 │──────────────────────────────────────────────
- song.flac         31 M 23 Dec 22:02 │     PID USER    S  CPU%▾    MEM  PROGRAM
- Enter open  Space mark  c copy  x cut  v paste  d trash  u undo          2 of 4
-```
+![Files on the left, dctop on the right](screenshots/main.png)
 
 - **Enter opens a file in the right program:** JSON in dcjson, Markdown in dcnotes,
   music in dcamp, captures in dcprobe, and any other text in dcedit.
@@ -26,6 +19,22 @@ right, in one Linux terminal. Written in plain C with nothing but libc.
 
 dcos is a good file manager without any of the other programs as well: text then
 opens in `$VISUAL`, `$EDITOR` or the editor that is found.
+
+## Screenshots
+
+A JSON file open in dcjson, with two files marked on the left. The theme is nord.
+
+![A JSON file in dcjson beside the list of files](screenshots/json.png)
+
+Choosing a theme. dcedit and a shell are open as tabs.
+
+![The list of themes over dcedit, in the gruvbox theme](screenshots/themes.png)
+
+The check at the first start.
+
+![The dc programs that were found, with their versions](screenshots/check.png)
+
+The files and the processes in the screenshots are made up.
 
 ## Build
 
