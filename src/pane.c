@@ -56,6 +56,13 @@ static void readable(void *ctx)
     Pane *p = ctx;
     char buf[65536];
     p->changed = true;
+    uint64_t t = now_ms();
+    if (!p->writing_since || t - p->wrote > 3000)
+        p->writing_since = t;
+    p->wrote = t;
+    /* A command gets the terminal a moment after its line has been written. */
+    if (!p->look_at)
+        p->look_at = p->home ? t + 300 : t;
     for (int round = 0; round < 8; round++) { /* the keyboard gets its turn too */
         ssize_t n = read(p->fd, buf, sizeof buf);
         if (n > 0) {
@@ -75,14 +82,13 @@ const char *login_shell(void)
     return s && *s && access(s, X_OK) == 0 ? s : "/bin/sh";
 }
 
-static void child(const char *command, const char *file, const char *dir, const char *slave, struct winsize ws)
+static void child(const char *command, const char *file, const char *dir, const char *slave)
 {
     setsid();
     int s = open(slave, O_RDWR);
     if (s < 0)
         _exit(127);
     ioctl(s, TIOCSCTTY, 0);
-    ioctl(s, TIOCSWINSZ, &ws);
     struct termios tio;
     if (tcgetattr(s, &tio) == 0) {
         tio.c_iflag |= IUTF8;
@@ -131,9 +137,10 @@ Pane *pane_open(const char *name, const char *command, const char *file, const c
         return NULL;
     }
     struct winsize ws = {(unsigned short)imax(rows, 1), (unsigned short)imax(cols, 2), 0, 0};
+    ioctl(m, TIOCSWINSZ, &ws); /* not in the child: it could undo a later change */
     pid_t pid = fork();
     if (pid == 0)
-        child(command, file, dir, slave, ws);
+        child(command, file, dir, slave);
     Pane *p = xcalloc(1, sizeof *p);
     if (pid < 0 || fcntl(m, F_SETFL, O_NONBLOCK) != 0 || !term_watch(m, readable, p)) {
         int e = pid < 0 ? errno : EMFILE;
@@ -148,6 +155,8 @@ Pane *pane_open(const char *name, const char *command, const char *file, const c
         return NULL;
     }
     snprintf(p->name, sizeof p->name, "%s", name);
+    p->file = file ? xstrdup(file) : NULL;
+    p->dir = xstrdup(dir);
     p->fd = m;
     p->pid = pid;
     p->vt = vt_new(cols, rows, HISTORY);
@@ -187,6 +196,49 @@ bool pane_ended(Pane *p)
     return true;
 }
 
+bool pane_job_ended(Pane *p, uint64_t *ms)
+{
+    uint64_t t = now_ms();
+    if (!p->look_at || t < p->look_at || p->fd < 0)
+        return false;
+    p->look_at = 0;
+    pid_t fg = tcgetpgrp(p->fd);
+    if (fg <= 0)
+        return false;
+    if (!p->home) {
+        p->home = fg;
+    } else if (fg == p->home) {
+        *ms = t - p->job_since;
+        bool ended = p->job != 0;
+        p->job = 0;
+        return ended;
+    } else if (fg != p->job) {
+        char path[64];
+        p->job = fg;
+        p->job_since = t;
+        snprintf(p->job_name, sizeof p->job_name, "The command");
+        snprintf(path, sizeof path, "/proc/%d/comm", (int)fg);
+        FILE *f = fopen(path, "r");
+        if (f) {
+            if (fgets(p->job_name, sizeof p->job_name, f))
+                p->job_name[strcspn(p->job_name, "\n")] = 0;
+            fclose(f);
+        }
+    }
+    return false;
+}
+
+void pane_dir(const Pane *p, char *out, size_t size)
+{
+    char path[64];
+    snprintf(path, sizeof path, "/proc/%d/cwd", (int)(p->home ? p->home : p->pid));
+    ssize_t n = p->pid ? readlink(path, out, size - 1) : -1;
+    if (n > 0 && out[0] == '/')
+        out[n] = 0;
+    else
+        snprintf(out, size, "%s", p->dir);
+}
+
 void pane_close(Pane *p)
 {
     if (p->pid) {
@@ -201,6 +253,8 @@ void pane_close(Pane *p)
     hang_up(p);
     vt_free(p->vt);
     free(p->out);
+    free(p->file);
+    free(p->dir);
     free(p);
 }
 

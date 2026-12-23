@@ -33,6 +33,8 @@ const char *path_base(const char *path);
 const char *path_ext(const char *name);
 /* "~" instead of the home directory. */
 void path_short(char *out, size_t size, const char *path);
+/* A file of dcos in the folder that a variable names, or in sub below the home. */
+void user_file(char *out, size_t size, const char *var, const char *sub, const char *file);
 bool make_dirs(const char *path); /* like mkdir -p, for the owner only */
 
 void size_text(char out[16], uint64_t bytes);

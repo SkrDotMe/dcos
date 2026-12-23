@@ -16,7 +16,7 @@
 
 #include "term.h"
 
-#define MAGIC 0x64630301u
+#define MAGIC 0x64630401u
 
 static struct sockaddr_un address;
 
@@ -254,6 +254,7 @@ int session_accept(int listener, Hello *h, int tty[2])
         return -1;
     }
     h->dir[sizeof h->dir - 1] = h->theme[sizeof h->theme - 1] = h->prefix[sizeof h->prefix - 1] = 0;
+    h->layout[sizeof h->layout - 1] = 0;
     for (int i = 0; i < ENV_KEPT; i++)
         h->env[i][sizeof h->env[i] - 1] = 0;
     return fd;

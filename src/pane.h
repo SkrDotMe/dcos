@@ -6,8 +6,13 @@
 
 #include "vt.h"
 
+/* Why a program that is not seen should be looked at. */
+typedef enum { NOTE_NONE, NOTE_BELL, NOTE_READY, NOTE_QUIET, NOTE_ENDED } Note;
+
 typedef struct {
     char name[32];
+    char *file;      /* what it was started with, or NULL */
+    char *dir;
     bool plain;      /* started without a file */
     bool told;       /* the end of the program is written on its screen */
     Vt *vt;
@@ -19,6 +24,12 @@ typedef struct {
     int view;        /* history lines scrolled back */
     uint64_t seen;   /* vt->pushed when it was drawn */
     bool changed;    /* since it was drawn */
+    Note note;
+    uint64_t wrote, writing_since; /* when it wrote the last time, and without a long pause */
+    uint64_t look_at;              /* when to see which command has the terminal */
+    pid_t home, job;               /* the shell itself, and its command or 0 */
+    uint64_t job_since;
+    char job_name[32];
 } Pane;
 
 /* Runs a command of the shell with a file as its last argument, or without one
@@ -31,6 +42,11 @@ void pane_flush(Pane *p);
 bool pane_ended(Pane *p);
 /* Ends the program as closing a terminal window does. */
 void pane_close(Pane *p);
+/* Follows what a shell runs. True when a command has ended: job_name tells which
+ * one, and *ms how long it took. */
+bool pane_job_ended(Pane *p, uint64_t *ms);
+/* The folder the program is in now. */
+void pane_dir(const Pane *p, char *out, size_t size);
 void panes_reap(void); /* waits for the programs of closed panes */
 const char *login_shell(void);
 

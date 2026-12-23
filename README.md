@@ -9,6 +9,11 @@ right, in one Linux terminal. Written in plain C with nothing but libc.
   music in dcamp, captures in dcprobe, and any other text in dcedit.
 - **Up to nine programs at once**, as tabs. They go on running while you look at
   something else.
+- **Two programs at once**, one above the other, such as an editor and a shell.
+- **It tells what happened:** a tab says when its command is ready, and coming back
+  shows what was going on while you were away.
+- **Layouts:** `dcos @work` opens a folder with its programs.
+- **Git** marks in the list of files, and the branch above it.
 - **One search for everything:** `:` finds actions, programs, open tabs and the files
   in this folder and below it.
 - **The load of the machine** on the last line, whatever program is open.
@@ -21,7 +26,8 @@ right, in one Linux terminal. Written in plain C with nothing but libc.
 - **The themes of [dckit](../dckit)**, shared with the other dc programs. Programs
   that use the 16 basic colors get those of the theme too.
 - **Light:** it uses about 2 MB, and while nothing happens it only looks at the load
-  every two seconds. With `load = no` it does nothing at all.
+  every two seconds and at the song every four. With `load = no` and `song = no`, or
+  detached, it does nothing at all.
 
 dcos is a good file manager without any of the other programs as well: text then
 opens in `$VISUAL`, `$EDITOR` or the editor that is found.
@@ -31,6 +37,10 @@ opens in `$VISUAL`, `$EDITOR` or the editor that is found.
 A JSON file open in dcjson, with two files marked on the left. The theme is nord.
 
 ![A JSON file in dcjson beside the list of files](screenshots/json.png)
+
+An editor and a shell, with git marks in the list of files.
+
+![dcedit above a shell that has compiled and run the file](screenshots/two.png)
 
 Finding something by a part of its name.
 
@@ -63,6 +73,7 @@ architecture. The other dc programs are looked for in `$PATH`.
 ```sh
 dcos              # this folder
 dcos ~/projects   # another one
+dcos @work        # a layout: a folder and its programs; @ alone lists them
 dcos --new        # not the session that is running already
 dcos --list       # which programs there are
 ```
@@ -80,7 +91,8 @@ dcos --list       # which programs there are
 | `n`, `R` | new folder, rename |
 | `e`, `o` | edit as text, open with another program |
 | `/` `.` `s` | filter, hidden files, order |
-| `:`, `Ctrl+P` | find an action, a program or a file |
+| `b` | bookmark this folder, or take the bookmark away |
+| `:`, `Ctrl+P` | find an action, a folder, a layout, a program or a file |
 | `$` | a shell in this folder |
 | `a`, `t`, `?`, `q` | programs, theme, help, quit |
 | `Tab` | to the program |
@@ -99,17 +111,55 @@ Every key goes to the program, except `Ctrl+Space`. After it:
 | `:` | find an action, a program or a file |
 | `a`, `$` | start another program, a shell |
 | `1`-`9`, `n`, `p` | choose a program, the next, the previous |
-| `<` `>` | move the border |
+| `s` | two programs, one above the other, and back |
+| `o`, `↑` `↓` | to the other one of them |
+| `<` `>` `+` `-` | move the borders |
 | `PgUp` `PgDn` | read what has scrolled away in a shell; also `Shift+PgUp` |
 | `x`, `q` | close the program, quit |
 | `d` | detach: leave everything running |
 | `Ctrl+Space` | send `Ctrl+Space` to the program (dc96 opens its Start menu with it) |
 
 The mouse works too: click a file, double-click to open it, click a tab, drag the
-border. The mouse goes to a program that uses it. To select text with the terminal,
+borders. The mouse goes to a program that uses it. To select text with the terminal,
 hold `Shift`.
 
 In a window narrower than 80 columns one side is shown at a time, without the load.
+
+### Two programs
+
+`Ctrl+Space` `s` shows the program you are in and the one before it. If there is only
+one, a shell opens below it. Choosing another tab puts that one in the place of the
+program you are in, and closing one gives its room to the other.
+
+### What happened
+
+When a program is not on the screen, its tab tells about it in yellow:
+
+| Tab | Meaning |
+|---|---|
+| `ready` | a command in the shell has ended; it took at least a second |
+| `bell` | it rang the bell |
+| `quiet` | it wrote for a while, and then nothing for 10 seconds |
+| `ended` | the program has ended, and what it wrote can be read |
+
+What happens while dcos is detached is listed with the times when you come back. The exit
+code is told of programs that dcos started, but not of commands in a shell, because the
+shell does not tell it.
+
+### Layouts
+
+`:` and *Save the layout* keeps the folder, the programs with their files, and how they
+are placed. `dcos @name` opens it, and so does `:`. Programs that run already are used
+as they are. A shell opens in the folder where it was, but the commands that ran in it
+are not started. `Del` in the search removes a layout.
+
+### Git
+
+`M` changed, `A` added, `?` unknown to git, `U` in conflict; green when all of it goes to
+the next commit. A folder has the mark of what is in it. After the branch, `+1 -2` means
+one commit to push and two to pull. dcos only asks, with `git status`, and changes
+nothing. Changes made elsewhere are noticed when a file here changes, a command ends in
+a shell, or you press `r`.
 
 ### Leaving and coming back
 
@@ -133,6 +183,10 @@ started after coming back do.
 word has to match, in any order: `plan docs` finds `docs/plan.md`. Some of the letters
 are enough too, so `lntrn` finds `lantern.c`, but better matches go first.
 
+Bookmarks, layouts and the folders used last are in the same list. A folder counts as
+used when a program was started or files were changed there, or you stayed for 10 seconds.
+`Del` removes a bookmark.
+
 `Enter` does the action, starts the program or opens the file. `Tab` shows the file in
 its folder instead. Hidden files are found when they are shown in the list. Links are
 not followed, other disks are left out, and in a very large folder the 50,000 nearest
@@ -145,6 +199,15 @@ busy. `MEM` is the memory in use, without the caches that the system gives up wh
 The numbers turn yellow at 80% and red at 95%. Hide them with `:` and
 *Show or hide the load*.
 
+If dcamp is playing, the song is on the last line too.
+
+### Screensaver
+
+`:` and *Screensaver now* starts dcsaver in the whole window. *Screensaver after 10
+minutes* starts it when no key has been pressed; it is off until you turn it on. Any key
+ends it, and `L` in dcsaver locks it. Leaving dcos ends it, also when it is locked, so do
+not rely on that lock alone.
+
 ## Settings
 
 `~/.config/dcos/config`, every line optional:
@@ -155,6 +218,10 @@ prefix = ctrl-space   # or ctrl-a and so on, or f1 to f12
 split = 40            # width of the files, per cent (15-80)
 hidden = no           # yes shows hidden files from the start
 load = yes            # no hides the load of the machine
+song = yes            # no hides the song that dcamp plays
+git = yes             # no leaves git alone
+quiet = 10            # seconds of silence before a tab says so, 0 never
+saver = 0             # minutes without a key before dcsaver starts, 0 never
 ```
 
 `theme`, `background`, `color`, `mouse` and `ascii` in the shared
@@ -177,6 +244,15 @@ about = Text editor
 before the dc programs. The section of a dc program changes that one, for example
 `[dcjson]` with another `files` line. The command is run by the shell, with the file
 as its last argument.
+
+### Files that dcos keeps
+
+| Path | Content |
+|---|---|
+| `~/.config/dcos/layouts/` | layouts, as text that can be edited |
+| `~/.config/dcos/bookmarks` | one folder on a line |
+| `~/.local/state/dcos/folders` | the folders used last |
+| `~/.cache/dcos/programs` | the programs that were found |
 
 ## Good to know
 
@@ -201,7 +277,10 @@ as its last argument.
 | `src/apps.c` | the programs: finding, versions, which one opens a file |
 | `src/files.c` | the list of files |
 | `src/find.c` | the files below a folder, and matching |
+| `src/git.c` | what git says about the files |
 | `src/load.c` | the load of the machine |
+| `src/song.c` | what dcamp plays |
+| `src/places.c` | bookmarks, folders used last, layouts |
 | `src/jobs.c` | copying, moving, trash and undo, in a process of their own |
 | `src/pane.c` | a program on a pseudo-terminal |
 | `src/vt.c` | the terminal emulator, from dc96 |

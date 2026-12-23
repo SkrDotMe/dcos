@@ -54,16 +54,7 @@ App *app_named(const char *name)
 
 /* ---- the user's list --------------------------------------------------- */
 
-static void base_dir(char *out, size_t size, const char *var, const char *sub, const char *file)
-{
-    const char *x = getenv(var), *home = getenv("HOME");
-    bool ok = x && *x == '/' ? fmt(out, size, "%s/dcos/%s", x, file)
-            : home && *home ? fmt(out, size, "%s/%s/dcos/%s", home, sub, file) : false;
-    if (!ok)
-        out[0] = 0;
-}
-
-void apps_file(char *out, size_t size) { base_dir(out, size, "XDG_CONFIG_HOME", ".config", "apps"); }
+void apps_file(char *out, size_t size) { user_file(out, size, "XDG_CONFIG_HOME", ".config", "apps"); }
 
 static void problem(int line, const char *what)
 {
@@ -296,7 +287,7 @@ static bool remember(void)
     char path[PATH_SIZE], line[PATH_SIZE + 200], part[PATH_SIZE + 8];
     bool first = true, changed = false;
     bool *want = xcalloc((size_t)napps, sizeof *want);
-    base_dir(path, sizeof path, "XDG_CACHE_HOME", ".cache", "programs");
+    user_file(path, sizeof path, "XDG_CACHE_HOME", ".cache", "programs");
 
     struct stat *st = xcalloc((size_t)napps, sizeof *st);
     for (int i = 0; i < napps; i++) {

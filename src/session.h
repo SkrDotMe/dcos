@@ -13,6 +13,7 @@ typedef struct {
     int bits, mouse, ascii, check;
     char dir[PATH_SIZE];  /* a folder to go to, or "" */
     char theme[24], prefix[16];
+    char layout[64];      /* a layout to open, or "" */
     char env[ENV_KEPT][600]; /* NAME=value: what is new in the new terminal */
 } Hello;
 

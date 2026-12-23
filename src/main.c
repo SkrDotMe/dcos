@@ -21,18 +21,21 @@
 #include "apps.h"
 #include "files.h"
 #include "find.h"
+#include "git.h"
 #include "jobs.h"
 #include "load.h"
 #include "pane.h"
+#include "places.h"
 #include "screen.h"
 #include "session.h"
+#include "song.h"
 #include "term.h"
 
-#define VERSION "0.3.0"
+#define VERSION "0.4.0"
 
 static const char usage[] =
     "dcos " VERSION " - files and the dc programs side by side in a Linux terminal\n\n"
-    "Usage: dcos [options] [folder]\n\n"
+    "Usage: dcos [options] [folder | @layout]\n\n"
     "  -t, --theme NAME     color theme; --theme list shows them\n"
     "      --prefix KEY     the key that calls dcos from a program, such as ctrl-space,\n"
     "                       ctrl-a or f12 (default ctrl-space)\n"
@@ -44,13 +47,14 @@ static const char usage[] =
     "  -h, --help           show this help\n"
     "  -V, --version        show the version\n\n"
     "Without --new, dcos goes back to the session that was left with Ctrl+Space d,\n"
-    "and to the folder if one is given.\n\n"
+    "and to the folder if one is given. @layout opens a folder and programs that were\n"
+    "saved with that name, and @ alone lists the names.\n\n"
     "Settings are in ~/.config/dcos/config and the shared ones in ~/.config/dc/config.\n"
     "Programs of your own are in ~/.config/dcos/apps. See man dcos.\n";
 
 enum { MAX_PANES = 9, WIDE = 80, MIN_W = 40, MIN_H = 10, UNDOS = 20 };
 
-typedef enum { M_MAIN, M_BOOT, M_APPS, M_THEMES, M_HELP, M_PALETTE, M_PROMPT, M_CONFIRM } Mode;
+typedef enum { M_MAIN, M_BOOT, M_NEWS, M_APPS, M_THEMES, M_HELP, M_PALETTE, M_PROMPT, M_CONFIRM } Mode;
 
 static Files files;
 static Pane *panes[MAX_PANES];
@@ -58,6 +62,14 @@ static int npanes, cur;
 static bool in_program;    /* the keys go to the program */
 static bool zoom, prefixed, running = true, dirty = true;
 static int split = 40;     /* width of the files, per cent */
+/* Two programs can be seen, one above the other. The keys go to panes[cur],
+ * which is always one of the two. Without stacked only slot[0] is in use. */
+static bool stacked;
+static Pane *slot[2], *previous; /* previous: the one that had the keys before */
+static int upper = 60;     /* height of the upper one, per cent */
+static Pane *saver;        /* dcsaver over everything, or NULL */
+static int saver_after;    /* minutes without a key, or 0 */
+static uint64_t touched;   /* the last key */
 static int prefix_key = ' ', prefix_mods = MOD_CTRL;
 static char prefix_name[24] = "Ctrl+Space";
 static Mode mode;
@@ -67,6 +79,8 @@ static bool message_bad;
 
 static bool show_load = true;
 static Load load = {-1, -1};
+static bool show_song = true, show_git = true, ascii_only;
+static int quiet_after = 10; /* seconds; 0: silence is not told */
 
 static int theme_no, color_bits;
 static bool painted = true;
@@ -105,19 +119,67 @@ static Span program_span(void)
 static int rows(void) { return H - 2; }
 static Pane *pane(void) { return npanes ? panes[cur] : NULL; }
 
+typedef struct { int x, y, w, h; } Area;
+
+static bool both(void) { return stacked && !zoom && rows() >= 9; }
+
+/* Where a program is, or would be if it were shown. */
+static Area area(const Pane *p)
+{
+    Span s = program_span();
+    Area a = {s.x, 1, s.w, rows()};
+    if (both()) {
+        int h = iclamp(rows() * upper / 100, 3, rows() - 4);
+        if (p == slot[1])
+            a.y += h + 1; /* its name is between them */
+        a.h = p == slot[1] ? rows() - h - 1 : h;
+    }
+    return a;
+}
+
+static int index_of(const Pane *p)
+{
+    for (int i = 0; i < npanes; i++)
+        if (panes[i] == p)
+            return i;
+    return -1;
+}
+
+/* Is it on the screen, with somebody to look at it? */
+static bool seen(const Pane *p)
+{
+    return term_attached() && !saver && (in_program || !alone()) && (p == pane() || (both() && (p == slot[0] || p == slot[1])));
+}
+
 static void fit_panes(void)
 {
     if (W < MIN_W || H < MIN_H)
         return;
-    for (int i = 0; i < npanes; i++)
-        pane_size(panes[i], program_span().w, rows());
+    for (int i = 0; i < npanes; i++) {
+        Area a = area(panes[i]);
+        pane_size(panes[i], a.w, a.h);
+    }
+    if (saver)
+        pane_size(saver, W, H);
 }
+
+static void ask_git(void);
 
 static void focus(bool program)
 {
+    static const Pane *had; /* the program that knows it has the keys */
     program = program && npanes;
-    if (program != in_program && pane() && pane()->vt->focus_events)
-        pane_send(pane(), program ? "\x1b[I" : "\x1b[O", 3);
+    const Pane *now = program ? pane() : NULL;
+    if (had != now) {
+        int i = index_of(had);
+        if (i >= 0 && panes[i]->vt->focus_events)
+            pane_send(panes[i], "\x1b[O", 3);
+        if (now && now->vt->focus_events)
+            pane_send(pane(), "\x1b[I", 3);
+        had = now;
+    }
+    if (in_program && !program) /* something may have been committed there */
+        ask_git();
     in_program = program;
     if (!program)
         zoom = false;
@@ -150,8 +212,19 @@ static void watch_dir(void)
                                        | IN_DELETE_SELF | IN_MOVE_SELF | IN_ONLYDIR);
 }
 
+static void redraw(void) { dirty = true; }
+
+static void ask_git(void)
+{
+    if (show_git && files.dir[0])
+        git_ask(files.dir, redraw);
+}
+
 static bool go(const char *dir, const char *select)
 {
+    static uint64_t came;
+    char old[PATH_SIZE];
+    snprintf(old, sizeof old, "%s", files.dir);
     if (!files_load(&files, dir)) {
         complain("%s: %s", path_base(dir), strerror(errno));
         return false;
@@ -159,7 +232,13 @@ static bool go(const char *dir, const char *select)
     if (select)
         files_select(&files, select);
     watch_dir();
+    ask_git();
     loaded_at = now_ms();
+    if (strcmp(old, files.dir) != 0) {
+        if (came && loaded_at - came >= 10000) /* not only on the way to another */
+            place_used(old);
+        came = loaded_at;
+    }
     dirty = true;
     return true;
 }
@@ -179,12 +258,15 @@ static void reload(void)
     stale = false;
     loaded_at = now_ms();
     dirty = true;
-    if (files_load(&files, files.dir))
+    if (files_load(&files, files.dir)) {
+        ask_git();
         return;
+    }
     snprintf(dir, sizeof dir, "%s", files.dir);
     while (parent(dir)) /* the folder is gone: the nearest that is left */
         if (files_load(&files, dir)) {
             watch_dir();
+            ask_git();
             complain("That folder is not there any more");
             return;
         }
@@ -209,35 +291,49 @@ static bool current_path(char *out, size_t size)
 
 static void show_pane(int i)
 {
-    if (i >= 0 && i < npanes) {
-        cur = i;
-        panes[i]->changed = true;
-        focus(true);
-    }
+    if (i < 0 || i >= npanes)
+        return;
+    Pane *p = panes[i], *old = pane();
+    if (p != old)
+        previous = old;
+    if (!stacked)
+        slot[0] = p;
+    else if (p != slot[0] && p != slot[1])
+        slot[old == slot[1]] = p;
+    cur = i;
+    p->changed = true;
+    focus(true);
 }
 
-static void run(const char *name, const char *command, const char *file)
+/* Starts a program, or shows it if it runs already. False if there is none. */
+static bool run_in(const char *name, const char *command, const char *file, const char *dir)
 {
     if (!file)
         for (int i = 0; i < npanes; i++)
             if (panes[i]->plain && panes[i]->pid && strcmp(panes[i]->name, name) == 0 && strcmp(name, "shell") != 0) {
                 show_pane(i);
-                return;
+                return true;
             }
     if (npanes == MAX_PANES) {
         complain("%d programs are open already. Close one first", MAX_PANES);
-        return;
+        return false;
     }
-    Pane *p = pane_open(name, command, file, files.dir, program_span().w, rows());
+    Area a = area(pane());
+    Pane *p = pane_open(name, command, file, dir, a.w, a.h);
     if (!p) {
         complain("%s could not be started: %s", name, strerror(errno));
-        return;
+        return false;
     }
     p->plain = !file;
-    panes[npanes++] = p;
+    npanes++;
+    panes[npanes - 1] = p;
     message[0] = 0;
+    place_used(dir);
     show_pane(npanes - 1);
+    return true;
 }
+
+static void run(const char *name, const char *command, const char *file) { run_in(name, command, file, files.dir); }
 
 static void run_app(const App *a, const char *file)
 {
@@ -247,23 +343,27 @@ static void run_app(const App *a, const char *file)
         complain("%s is not installed", a->name);
 }
 
-static void edit(const char *path)
+/* The editor when there is no dcedit, or NULL. */
+static const char *other_editor(void)
 {
     static const char *const fallback[] = {"nano", "vim", "vi", "less"};
     char where[PATH_SIZE];
-    App *a = app_named("dcedit");
-    if (a && a->path[0]) {
-        run_app(a, path);
-        return;
-    }
     const char *e = getenv("VISUAL");
     if (!e || !*e)
         e = getenv("EDITOR");
     for (int i = 0; (!e || !*e) && i < LEN(fallback); i++)
         if (in_path(fallback[i], where, sizeof where))
             e = fallback[i];
-    if (e && *e && strlen(e) < 500)
-        run("editor", e, path);
+    return e && *e && strlen(e) < 500 ? e : NULL;
+}
+
+static void edit(const char *path)
+{
+    App *a = app_named("dcedit");
+    if (a && a->path[0])
+        run_app(a, path);
+    else if (other_editor())
+        run("editor", other_editor(), path);
     else
         complain("There is no text editor. Install dcedit or set $EDITOR");
 }
@@ -308,45 +408,126 @@ static void list_picks(void);
 
 static void drop_pane(int i)
 {
-    pane_close(panes[i]);
+    Pane *p = panes[i], *now = pane();
+    if (stacked && (p == slot[0] || p == slot[1])) { /* the other one gets the room */
+        now = slot[p == slot[0]];
+        stacked = false;
+    } else if (p == now) {
+        now = npanes == 1 ? NULL : panes[i ? i - 1 : 1];
+    }
+    if (previous == p)
+        previous = NULL;
     memmove(&panes[i], &panes[i + 1], (size_t)(--npanes - i) * sizeof *panes);
-    if (cur > i || cur == npanes)
-        cur = imax(cur - 1, 0);
+    pane_close(p);
+    cur = imax(index_of(now), 0);
+    if (!stacked)
+        slot[0] = now;
     prefixed = false;
-    if (!npanes)
-        focus(false);
-    else
-        panes[cur]->changed = true;
-    fit_panes();
+    focus(in_program && npanes);
+    if (npanes)
+        now->changed = true;
     dirty = true;
     stale = true; /* it may have changed something, and not every disk tells */
     if (mode == M_PALETTE) /* the tabs have other numbers now */
         list_picks();
 }
 
+/* What has happened while nobody looked, for the one who comes back. */
+static struct { time_t at; char text[160]; } news[50];
+static int nnews, older_news;
+
+static void tell(Pane *p, Note note, const char *f, ...) __attribute__((format(printf, 3, 4)));
+static void tell(Pane *p, Note note, const char *f, ...)
+{
+    char t[160];
+    va_list ap;
+    va_start(ap, f);
+    vsnprintf(t, sizeof t, f, ap);
+    va_end(ap);
+    if (p)
+        p->note = note;
+    dirty = true;
+    if (term_attached() && !saver) {
+        if (p && !(message[0] && message_bad)) /* a job tells for itself */
+            say("%s", t);
+        return;
+    }
+    if (nnews == LEN(news)) {
+        memmove(news, news + 1, (size_t)--nnews * sizeof *news);
+        older_news++;
+    }
+    news[nnews].at = time(NULL);
+    snprintf(news[nnews++].text, sizeof news->text, "%s", t);
+}
+
+static void time_text(char out[32], uint64_t ms)
+{
+    int sec = (int)(ms / 1000);
+    if (sec < 60)
+        snprintf(out, 32, "%d s", sec);
+    else if (sec < 3600)
+        snprintf(out, 32, "%d min %d s", sec / 60, sec % 60);
+    else
+        snprintf(out, 32, "%d h %d min", sec / 3600, sec / 60 % 60);
+}
+
+/* When to tell that a program which has written for a while is silent, or 0. A
+ * shell that waits for a command is not, and neither is a full-screen program. */
+static uint64_t quiet_at(const Pane *p)
+{
+    uint64_t ms = (uint64_t)quiet_after * 1000;
+    if (!ms || !p->writing_since || p->told || p->vt->on_alt || p->wrote - p->writing_since < ms / 2
+        || (strcmp(p->name, "shell") == 0 && !p->job))
+        return 0;
+    return p->wrote + ms;
+}
+
 static void look_after_panes(void)
 {
+    char took[32];
     for (int i = 0; i < npanes; i++) {
         Pane *p = panes[i];
+        bool looked = seen(p);
+        uint64_t ms;
         pane_flush(p);
+        if (looked) {
+            p->note = NOTE_NONE;
+            if (p->wrote + 1000 < now_ms())
+                p->writing_since = 0; /* its silence has been seen */
+        }
         if (p->vt->bell) {
             p->vt->bell = false;
             term_write("\a", 1);
+            if (!looked && p->note != NOTE_BELL)
+                tell(p, NOTE_BELL, "%s rang the bell", p->name);
+        }
+        if (pane_job_ended(p, &ms)) {
+            stale = true;
+            time_text(took, ms);
+            if (!looked && ms >= 1000)
+                tell(p, NOTE_READY, "%s is ready in %s, after %s", p->job_name, p->name, took);
+        }
+        if (!looked && quiet_at(p) && now_ms() >= quiet_at(p)) {
+            p->writing_since = 0;
+            tell(p, NOTE_QUIET, "%s is quiet", p->job ? p->job_name : p->name);
         }
         if (p->told || !pane_ended(p))
             continue;
         bool well = WIFEXITED(p->status) && WEXITSTATUS(p->status) == 0;
+        char how[100];
+        if (WIFSIGNALED(p->status))
+            snprintf(how, sizeof how, "%s was ended by signal %d", p->name, WTERMSIG(p->status));
+        else
+            snprintf(how, sizeof how, "%s ended with code %d", p->name, WEXITSTATUS(p->status));
+        if (!looked)
+            tell(p, NOTE_ENDED, "%s", how);
         if (strcmp(p->name, "shell") == 0 || (well && p->vt->had_alt)) {
             drop_pane(i--);
             continue;
         }
         /* What it wrote may be worth reading. */
         char line[160];
-        int n = WIFSIGNALED(p->status)
-                    ? snprintf(line, sizeof line, "\x1b[0m\r\n[%s was ended by signal %d. Press Enter.]", p->name,
-                               WTERMSIG(p->status))
-                    : snprintf(line, sizeof line, "\x1b[0m\r\n[%s ended with code %d. Press Enter.]", p->name,
-                               WEXITSTATUS(p->status));
+        int n = snprintf(line, sizeof line, "\x1b[0m\r\n[%s. Press Enter.]", how);
         vt_write(p->vt, line, (size_t)n);
         p->vt->show_cursor = false;
         p->vt->mouse = VM_NONE;
@@ -354,6 +535,76 @@ static void look_after_panes(void)
         p->changed = true;
     }
     panes_reap();
+    git_reap();
+}
+
+/* Milliseconds until a program has to be looked at, or -1. */
+static int panes_wait(uint64_t t)
+{
+    uint64_t at = 0;
+    for (int i = 0; i < npanes; i++) {
+        uint64_t a = panes[i]->fd >= 0 ? panes[i]->look_at : 0, b = seen(panes[i]) ? 0 : quiet_at(panes[i]);
+        if (a && (!at || a < at))
+            at = a;
+        if (b && (!at || b < at))
+            at = b;
+    }
+    return !at ? -1 : at <= t ? 0 : (int)(at - t);
+}
+
+/* ---- the screensaver --------------------------------------------------- */
+
+static void open_news(void)
+{
+    if (nnews && (mode == M_MAIN || mode == M_BOOT))
+        mode = M_NEWS;
+}
+
+static void close_saver(void)
+{
+    if (!saver)
+        return;
+    pane_close(saver);
+    saver = NULL;
+    touched = now_ms();
+    scr_redraw();
+    dirty = true;
+}
+
+static bool start_saver(void)
+{
+    App *a = app_named("dcsaver");
+    touched = now_ms();
+    if (!a || !a->path[0]) {
+        complain("dcsaver is not installed");
+        return false;
+    }
+    if (!saver && !(saver = pane_open("dcsaver", a->command, NULL, "/", W, H)))
+        complain("dcsaver could not be started: %s", strerror(errno));
+    dirty = true;
+    return saver != NULL;
+}
+
+static void look_after_saver(void)
+{
+    if (!saver) {
+        if (saver_after && term_attached() && W && now_ms() - touched >= (uint64_t)saver_after * 60000 && !start_saver())
+            saver_after = 0; /* it is told once */
+        return;
+    }
+    pane_flush(saver);
+    saver->look_at = 0;
+    saver->vt->bell = false;
+    dirty |= saver->changed;
+    if (pane_ended(saver)) {
+        int code = WIFEXITED(saver->status) ? WEXITSTATUS(saver->status) : -1;
+        close_saver();
+        if (code) {
+            complain("dcsaver failed");
+            saver_after = 0;
+        }
+        open_news();
+    }
 }
 
 /* ---- working on files -------------------------------------------------- */
@@ -423,6 +674,7 @@ static void job_finished(Job *j)
         complain("%s %s, %d not done%s%s", verb, count, j->n - j->done, j->error[0] ? ". " : "", j->error);
     else
         say("%s %s%s", verb, count, undoing ? "" : ". u undoes it");
+    tell(NULL, NOTE_NONE, "%s", message);
     undoing = false;
     job_free(j);
     reload();
@@ -466,6 +718,7 @@ static void clear_clip(void)
 
 static void start(JobKind kind, const char *dest, char **paths, int n)
 {
+    place_used(files.dir);
     JobItem *it = xcalloc((size_t)imax(n, 1), sizeof *it);
     for (int i = 0; i < n; i++)
         it[i].from = paths[i];
@@ -672,11 +925,15 @@ static void draw_files(void)
     scr_fill(s.x, 0, s.w, 1, scr_style(DK_TEXT, DK_PANEL, 0));
     path_short(path, sizeof path, files.dir);
     Style title = scr_style(on ? DK_ACCENT : DK_DIM, DK_PANEL, on ? VA_BOLD : 0);
-    int used = scr_tail(s.x + 1, 0, s.w - 2, title, path);
+    int bw = imin(scr_width(git_branch()), s.w / 3);
+    if (bw)
+        scr_text(s.x + s.w - bw - 1, 0, bw, scr_style(on ? DK_ACCENT2 : DK_DIM, DK_PANEL, 0), git_branch());
+    int room = s.w - (bw ? bw + 1 : 0);
+    int used = scr_tail(s.x + 1, 0, room - 2, title, path);
     if (files.filter[0]) {
         char f[140];
         snprintf(f, sizeof f, "/%s", files.filter);
-        scr_text(s.x + 2 + used, 0, s.w - used - 3, scr_style(DK_WARN, DK_PANEL, 0), f);
+        scr_text(s.x + 2 + used, 0, room - used - 3, scr_style(DK_WARN, DK_PANEL, 0), f);
     }
 
     files_scroll(&files, rows());
@@ -709,6 +966,12 @@ static void draw_files(void)
             scr_text(s.x + name_w, y, 1, side, "~");
         else if (k < name_w && (e->dir || e->link))
             scr_text(s.x + 1 + k, y, 1, side, e->dir ? "/" : "@");
+        bool staged;
+        char mark[2] = {git_mark(e->name, &staged), 0};
+        if (mark[0])
+            scr_text(s.x + 1 + name_w, y, 1, row == files.cur && on ? side
+                     : scr_style(mark[0] == 'U' ? DK_BAD : mark[0] == '?' ? DK_DIM : staged ? DK_GOOD : DK_WARN,
+                                 row == files.cur ? DK_PANEL : bg, VA_BOLD), mark);
         if (!e->dir) {
             size_text(size, e->size);
             scr_text(s.x + 2 + name_w + 6 - (int)strlen(size), y, 6, side, size);
@@ -736,16 +999,18 @@ static void draw_preview(Span s)
 /* Draws the tabs, or with find_x >= 0 tells which of them is there. */
 static int tabs(Span s, int find_x)
 {
+    static const char *const notes[] = {"", " bell", " ready", " quiet", " ended"};
     int x = s.x;
     for (int i = 0; i < npanes; i++) {
         char t[64];
-        snprintf(t, sizeof t, " %d %s%s ", i + 1, panes[i]->name, panes[i]->told ? " ended" : "");
+        snprintf(t, sizeof t, " %d %s%s ", i + 1, panes[i]->name, panes[i]->told ? " ended" : notes[panes[i]->note]);
         int w = (int)strlen(t);
         if (find_x >= x && find_x < x + w)
             return i;
         if (find_x < 0) {
             Style st = i == cur ? in_program ? scr_selected() : scr_style(DK_BRIGHT, DK_PANEL, VA_BOLD)
-                                : scr_style(DK_DIM, DK_PANEL, 0);
+                       : panes[i]->note ? scr_style(DK_WARN, DK_PANEL, VA_BOLD)
+                       : scr_style(both() && index_of(slot[slot[0] == pane()]) == i ? DK_TEXT : DK_DIM, DK_PANEL, 0);
             scr_text(x, 0, s.x + s.w - x, st, t);
         }
         x += w;
@@ -753,30 +1018,49 @@ static int tabs(Span s, int find_x)
     return -1;
 }
 
-static void draw_program(Span s)
+static void draw_cells(const Pane *p, Area a)
 {
-    Pane *p = pane();
+    static const VCell empty = {' ', VC_DEFAULT, VC_DEFAULT, 0};
+    for (int y = 0; y < a.h; y++) {
+        const VLine *l = y < p->vt->rows ? vt_line(p->vt, y - p->view) : NULL;
+        for (int x = 0; x < a.w; x++)
+            scr_cell(a.x + x, a.y + y, l && x < l->n ? &l->c[x] : &empty);
+    }
+}
+
+static void draw_program(Pane *p)
+{
+    Area a = area(p);
     Vt *v = p->vt;
-    scr_fill(s.x, 0, s.w, 1, scr_style(DK_TEXT, DK_PANEL, 0));
-    tabs(s, -1);
     if (p->view && v->pushed != p->seen) /* stay at the same text */
         p->view += (int)(v->pushed - p->seen);
     p->view = iclamp(p->view, 0, vt_history(v));
     p->seen = v->pushed;
+    if (p == slot[1] && both()) {
+        char t[64];
+        scr_fill(a.x, a.y - 1, a.w, 1, scr_style(DK_TEXT, DK_PANEL, 0));
+        snprintf(t, sizeof t, " %d %s%s ", index_of(p) + 1, p->name, p->told ? " ended" : "");
+        scr_text(a.x, a.y - 1, a.w, p != pane() ? scr_style(DK_DIM, DK_PANEL, 0)
+                 : in_program ? scr_selected() : scr_style(DK_BRIGHT, DK_PANEL, VA_BOLD), t);
+    }
     if (p->view) {
         char t[32];
         int n = snprintf(t, sizeof t, " %d lines back ", p->view);
-        scr_text(s.x + s.w - n, 0, n, scr_style(DK_WARN, DK_PANEL, VA_BOLD), t);
+        scr_text(a.x + a.w - n, a.y - 1, n, scr_style(DK_WARN, DK_PANEL, VA_BOLD), t);
     }
-    VCell empty = {' ', VC_DEFAULT, VC_DEFAULT, 0};
-    for (int y = 0; y < rows(); y++) {
-        const VLine *l = y < v->rows ? vt_line(v, y - p->view) : NULL;
-        for (int x = 0; x < s.w; x++)
-            scr_cell(s.x + x, 1 + y, l && x < l->n ? &l->c[x] : &empty);
-    }
+    draw_cells(p, a);
     p->changed = false;
-    if (in_program && mode == M_MAIN && !p->view && v->show_cursor && !p->told)
-        scr_cursor(s.x + imin(v->x, s.w - 1), 1 + v->y, true);
+    if (p == pane() && in_program && mode == M_MAIN && !p->view && v->show_cursor && !p->told)
+        scr_cursor(a.x + imin(v->x, a.w - 1), a.y + imin(v->y, a.h - 1), true);
+}
+
+static void draw_programs(Span s)
+{
+    scr_fill(s.x, 0, s.w, 1, scr_style(DK_TEXT, DK_PANEL, 0));
+    tabs(s, -1);
+    if (both())
+        draw_program(slot[slot[0] == pane()]);
+    draw_program(pane());
 }
 
 /* A list in the middle, for the mouse too. */
@@ -807,7 +1091,7 @@ static void list_apps(void)
 
 static void draw_app(int x, int y, int w, const App *a, bool selected)
 {
-    static const char *const news[] = {"", "new", "updated", "gone"};
+    static const char *const changes[] = {"", "new", "updated", "gone"};
     bool have = a->path[0];
     Style s = selected ? scr_selected() : scr_style(have ? DK_TEXT : DK_FAINT, DK_PANEL, 0);
     if (selected)
@@ -815,7 +1099,7 @@ static void draw_app(int x, int y, int w, const App *a, bool selected)
     scr_text(x + 1, y, 13, s, a->name);
     scr_text(x + 15, y, 9, selected ? s : scr_style(DK_DIM, DK_PANEL, 0), a->version);
     scr_text(x + 25, y, 3, selected ? s : scr_style(have ? DK_GOOD : DK_FAINT, DK_PANEL, VA_BOLD), have ? "OK" : "-");
-    const char *n = mode == M_BOOT ? news[a->change] : "";
+    const char *n = mode == M_BOOT ? changes[a->change] : "";
     int nw = *n ? (int)strlen(n) + 1 : 0;
     scr_text(x + 29, y, w - 30 - nw, s, a->about);
     if (nw)
@@ -845,6 +1129,26 @@ static void draw_apps(bool boot)
         scr_text(x + 1, box.y + box.h - 3, w - 2, scr_style(DK_BRIGHT, DK_PANEL, VA_BOLD), t);
         scr_text(x + 1, box.y + box.h - 2, w - 2, scr_style(DK_ACCENT, DK_PANEL, 0), "Press any key");
     }
+}
+
+static void draw_news(void)
+{
+    open_box(72, nnews + 4 + (older_news > 0), "While you were away");
+    int x = box.x + 2, w = box.w - 4, y = box.y + 1, n = box.h - 4;
+    if (nnews > n || older_news) { /* the last ones are the most useful */
+        char t[60];
+        n--;
+        snprintf(t, sizeof t, "%d earlier", nnews - imin(n, nnews) + older_news);
+        scr_text(x, y++, w, scr_style(DK_DIM, DK_PANEL, 0), t);
+    }
+    for (int i = imax(nnews - n, 0); i < nnews; i++, y++) {
+        char when[16];
+        struct tm tm;
+        strftime(when, sizeof when, "%H:%M", localtime_r(&news[i].at, &tm));
+        scr_text(x, y, 5, scr_style(DK_DIM, DK_PANEL, 0), when);
+        scr_text(x + 7, y, w - 7, scr_style(DK_TEXT, DK_PANEL, 0), news[i].text);
+    }
+    scr_text(x, box.y + box.h - 2, w, scr_style(DK_ACCENT, DK_PANEL, 0), "Press any key");
 }
 
 static void draw_themes(void)
@@ -877,7 +1181,8 @@ static const Hint help[] = {
     {"e  o", "edit as text, open with another program"},
     {"/  .  s", "filter, hidden files, order"},
     {"$", "a shell in this folder"},
-    {":", "find an action, a program or a file; also Ctrl+P"},
+    {"b", "bookmark this folder, or take the bookmark away"},
+    {":", "find an action, a folder, a program or a file; Ctrl+P"},
     {"a  t  q", "programs, theme, quit"},
     {"Tab", "to the program"},
     {"", ""},
@@ -887,7 +1192,9 @@ static const Hint help[] = {
     {":", "find an action, a program or a file"},
     {"a  $", "start another program, a shell"},
     {"1-9 n p", "choose a program, the next, the previous"},
-    {"< >", "move the border"},
+    {"s", "two programs, one above the other, and back"},
+    {"o", "to the other one of them; also the up and down arrows"},
+    {"< > + -", "move the borders"},
     {"PgUp PgDn", "read what has scrolled away in a shell"},
     {"d", "detach: leave everything running; dcos comes back"},
     {"x  t  q", "close the program, theme, quit"},
@@ -915,13 +1222,15 @@ static void draw_help(void)
 }
 
 /* The palette: one search for everything. */
-typedef enum { P_TAB, P_ACTION, P_APP, P_FILE } PickKind;
+typedef enum { P_TAB, P_LAYOUT, P_FOLDER, P_ACTION, P_APP, P_FILE } PickKind;
 typedef struct { PickKind kind; int ref, score; } Pick;
+
+enum { OWN_LOAD = 1, OWN_SAVE, OWN_SAVER, OWN_IDLE };
 
 static const struct {
     const char *name, *key;
     /* Whose key it is: IN_DCOS and IN_PROGRAM come after the prefix, and the
-     * latter needs a program. OWN has none. */
+     * latter needs a program. OWN has none, and press is OWN_*. */
     enum { IN_FILES, IN_DCOS, IN_PROGRAM, OWN } where;
     int press;
 } actions[] = {
@@ -943,11 +1252,16 @@ static const struct {
     {"Go to the folder above", "Backspace", IN_FILES, K_BACKSPACE},
     {"Shell in this folder", "$", IN_FILES, '$'},
     {"Theme", "t", IN_FILES, 't'},
-    {"Show or hide the load", "", OWN, 0},
+    {"Bookmark this folder, or not", "b", IN_FILES, 'b'},
+    {"Save the layout: this folder and its programs", "", OWN, OWN_SAVE},
+    {"Show or hide the load", "", OWN, OWN_LOAD},
+    {"Screensaver now", "", OWN, OWN_SAVER},
+    {"Screensaver after 10 minutes, or never", "", OWN, OWN_IDLE},
     {"Help", "?", IN_FILES, '?'},
     {"Detach: leave everything running", "d", IN_DCOS, 'd'},
     {"Quit", "q", IN_FILES, 'q'},
     {"Zoom the program", "z", IN_PROGRAM, 'z'},
+    {"Two programs, one above the other, or one", "s", IN_PROGRAM, 's'},
     {"Close the program", "x", IN_PROGRAM, 'x'},
 };
 
@@ -989,12 +1303,25 @@ static int draw_load(int y)
     return 21;
 }
 
+/* To the left of x. Returns the columns it took. */
+static int draw_song(int y, int x, int most)
+{
+    int sign = ascii_only ? 0 : 2, w = imin(scr_width(song_now()), most - sign - 2);
+    if (!song_now()[0] || !show_song || w < 8 || x < w + 30)
+        return 0;
+    x -= w + 2;
+    if (sign)
+        scr_text(x - sign, y, 1, scr_style(DK_ACCENT2, DK_PANEL, 0), "\u266a");
+    scr_text(x, y, w, scr_style(DK_DIM, DK_PANEL, 0), song_now());
+    return w + sign + 2;
+}
+
 static void draw_status(void)
 {
     static const Hint in_files[] = {{"Enter", "open"}, {"Space", "mark"}, {"c", "copy"}, {"x", "cut"}, {"v", "paste"},
                                     {"d", "trash"}, {"u", "undo"}, {":", "find"}, {"?", "help"}, {"a", "programs"}, {"Tab", "program"}};
-    static const Hint after[] = {{"Tab", "files"}, {"z", "zoom"}, {"a", "programs"}, {":", "find"}, {"1-9", "choose"}, {"x", "close"},
-                                 {"d", "detach"}, {"<>", "border"}, {"?", "help"}, {"q", "quit"}, {"Esc", "back"}};
+    static const Hint after[] = {{"Tab", "files"}, {"z", "zoom"}, {"a", "programs"}, {":", "find"}, {"1-9", "choose"}, {"s", "split"}, {"o", "other"}, {"x", "close"},
+                                 {"d", "detach"}, {"<>+-", "borders"}, {"?", "help"}, {"q", "quit"}, {"Esc", "back"}};
     char t[300];
     int y = H - 1;
     scr_fill(0, y, W, 1, scr_style(DK_TEXT, DK_PANEL, 0));
@@ -1030,6 +1357,7 @@ static void draw_status(void)
         return;
     }
     if (in_program) {
+        draw_song(y, width, 60);
         draw_hints(1, y, width - 2, (Hint[]){{prefix_name, "dcos"}}, 1);
         return;
     }
@@ -1039,6 +1367,7 @@ static void draw_status(void)
     else
         snprintf(t, sizeof t, "%d of %d", files.nv ? files.cur + 1 : 0, files.nv);
     int w = (int)strlen(t);
+    width -= draw_song(y, width, W >= 100 ? W / 4 : 0);
     scr_text(width - w - 1, y, w, scr_style(marked ? DK_WARN : DK_DIM, DK_PANEL, 0), t);
     draw_hints(1, y, width - w - 4, in_files, LEN(in_files) - !npanes);
 }
@@ -1054,12 +1383,18 @@ static void draw(void)
         scr_flush();
         return;
     }
+    if (saver) {
+        draw_cells(saver, (Area){0, 0, W, H});
+        saver->changed = false;
+        scr_flush();
+        return;
+    }
     if (!alone() || !in_program)
         draw_files();
     if (!alone() || in_program) {
         Span s = program_span();
         if (pane())
-            draw_program(s);
+            draw_programs(s);
         else
             draw_preview(s);
     }
@@ -1068,6 +1403,7 @@ static void draw(void)
     draw_status();
     switch (mode) {
     case M_BOOT: draw_apps(true); break;
+    case M_NEWS: draw_news(); break;
     case M_APPS: draw_apps(false); break;
     case M_THEMES: draw_themes(); break;
     case M_HELP: draw_help(); break;
@@ -1077,6 +1413,9 @@ static void draw(void)
     scr_flush();
 }
 
+/* The bookmarks, and after them the folders used last. */
+static const char *pick_folder(int ref) { return ref < nbookmarks ? bookmarks[ref] : recent[ref - nbookmarks]; }
+
 static const char *pick_name(const Pick *p, char *buf, size_t size)
 {
     const App *a;
@@ -1084,6 +1423,8 @@ static const char *pick_name(const Pick *p, char *buf, size_t size)
     case P_TAB: return panes[p->ref]->name;
     case P_ACTION: return actions[p->ref].name;
     case P_FILE: return found[p->ref];
+    case P_LAYOUT: return layouts[p->ref];
+    case P_FOLDER: path_short(buf, size, pick_folder(p->ref)); return buf;
     case P_APP: break;
     }
     a = &apps[p->ref];
@@ -1093,12 +1434,12 @@ static const char *pick_name(const Pick *p, char *buf, size_t size)
 
 static void draw_palette(void)
 {
-    char b[160], t[64];
+    char b[PATH_SIZE], t[64];
     open_box(76, 20, "Find");
     int x = box.x + 1, w = box.w - 2, y = box.y + 1;
     scr_text(x + 1, y, 1, scr_style(DK_ACCENT, DK_PANEL, VA_BOLD), ":");
-    snprintf(b, sizeof b, "%.*s", (int)imin((int)prompt.at, 150), prompt.text);
-    int bw = scr_tail(x + 3, y, w - 24, scr_style(DK_TEXT, DK_PANEL, 0), prompt.at < 150 ? b : prompt.text);
+    snprintf(b, sizeof b, "%.*s", (int)prompt.at, prompt.text);
+    int bw = scr_tail(x + 3, y, w - 24, scr_style(DK_TEXT, DK_PANEL, 0), b);
     scr_text(x + 3 + bw, y, w - 24 - bw, scr_style(DK_TEXT, DK_PANEL, 0), prompt.text + prompt.at);
     scr_cursor(x + 3 + bw, y, true);
     snprintf(t, sizeof t, "%d files%s", nfound, finding ? " ..." : nfound >= FIND_MAX ? ", not all" : "");
@@ -1122,6 +1463,8 @@ static void draw_palette(void)
             side = t;
             break;
         case P_APP: side = "program"; fg = DK_ACCENT2; break;
+        case P_LAYOUT: side = "layout"; fg = DK_WARN; break;
+        case P_FOLDER: side = p->ref < nbookmarks ? "bookmark" : "used"; fg = DK_ACCENT; break;
         case P_FILE:
             if (name[strlen(name) - 1] == '/')
                 side = "folder", fg = DK_ACCENT;
@@ -1134,8 +1477,11 @@ static void draw_palette(void)
         scr_tail(x + 1, row, w - sw - 4, s, name);
         scr_text(x + w - sw - 1, row, sw, sel ? s : scr_style(DK_DIM, DK_PANEL, 0), side);
     }
-    draw_hints(x + 1, box.y + box.h - 2, w - 2, (Hint[]){{"Enter", "do or open"}, {"Tab", "show in the folder"},
-                                                         {"Esc", "back"}}, 3);
+    PickKind k = npicks ? picks[pick].kind : P_ACTION;
+    Hint h[] = {{"Enter", "do or open"}, {"Esc", "back"}, {"Tab", "show in the folder"}};
+    if (k == P_LAYOUT || (k == P_FOLDER && picks[pick].ref < nbookmarks))
+        h[2] = (Hint){"Del", "remove"};
+    draw_hints(x + 1, box.y + box.h - 2, w - 2, h, k == P_FILE || h[2].key[0] == 'D' ? 3 : 2);
 }
 
 /* ---- questions --------------------------------------------------------- */
@@ -1358,6 +1704,50 @@ static void toggle_zoom(void)
     fit_panes();
 }
 
+static void open_shell(void);
+
+static void toggle_stacked(void)
+{
+    if (!npanes) {
+        complain("Start a program first");
+        return;
+    }
+    if (stacked) {
+        stacked = false;
+        slot[0] = pane();
+    } else if (rows() < 9) {
+        complain("The window is too low for two programs");
+        return;
+    } else {
+        Pane *top = pane(), *low = index_of(previous) >= 0 && previous != top ? previous
+                                   : npanes > 1 ? panes[(cur + 1) % npanes] : NULL;
+        if (!low) { /* there is only one: a shell keeps it company */
+            open_shell();
+            low = pane();
+            if (low == top)
+                return;
+            slot[0] = top;
+        }
+        slot[1] = low;
+        stacked = true;
+    }
+    zoom = false;
+    slot[0]->changed = true;
+    focus(true);
+}
+
+static void other_half(int which) /* 0 upper, 1 lower, -1 the other */
+{
+    if (stacked)
+        show_pane(index_of(slot[which >= 0 ? which : slot[0] == pane()]));
+}
+
+static void move_lower_border(int by)
+{
+    upper = iclamp(upper + by, 10, 90);
+    fit_panes();
+}
+
 static void move_border(int by)
 {
     split = iclamp(split + by, 15, 80);
@@ -1381,7 +1771,7 @@ static void send_key(const Event *ev)
         return;
     }
     if (ev->mods == MOD_SHIFT && (ev->key == K_PGUP || ev->key == K_PGDN) && !p->vt->on_alt) {
-        scroll_back(ev->key == K_PGUP ? rows() - 1 : 1 - rows());
+        scroll_back(ev->key == K_PGUP ? area(p).h - 1 : 1 - area(p).h);
         return;
     }
     int n = vt_key(p->vt, ev->key, ev->mods, b);
@@ -1416,14 +1806,29 @@ static void prefix_command(const Event *ev)
     case 'x': ask_close(); break;
     case '<': case K_LEFT: move_border(-3); keep = true; break;
     case '>': case K_RIGHT: move_border(3); keep = true; break;
-    case K_PGUP: scroll_back(rows() - 1); keep = true; break;
-    case K_PGDN: scroll_back(1 - rows()); keep = true; break;
+    case K_PGUP: scroll_back(area(pane()).h - 1); keep = true; break;
+    case K_PGDN: scroll_back(1 - area(pane()).h); keep = true; break;
+    case 's': toggle_stacked(); break;
+    case 'o': other_half(-1); break;
+    case K_UP: other_half(0); break;
+    case K_DOWN: other_half(1); break;
+    case '+': move_lower_border(5); keep = true; break;
+    case '-': move_lower_border(-5); keep = true; break;
     case 'd': detach(); break;
     case 't': open_themes(); break;
     case '?': help_top = 0; mode = M_HELP; break;
     case 'q': quit(); break;
     }
     prefixed = keep; /* these are pressed many times in a row */
+}
+
+static void toggle_bookmark(void)
+{
+    int r = bookmark_toggle(files.dir);
+    if (r < 0)
+        complain("The bookmark was not saved: %s", strerror(errno));
+    else
+        say(r ? "Bookmarked. : finds it" : "The bookmark is taken away");
 }
 
 static void files_key(const Event *ev)
@@ -1500,6 +1905,7 @@ static void files_key(const Event *ev)
             open_apps(path);
         break;
     case 'a': open_apps(NULL); break;
+    case 'b': toggle_bookmark(); break;
     case ':': open_palette(); break;
     case '$': case '!': open_shell(); break;
     case 't': open_themes(); break;
@@ -1573,7 +1979,7 @@ static bool runs_plain(const char *name)
 
 static void add_pick(PickKind kind, int ref, int extra)
 {
-    char b[160];
+    char b[PATH_SIZE];
     Pick p = {kind, ref, 0};
     int s = match(prompt.text, pick_name(&p, b, sizeof b));
     if (s < 0)
@@ -1585,10 +1991,22 @@ static void add_pick(PickKind kind, int ref, int extra)
 static void list_picks(void)
 {
     Pick was = npicks && pick ? picks[pick] : (Pick){P_FILE, -1, 0};
-    picks = xrealloc(picks, (size_t)(MAX_PANES + LEN(actions) + napps + nfound) * sizeof *picks);
+    picks = xrealloc(picks, (size_t)(MAX_PANES + LEN(actions) + napps + nfound + nlayouts + nbookmarks + nrecent) * sizeof *picks);
     npicks = 0;
     for (int i = 0; i < npanes; i++)
         add_pick(P_TAB, i, 120);
+    for (int i = 0; i < nlayouts; i++)
+        add_pick(P_LAYOUT, i, 110);
+    /* Without a text only some of the last folders, not to hide the actions. */
+    for (int i = 0, some = 0; i < nbookmarks + nrecent && (prompt.text[0] || i < nbookmarks || some < 4); i++) {
+        bool again = strcmp(pick_folder(i), files.dir) == 0;
+        for (int k = 0; i >= nbookmarks && k < nbookmarks && !again; k++)
+            again = strcmp(bookmarks[k], pick_folder(i)) == 0;
+        if (again)
+            continue;
+        add_pick(P_FOLDER, i, i < nbookmarks ? 100 : 60);
+        some += i >= nbookmarks;
+    }
     for (int i = 0; i < LEN(actions); i++)
         if (actions[i].where != IN_PROGRAM || npanes)
             add_pick(P_ACTION, i, 90);
@@ -1619,6 +2037,8 @@ static void open_palette(void)
     mode = M_PALETTE;
     find_start(files.dir, files.hidden);
     finding = find_step(15);
+    places_load();
+    layouts_load();
     npicks = 0;
     palette_changed();
 }
@@ -1648,7 +2068,176 @@ static void toggle_load(void)
         complain("Not saved: %s", strerror(errno));
 }
 
+/* ---- layouts ----------------------------------------------------------- */
+
+static char layout_name[64], wanted_layout[64]; /* wanted: to be opened when there is a window */
+
+static void save_layout(void)
+{
+    static Layout l;
+    char dir[PATH_SIZE];
+    l = (Layout){.split = split, .upper = upper, .below = -1, .in_program = in_program};
+    snprintf(l.dir, sizeof l.dir, "%s", files.dir);
+    for (int i = 0; i < npanes; i++) {
+        Pane *p = panes[i];
+        if (p->told)
+            continue;
+        if (stacked ? p == slot[0] : p == pane())
+            l.above = l.n;
+        if (stacked && p == slot[1]) {
+            l.below = l.n;
+            l.below_first = p == pane();
+        }
+        snprintf(dir, sizeof dir, "%s", p->dir);
+        if (strcmp(p->name, "shell") == 0)
+            pane_dir(p, dir, sizeof dir);
+        l.program[l.n++] = (LayoutProgram){xstrdup(p->name), p->file ? xstrdup(p->file) : NULL, xstrdup(dir)};
+    }
+    for (int i = 0; i < l.n; i++)
+        if (strchr(l.program[i].dir, '\n') || (l.program[i].file && strchr(l.program[i].file, '\n')))
+            errno = EINVAL, l.n = -1;
+    if (l.n >= 0 && !strchr(l.dir, '\n') && layout_write(layout_name, &l))
+        say("Saved. dcos @%s opens it, and so does :", layout_name);
+    else
+        complain("The layout was not saved: %s", strerror(errno));
+    layout_free(&l);
+}
+
+static void layout_named(const char *name)
+{
+    if (!name[0])
+        return;
+    if (!layout_good_name(name)) {
+        complain("That cannot be the name of a layout");
+        return;
+    }
+    bool same = strcmp(name, layout_name) == 0;
+    snprintf(layout_name, sizeof layout_name, "%s", name);
+    if (!same && layout_exists(name))
+        confirm(save_layout, "Replace the layout %s?", name);
+    else
+        save_layout();
+}
+
+/* The program of a layout that runs already, and is not in use by it. */
+static Pane *running_one(const LayoutProgram *p, Pane *const *used, int n)
+{
+    char dir[PATH_SIZE];
+    for (int i = 0; i < npanes; i++) {
+        Pane *q = panes[i];
+        bool taken = q->told || strcmp(q->name, p->name) != 0 || !q->file != !p->file
+                     || (p->file && strcmp(p->file, q->file) != 0);
+        for (int k = 0; k < n && !taken; k++)
+            taken = used[k] == q;
+        if (!taken && strcmp(p->name, "shell") == 0) {
+            pane_dir(q, dir, sizeof dir);
+            taken = strcmp(dir, p->dir) != 0;
+        }
+        if (!taken)
+            return q;
+    }
+    return NULL;
+}
+
+static void open_layout(const char *name)
+{
+    static Layout l;
+    Pane *got[LAYOUT_MAX] = {0};
+    int missing = 0;
+    if (!layout_read(name, &l)) {
+        complain("The layout %s cannot be opened: %s", name, strerror(errno));
+        layout_free(&l);
+        return;
+    }
+    if (!go(l.dir, NULL)) { /* which tells why */
+        layout_free(&l);
+        return;
+    }
+    snprintf(layout_name, sizeof layout_name, "%s", name);
+    split = l.split;
+    upper = l.upper;
+    stacked = zoom = false;
+    if (npanes)
+        slot[0] = pane();
+    for (int i = 0; i < l.n; i++) {
+        const LayoutProgram *p = &l.program[i];
+        App *a = app_named(p->name);
+        const char *command = !strcmp(p->name, "shell") ? login_shell() : !strcmp(p->name, "editor") ? other_editor()
+                              : a && a->path[0] ? a->command : NULL;
+        got[i] = running_one(p, got, i);
+        if (!got[i] && command && run_in(p->name, command, p->file, p->dir))
+            got[i] = pane();
+        missing += !got[i];
+    }
+    Pane *a = l.n ? got[l.above] : NULL, *b = l.n && l.below >= 0 ? got[l.below] : NULL;
+    if (a && b && a != b) {
+        slot[0] = a;
+        slot[1] = b;
+        cur = index_of(a);
+        stacked = true;
+        show_pane(index_of(l.below_first ? b : a));
+    } else if (a || b) {
+        show_pane(index_of(a ? a : b));
+    }
+    focus(l.in_program);
+    if (missing)
+        complain("Layout %s: %d of its programs could not be started", name, missing);
+    else
+        say("Layout %s", name);
+    layout_free(&l);
+}
+
+static char removing[64];
+
+static void remove_layout(void)
+{
+    if (layout_remove(removing))
+        say("The layout %s is removed", removing);
+    else
+        complain("%s: %s", removing, strerror(errno));
+}
+
+static void set_idle(void)
+{
+    char v[16];
+    saver_after = saver_after ? 0 : 10;
+    snprintf(v, sizeof v, "%d", saver_after);
+    if (dk_set(own_config, "saver", v) != 0)
+        complain("Not saved: %s", strerror(errno));
+    else if (saver_after)
+        say("The screensaver starts after %d minutes without a key", saver_after);
+    else
+        say("The screensaver does not start by itself");
+}
+
 static void files_key(const Event *ev);
+
+static void do_own(int what)
+{
+    switch (what) {
+    case OWN_LOAD: toggle_load(); break;
+    case OWN_SAVE: ask("Name of the layout:", layout_name, layout_named, NULL); break;
+    case OWN_SAVER: start_saver(); break;
+    case OWN_IDLE: set_idle(); break;
+    }
+}
+
+/* Del on a layout or a bookmark. */
+static void remove_pick(void)
+{
+    Pick p = npicks ? picks[pick] : (Pick){P_ACTION, 0, 0};
+    if (p.kind == P_LAYOUT) {
+        snprintf(removing, sizeof removing, "%s", layouts[p.ref]);
+        close_palette();
+        confirm(remove_layout, "Remove the layout %s?", removing);
+    } else if (p.kind == P_FOLDER && p.ref < nbookmarks) {
+        char dir[PATH_SIZE];
+        snprintf(dir, sizeof dir, "%s", bookmarks[p.ref]);
+        if (bookmark_toggle(dir) < 0)
+            complain("Not saved: %s", strerror(errno));
+        list_picks();
+    }
+}
 
 static void do_pick(bool show)
 {
@@ -1658,7 +2247,9 @@ static void do_pick(bool show)
     Pick p = picks[pick];
     if (show && p.kind != P_FILE)
         return;
-    bool ok = p.kind != P_FILE || path_join(path, sizeof path, files.dir, found[p.ref]);
+    bool ok = p.kind == P_FILE ? path_join(path, sizeof path, files.dir, found[p.ref])
+              : p.kind == P_FOLDER ? fmt(path, sizeof path, "%s", pick_folder(p.ref))
+              : p.kind == P_LAYOUT ? fmt(path, sizeof path, "%s", layouts[p.ref]) : true;
     close_palette();
     if (!ok) {
         complain("The path is too long");
@@ -1667,10 +2258,16 @@ static void do_pick(bool show)
     switch (p.kind) {
     case P_TAB: show_pane(p.ref); break;
     case P_APP: run_app(&apps[p.ref], NULL); break;
+    case P_LAYOUT: open_layout(path); break;
+    case P_FOLDER:
+        focus(false);
+        if (go(path, NULL))
+            place_used(path);
+        break;
     case P_ACTION: {
         Event ev = {.type = EV_KEY, .key = actions[p.ref].press};
         if (actions[p.ref].where == OWN) {
-            toggle_load();
+            do_own(actions[p.ref].press);
         } else if (after_prefix(p.ref)) {
             prefix_command(&ev);
         } else {
@@ -1711,6 +2308,12 @@ static void palette_key(const Event *ev)
     case K_DOWN: pick++; break;
     case K_PGUP: pick -= box.n; break;
     case K_PGDN: pick += box.n; break;
+    case K_DEL:
+        if (prompt.text[prompt.at])
+            prompt_key(ev);
+        else
+            remove_pick();
+        return;
     default:
         if (ev->mods & MOD_CTRL && (ev->key == 'c' || ev->key == 'p'))
             close_palette();
@@ -1738,10 +2341,22 @@ static void themes_key(const Event *ev)
         use_theme(pick = to);
 }
 
+static void close_news(void)
+{
+    nnews = older_news = 0;
+    mode = M_MAIN;
+}
+
 static void key(const Event *ev)
 {
+    if (saver) { /* which may be locked: nothing else gets the key */
+        char b[32];
+        pane_send(saver, b, (size_t)vt_key(saver->vt, ev->key, ev->mods, b));
+        return;
+    }
     switch (mode) {
-    case M_BOOT: mode = M_MAIN; return;
+    case M_BOOT: mode = M_MAIN; open_news(); return;
+    case M_NEWS: close_news(); return;
     case M_APPS: apps_key(ev); return;
     case M_THEMES: themes_key(ev); return;
     case M_PALETTE: palette_key(ev); return;
@@ -1798,7 +2413,9 @@ static void box_mouse(const Event *ev)
             }
             return;
         }
-        if (mode == M_BOOT || mode == M_HELP || (!in && mode == M_APPS)) {
+        if (mode == M_NEWS) {
+            close_news();
+        } else if (mode == M_BOOT || mode == M_HELP || (!in && mode == M_APPS)) {
             mode = M_MAIN;
         } else if (!in) {
             use_theme(theme_before);
@@ -1818,17 +2435,25 @@ static void box_mouse(const Event *ev)
 
 static void mouse(const Event *ev)
 {
-    static bool dragging;
-    if (W < MIN_W || H < MIN_H || mode == M_PROMPT || mode == M_CONFIRM)
+    static enum { NOT, SIDE, HEIGHT } dragging;
+    static const Pane *held; /* a button was pressed on it */
+    if (saver || W < MIN_W || H < MIN_H || mode == M_PROMPT || mode == M_CONFIRM)
         return;
     if (mode != M_MAIN) {
         box_mouse(ev);
         return;
     }
     if (ev->act == MA_UP)
-        dragging = false;
+        dragging = NOT;
     if (!alone() && ev->act == MA_DOWN && ev->x == left_width()) {
-        dragging = true;
+        dragging = SIDE;
+        return;
+    }
+    if (dragging == HEIGHT) {
+        if (ev->act == MA_MOVE) {
+            upper = iclamp((ev->y * 100 - 50) / rows(), 10, 90);
+            fit_panes();
+        }
         return;
     }
     if (dragging) {
@@ -1874,10 +2499,26 @@ static void mouse(const Event *ev)
         }
         return;
     }
-    if (ev->act == MA_DOWN && !in_program)
-        focus(true);
+    if (both()) {
+        if (ev->act == MA_DOWN && ev->y == area(slot[1]).y - 1) {
+            dragging = HEIGHT;
+            return;
+        }
+        p = slot[ev->y >= area(slot[1]).y];
+    }
+    /* What began in one program goes on there. */
+    if (ev->act == MA_DOWN)
+        held = p;
+    else if (index_of(held) >= 0 && (ev->act == MA_UP || (ev->act == MA_MOVE && ev->btn)) && seen(held))
+        p = panes[index_of(held)];
+    if (ev->act == MA_UP)
+        held = NULL;
+    if (ev->act == MA_DOWN && (!in_program || p != pane()))
+        show_pane(index_of(p));
     char b[32];
-    int n = vt_mouse(p->vt, ev->act, ev->btn, ev->wheel, ev->mods, ev->x - s.x, ev->y - 1, b);
+    Area a = area(p);
+    int n = vt_mouse(p->vt, ev->act, ev->btn, ev->wheel, ev->mods, iclamp(ev->x - a.x, 0, a.w - 1),
+                     iclamp(ev->y - a.y, 0, a.h - 1), b);
     if (n) {
         pane_send(p, b, (size_t)n);
     } else if (ev->act == MA_WHEEL && p->vt->on_alt && p->vt->mouse == VM_NONE) {
@@ -1886,11 +2527,14 @@ static void mouse(const Event *ev)
             pane_send(p, b, (size_t)n);
     } else if (ev->act == MA_WHEEL) {
         p->view = iclamp(p->view - ev->wheel * 3, 0, vt_history(p->vt));
+        p->changed = true;
     }
 }
 
 static void pasted(const Event *ev)
 {
+    if (saver)
+        return;
     if (mode == M_PROMPT || mode == M_PALETTE) {
         prompt_insert(ev->text, strcspn(ev->text, "\r\n"));
         if (prompt.changed)
@@ -1915,6 +2559,7 @@ static void leave_client(char what)
 {
     if (client < 0)
         return;
+    close_saver(); /* it would draw for nobody */
     term_unwatch(client);
     term_detach();
     session_say(client, what);
@@ -1985,7 +2630,7 @@ static void new_client(void *ctx)
         }
     }
     color_bits = h.bits;
-    scr_ascii(h.ascii);
+    scr_ascii(ascii_only = h.ascii);
     if (h.prefix[0])
         set_prefix(h.prefix);
     use_theme(h.theme[0] ? dk_theme_find(h.theme) : theme_no);
@@ -1993,6 +2638,9 @@ static void new_client(void *ctx)
     fit_panes();
     scr_redraw();
     prefixed = false;
+    touched = now_ms();
+    if (h.layout[0])
+        snprintf(wanted_layout, sizeof wanted_layout, "%s", h.layout);
     if (again && mode == M_MAIN) {
         message[0] = 0;
         if (apps_load() || h.check)
@@ -2000,6 +2648,8 @@ static void new_client(void *ctx)
         if (h.dir[0] && go(h.dir, NULL))
             focus(false);
         stale = true;
+        if (mode == M_MAIN)
+            open_news(); /* or else after the check */
     }
     dirty = true;
 }
@@ -2053,7 +2703,7 @@ static void list(void)
 int main(int argc, char **argv)
 {
     struct dk_config shared;
-    const char *folder = NULL, *theme = NULL, *prefix = NULL, *settings_problem = NULL;
+    const char *folder = NULL, *layout = NULL, *theme = NULL, *prefix = NULL, *settings_problem = NULL;
     char value[200];
     bool check = false, only_list = false, fresh = false;
     int bits = -1, ascii = -1;
@@ -2088,10 +2738,20 @@ int main(int argc, char **argv)
                 return bad("not 0, 16, 256 or 24bit", v);
         } else if (a[0] == '-' && a[1]) {
             return bad("unknown option", a);
+        } else if (a[0] == '@') {
+            layout = a + 1;
         } else {
             folder = a;
         }
     }
+    if (layout && !*layout) {
+        layouts_load();
+        for (int i = 0; i < nlayouts; i++)
+            puts(layouts[i]);
+        return 0;
+    }
+    if (layout && !layout_exists(layout))
+        return bad("no such layout", layout);
     if (theme && !strcmp(theme, "list")) {
         for (int i = 0; i < dk_theme_count(); i++)
             puts(dk_theme_get(i)->name);
@@ -2121,9 +2781,17 @@ int main(int argc, char **argv)
         files.hidden = !strcasecmp(value, "yes");
     if (dk_get(own_config, "load", value, sizeof value))
         show_load = strcasecmp(value, "no") != 0;
+    if (dk_get(own_config, "song", value, sizeof value))
+        show_song = strcasecmp(value, "no") != 0;
+    if (dk_get(own_config, "git", value, sizeof value))
+        show_git = strcasecmp(value, "no") != 0;
+    if (dk_get(own_config, "quiet", value, sizeof value))
+        quiet_after = iclamp(atoi(value), 0, 86400);
+    if (dk_get(own_config, "saver", value, sizeof value))
+        saver_after = iclamp(atoi(value), 0, 1440);
     color_bits = bits >= 0 ? bits : shared.color >= 0 ? shared.color : dk_color_bits();
     painted = shared.background != 0;
-    scr_ascii(ascii == 1 || shared.ascii == 1);
+    scr_ascii(ascii_only = ascii == 1 || shared.ascii == 1);
 
     if (only_list || !isatty(STDOUT_FILENO)) {
         apps_load();
@@ -2140,7 +2808,9 @@ int main(int argc, char **argv)
     hello.bits = color_bits;
     hello.mouse = shared.mouse != 0;
     hello.check = check;
-    hello.ascii = ascii == 1 || shared.ascii == 1;
+    hello.ascii = ascii_only;
+    if (layout)
+        snprintf(hello.layout, sizeof hello.layout, "%s", layout);
     if (theme)
         snprintf(hello.theme, sizeof hello.theme, "%s", dk_theme_get(theme_no)->name);
     if (prefix)
@@ -2214,10 +2884,14 @@ int main(int argc, char **argv)
     }
     if (listener >= 0)
         term_watch(listener, new_client, NULL);
+    else if (layout)
+        snprintf(wanted_layout, sizeof wanted_layout, "%s", layout);
     notify_fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
     if (notify_fd >= 0)
         term_watch(notify_fd, notified, NULL);
     watch_dir();
+    ask_git();
+    places_load();
     use_theme(theme_no);
     if (changed || check)
         mode = M_BOOT;
@@ -2228,22 +2902,35 @@ int main(int argc, char **argv)
     else if (settings_problem)
         complain("~/.config/dcos/config: %s has a value that is not understood", settings_problem);
 
-    uint64_t drawn = 0, load_at = 0; /* when to read it next */
+    uint64_t drawn = 0, load_at = 0, song_at = 0; /* when to read them next */
     uint64_t born = now_ms();
+    touched = born;
     if (term_attached())
         term_size(&W, &H);
     while (running) {
         look_after_panes();
+        look_after_saver();
+        if (wanted_layout[0] && W) {
+            char name[64];
+            snprintf(name, sizeof name, "%s", wanted_layout);
+            wanted_layout[0] = 0;
+            open_layout(name);
+        }
         uint64_t t = now_ms();
         if (stale && t - loaded_at >= 200)
             reload();
-        if (pane() && pane()->changed && (in_program || !alone()))
-            dirty = true;
+        for (int i = 0; i < npanes; i++)
+            dirty |= panes[i]->changed && seen(panes[i]);
         if (load_shown() && t >= load_at) {
             Load l = load_read();
             load_at = t + (l.cpu < 0 ? 500 : 2000);
             dirty |= l.cpu != load.cpu || l.mem != load.mem;
             load = l;
+        }
+        bool songs = show_song && term_attached() && W >= WIDE;
+        if (songs && t >= song_at) {
+            song_ask(redraw);
+            song_at = t + 4000;
         }
         if (mode == M_PALETTE && finding)
             palette_work();
@@ -2263,8 +2950,20 @@ int main(int argc, char **argv)
         for (int i = 0; i < npanes; i++)
             if (panes[i]->on && (wait < 0 || wait > 20))
                 wait = 20;
+        if (saver && saver->on && (wait < 0 || wait > 20))
+            wait = 20;
         if (load_shown() && (wait < 0 || t + (uint64_t)wait > load_at))
             wait = (int)(load_at - t);
+        if (songs && (wait < 0 || t + (uint64_t)wait > song_at))
+            wait = (int)(song_at - t);
+        int look = panes_wait(t);
+        if (look >= 0 && (wait < 0 || wait > look))
+            wait = look;
+        if (saver_after && !saver && term_attached()) {
+            uint64_t at = touched + (uint64_t)saver_after * 60000;
+            look = at > t ? (int)(at - t) : 0;
+            wait = wait < 0 ? look : imin(wait, look);
+        }
         if (mode == M_PALETTE && finding)
             wait = 0;
         if (!W) { /* the first client is on its way */
@@ -2274,6 +2973,8 @@ int main(int argc, char **argv)
         Event ev;
         if (!term_poll(&ev, wait))
             continue;
+        if (ev.type == EV_KEY || ev.type == EV_MOUSE || ev.type == EV_PASTE)
+            touched = now_ms();
         switch (ev.type) {
         case EV_KEY: key(&ev); dirty = true; break;
         case EV_MOUSE:
@@ -2306,6 +3007,8 @@ int main(int argc, char **argv)
     job_wait();
     while (npanes)
         drop_pane(npanes - 1);
+    close_saver();
+    git_forget();
     leave_client(SAY_ENDED);
     term_detach();
     return 0;

@@ -1,10 +1,10 @@
-.TH DCOS 1 "December 2026" "dcos 0.3.0"
+.TH DCOS 1 "December 2026" "dcos 0.4.0"
 .SH NAME
 dcos \- files and the dc programs side by side
 .SH SYNOPSIS
 .B dcos
 .RI [ options ]
-.RI [ folder ]
+.RI [ folder " | @" layout ]
 .SH DESCRIPTION
 Shows a folder on the left and running programs on the right. Enter opens a file
 in the program that is made for it. Up to nine programs run at the same time, as
@@ -19,6 +19,17 @@ detaches: the programs go on in the background, and the next
 comes back to them. The same happens when the terminal is closed or the connection
 is lost, if programs are running. There is one session for a user, in one terminal
 at a time.
+.PP
+.BI @ layout
+opens a folder with its programs, as they were saved with
+.B :
+and
+.IR "Save the layout" .
+.B @
+alone lists the layouts.
+.PP
+A tab tells when a program that is not seen rings the bell, is ready with a command,
+is quiet or has ended. What happened while detached is shown when coming back.
 .SH OPTIONS
 .TP
 .BR \-t ", " \-\-theme " \fINAME\fR"
@@ -58,11 +69,11 @@ for all of them, or
 to find an action, a program or a file by a part of its name. In a program every key goes to the program, except
 .BR Ctrl+Space ,
 which is followed by a command:
-.BR Tab " to the files, " z " for the whole window, " a " for another program, " x " to close, " d " to detach, " q " to quit."
+.BR Tab " to the files, " z " for the whole window, " a " for another program, " s " for two programs one above the other, " o " to the other one, " x " to close, " d " to detach, " q " to quit."
 .SH FILES
 .TP
 .I ~/.config/dcos/config
-.BR theme ", " prefix ", " split " (15\-80, per cent), " hidden " and " load " (yes or no),"
+.BR theme ", " prefix ", " split " (15\-80, per cent), " hidden ", " load ", " song " and " git " (yes or no), " quiet " (seconds) and " saver " (minutes),"
 as
 .IR "key = value" .
 .TP
@@ -71,6 +82,15 @@ Programs of your own. A section
 .RI [ name ]
 has the lines
 .BR command ", " files " (extensions, and " text " for any text file) and " about .
+.TP
+.I ~/.config/dcos/layouts/
+The layouts.
+.TP
+.I ~/.config/dcos/bookmarks
+The bookmarks, one folder on a line.
+.TP
+.I ~/.local/state/dcos/folders
+The folders used last.
 .TP
 .I ~/.config/dc/config
 Settings shared by the dc programs.

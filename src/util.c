@@ -138,6 +138,15 @@ bool make_dirs(const char *path)
     return mkdir(p, 0700) == 0 || errno == EEXIST;
 }
 
+void user_file(char *out, size_t size, const char *var, const char *sub, const char *file)
+{
+    const char *x = getenv(var), *home = getenv("HOME");
+    bool ok = x && *x == '/' ? fmt(out, size, "%s/dcos/%s", x, file)
+            : home && *home ? fmt(out, size, "%s/%s/dcos/%s", home, sub, file) : false;
+    if (!ok)
+        out[0] = 0;
+}
+
 void size_text(char out[16], uint64_t bytes)
 {
     static const char unit[] = "BKMGTPE";

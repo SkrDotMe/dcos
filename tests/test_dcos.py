@@ -281,6 +281,433 @@ def test_job_goes_on_detached(t):
     t.see("2 shell")
 
 
+def settings(t, text):
+    t.file(".config/dcos/config", text, t.home)
+
+
+def at(t, text):
+    """The column and the row of a text on the screen."""
+    rows = t.screen().split("\n")
+    y = next(i for i, l in enumerate(rows) if text in l)
+    return rows[y].index(text), y
+
+
+def click(t, x, y, button=0, up=True):
+    t.type(f"\x1b[<{button};{x + 1};{y + 1}M" + (f"\x1b[<{button};{x + 1};{y + 1}m" if up else ""))
+
+
+def test_two_programs(t):
+    t.file("data.json", "{}")
+    with_top(t)
+    t.see("dctop <> 28 71")
+    t.keys("C-Space", "s")              # there is only one: a shell comes below
+    t.see("2 shell")
+    t.see("size 16 71")
+    t.see("\u2502$")
+    assert t.screen().count("2 shell") == 2, t.screen()
+    t.type("stty size")
+    t.keys("Enter")
+    t.see("11 71")
+    t.keys("C-Space", "o")
+    t.type("k")
+    t.see("key k")
+    t.keys("C-Space", "Down")
+    t.type("echo b''elow")
+    t.keys("Enter")
+    t.see("\u2502below")
+    t.keys("C-Space", "+", "+", "Escape")
+    t.see("size 19 71")
+    t.keys("C-Space", "z")
+    t.gone("dctop <>")
+    t.keys("C-Space", "z")
+    t.see("dctop <>")
+    t.keys("C-Space", "Tab")
+    t.see("Enter open")
+    t.keys("Enter")                     # goes to where the keys were
+    t.see("dcjson <")
+    t.see("dctop <>")
+    t.gone("below")
+    t.keys("C-Space", "2")              # the shell takes that place
+    t.see("\u2502below")
+    t.gone("dcjson <")
+    t.type("exit")
+    t.keys("Enter")                     # the other one gets the room
+    t.see("size 28 71")
+    t.type("j")
+    t.see("key j")
+    t.keys("C-Space", "s")              # the two that were used last
+    t.see("dcjson <")
+    t.see("dctop <>")
+    t.keys("C-Space", "s")
+    t.gone("dcjson <")
+
+
+def test_two_programs_with_the_mouse(t):
+    with_top(t)
+    t.keys("C-Space", "s")
+    t.see("size 16 71")
+    click(t, 60, 5)
+    t.type("m")
+    t.see("key m")
+    t.type(f"\x1b[<0;61;18M\x1b[<32;61;12M\x1b[<0;61;12m") # drag the name of the lower one
+    t.see("size 10 71")
+    click(t, 60, 20)
+    t.type("echo lo''wer")
+    t.keys("Enter")
+    t.see("\u2502lower")
+
+
+def test_two_programs_in_small_windows(t):
+    with_top(t)
+    t.keys("C-Space", "s")
+    t.see("size 16 71")
+    for w, h in ((60, 20), (40, 10), (30, 8), (120, 10), (200, 50), (120, 30)):
+        t.tmux("resize-window", "-t", "t", "-x", str(w), "-y", str(h))
+        time.sleep(0.15)
+    t.see("size 16 71")
+
+
+def test_notes_of_a_shell(t):
+    t.start()
+    t.type("$")
+    t.see("1 shell")
+    t.see("\u2502$")
+    t.type("sleep 2")
+    t.keys("Enter")
+    t.keys("C-Space", "a")
+    t.see("Type to search")
+    t.type("dctop")
+    t.keys("Enter")
+    t.see("dctop <>")
+    t.see("1 shell ready")
+    t.see("sleep is ready in shell, after ")
+    t.keys("C-Space", "1")
+    t.gone("shell ready")
+    t.type("sleep 1; printf '\\a'")
+    t.keys("Enter")
+    t.keys("C-Space", "2")
+    t.see("1 shell bell")
+    t.keys("C-Space", "1")
+    t.gone("shell bell")
+    t.type("sleep 1.5")                 # seen: nothing is told
+    t.keys("Enter")
+    time.sleep(2.2)
+    assert "is ready" not in t.screen()
+
+
+def test_note_of_silence(t):
+    settings(t, "quiet = 1\n")
+    t.program("dcmon", "#!/bin/sh\n[ \"$1\" ] && exit\nfor i in 1 2 3 4 5 6 7 8; do echo $i; sleep 0.25; done\nsleep 50\n")
+    t.start()
+    t.type(":")
+    t.type("dcmon")
+    t.keys("Enter")
+    t.see("\u25021")
+    t.keys("C-Space", "$")
+    t.see("1 dcmon quiet")
+    t.see("dcmon is quiet")
+
+
+def test_news_after_detach(t):
+    t.program("dcmon", "#!/bin/sh\n[ \"$1\" ] && exit\nsleep 1.5; echo result; exit 4\n")
+    t.start()
+    t.type("$")
+    t.see("\u2502$")
+    t.type("sleep 1.4")
+    t.keys("Enter")
+    t.keys("C-Space", ":")
+    t.type("dcmon")
+    t.keys("Enter")
+    t.see("2 dcmon")
+    t.keys("C-Space", "d")
+    t.see("code 0 done")
+    time.sleep(2.2)
+    t.tmux("kill-server")
+    t.start(boot=False)
+    t.see("While you were away")
+    t.see("sleep is ready in shell, after 1 s")
+    t.see("dcmon ended with code 4")
+    assert re.search(r"\d\d:\d\d  dcmon", t.screen()), t.screen()
+    t.keys("Escape")
+    t.gone("While you were away")
+    t.see("result")
+    t.keys("C-Space", "d")
+    t.see("code 0 done")
+    t.tmux("kill-server")
+    t.start(boot=False)                 # nothing new
+    t.see("2 dcmon ended")
+    assert "While you were away" not in t.screen()
+
+
+def git(t, *a):
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@localhost", *a], cwd=t.dir, check=True,
+                   env={**t.env, "GIT_CONFIG_NOSYSTEM": "1"}, capture_output=True)
+
+
+def test_git(t):
+    for n in ("changed", "same", "staged", "gone", "old name", "sub/deep", "sub/other", "clean/x"):
+        t.file(n, n * 9)
+    git(t, "init", "-b", "trunk")
+    git(t, "add", ".")
+    git(t, "commit", "-m", "x")
+    t.file("changed", "2")
+    t.file("staged", "2")
+    t.file("added", "2")
+    git(t, "add", "staged", "added")
+    git(t, "mv", "old name", "new name")
+    t.file("sub/deep", "2")
+    t.file("unknown", "2")
+    t.file("newdir/x", "2")
+    before = os.stat(t.dir + "/.git/index").st_mtime_ns
+    t.start()
+    t.see("trunk")
+    def mark(name):
+        line = next(l for l in t.screen().split("\n") if l.startswith(" " + name))
+        return re.sub(r"^ " + re.escape(name) + r"[/ ]*", "", line.split("\u2502")[0])[:1]
+    for name, want in (("changed", "M"), ("staged", "M"), ("added", "A"), ("new name", "A"), ("sub", "M"),
+                       ("unknown", "?"), ("newdir", "?")):
+        t.wait(lambda: mark(name) == want, f"{name}: {mark(name)}, not {want}")
+    assert mark("same").isdigit() and mark("clean").isdigit(), t.screen()
+    assert os.stat(t.dir + "/.git/index").st_mtime_ns == before
+    t.pick("sub")
+    t.keys("Enter")
+    t.see("~/work/sub")
+    t.wait(lambda: mark("deep") == "M" and mark("other").isdigit(), "not in the folder below")
+    t.keys("BSpace")
+    t.see("changed")
+    t.type("$")                         # a commit in the shell is noticed
+    t.see("\u2502$")
+    t.type("git add . && git -c user.name=t -c user.email=t@localhost commit -qm y")
+    t.keys("Enter")
+    t.wait(lambda: mark("changed").isdigit() and mark("unknown").isdigit(), "the commit is not seen")
+
+
+def test_git_does_not_run_what_the_repository_says(t):
+    t.file("a", "a")
+    git(t, "init", "-b", "trunk")
+    t.program("evil", f"#!/bin/sh\ntouch {t.home}/ran\n")
+    git(t, "config", "core.fsmonitor", t.bin + "/evil")
+    t.start()
+    t.see("trunk")
+    assert not os.path.exists(t.home + "/ran")
+
+
+def test_no_git(t):
+    settings(t, "git = no\n")
+    t.file("a", "a")
+    git(t, "init", "-b", "trunk")
+    t.start()
+    time.sleep(0.4)
+    assert "trunk" not in t.screen()
+
+
+def test_layout(t):
+    t.file("data.json", "{}")
+    os.mkdir(t.dir + "/sub")
+    t.start()
+    t.pick("data.json")
+    t.keys("Enter")
+    t.see("dcjson <")
+    t.keys("C-Space", "s")
+    t.see("2 shell")
+    t.see("\u2502$")
+    t.type("cd sub")
+    t.keys("Enter")
+    t.keys("C-Space", "-")
+    t.see("z zoom")
+    t.keys("Escape")
+    t.gone("z zoom")
+    t.keys("C-Space", ":")
+    t.type("save layout")
+    t.see("Save the layout")
+    t.keys("Enter")
+    t.see("Name of the layout:")
+    t.type("two words")
+    t.keys("Enter")
+    t.see("Saved. dcos @two words")
+    t.keys("C-Space", "q")
+    t.see("Quit, and")
+    t.type("y")
+    t.see("code 0 done")
+    t.tmux("kill-server")
+    saved = t.file(".config/dcos/layouts/x", "", t.home).replace("/x", "/two words")
+    with open(saved) as f:
+        text = f.read()
+    assert "file = ~/work/data.json" in text and "in = ~/work/sub" in text and "show = 1 2" in text, text
+    os.unlink(t.home + "/.config/dcos/layouts/x")
+    assert subprocess.run([DCOS, "@"], env=t.env, text=True, capture_output=True).stdout == "two words\n"
+    r = subprocess.run([DCOS, "@other"], env=t.env, text=True, capture_output=True)
+    assert r.returncode == 2 and "no such layout" in r.stderr
+    t.start("/ '@two words'", boot=False)
+    t.see("~/work ")
+    t.see("data.json>")
+    t.see("Layout two words")
+    t.type("pwd")
+    t.keys("Enter")
+    t.see("\u2502" + t.dir + "/sub")
+    t.keys("C-Space", ":")              # again: the same programs
+    t.type("two w")
+    t.see("layout")
+    t.keys("Enter")
+    t.see("Layout two words")
+    time.sleep(0.3)
+    assert "3 " not in t.screen().split("\n")[0], t.screen()
+    t.keys("C-Space", ":")
+    t.type("two w")
+    t.see("Del remove")
+    t.keys("DC")
+    t.see("Remove the layout two words?")
+    t.type("y")
+    t.see("is removed")
+    assert not os.path.exists(saved)
+
+
+def test_layout_that_does_not_fit_any_more(t):
+    t.file(".config/dcos/layouts/a", f"folder = {t.dir}\nsplit = x\nprogram = dcmon\nprogram = dctop\nnonsense\nshow = 1 9\nkeys = lower\n", t.home)
+    t.file(".config/dcos/layouts/b", "folder = /not/there\nprogram = dctop\n", t.home)
+    t.start("@a")
+    t.see("Layout a: 1 of its programs could not be started")
+    t.see("1 dctop")
+    t.keys("C-Space", ":")
+    t.type("b")
+    t.keys("C-u")
+    t.type("b")
+    t.wait(lambda: re.search(r"b +layout", t.screen()), "no layout")
+    while not re.search(r"^.*\bb +layout", t.screen(), re.M):
+        t.keys("Down")
+    t.keys("Escape")
+
+
+def test_bookmarks_and_last_folders(t):
+    for d in ("alpha", "beta"):
+        os.mkdir(f"{t.dir}/{d}")
+    t.start("alpha")
+    t.type("b")
+    t.see("Bookmarked")
+    t.keys("BSpace")
+    t.see("~/work ")
+    t.type(":")
+    t.wait(lambda: re.search(r"~/work/alpha +bookmark", t.screen()), "no bookmark")
+    t.type("work/alp")
+    t.keys("Enter")
+    t.gone(" Find ")
+    t.see("~/work/alpha ")
+    t.keys("BSpace", "Down")
+    t.keys("Enter")
+    t.see("~/work/beta ")
+    t.type("$")                         # that is using it
+    t.see("1 shell")
+    t.type("exit")
+    t.keys("Enter")
+    t.see("Enter open")
+    t.keys("BSpace")
+    t.see("~/work ")
+    t.type(":")
+    t.wait(lambda: re.search(r"~/work/beta +used", t.screen()), "not among the last ones")
+    t.type("work/alpha")
+    t.see("Del remove")
+    t.keys("DC")
+    t.wait(lambda: not re.search(r"bookmark", t.screen()), "still there")
+    t.keys("Escape")
+    with open(t.home + "/.config/dcos/bookmarks") as f:
+        assert f.read() == ""
+
+
+def test_song(t):
+    import socket, threading
+    path = t.home + "/.local/state/dcamp"
+    os.makedirs(path)
+    playing = ["0state=playing\ntitle=Evening Walk\nartist=The Lanterns\nalbum=x\n"]
+    s = socket.socket(socket.AF_UNIX)
+    s.bind(path + "/socket")
+    s.listen(5)
+    asked = []
+    def serve():
+        while True:
+            try:
+                c, _ = s.accept()
+            except OSError:
+                return
+            data = b""
+            while True:
+                d = c.recv(100)
+                if not d:
+                    break
+                data += d
+            asked.append(data)
+            c.sendall(playing[0].encode())
+            c.close()
+    threading.Thread(target=serve, daemon=True).start()
+    t.start()
+    t.see("The Lanterns - Evening")
+    assert asked[0] == b"status\0"
+    t.type("$")
+    t.see("\u266a The Lanterns - Evening Walk")
+    playing[0] = "0state=paused\ntitle=Evening Walk\n"
+    t.gone("The Lanterns")
+    playing[0] = "0state=playing\ntitle=\nartist=\nfile=/m/No Tags.v2.flac\n"
+    t.see("\u266a No Tags.v2 ")
+    s.close()
+
+
+SAVER = """#!/bin/sh
+[ "$1" ] && exit
+printf '\\033[?1049hstars'
+stty -icanon -echo
+dd bs=1 count=1 >/dev/null 2>&1
+printf '\\033[?1049l'
+"""
+
+
+def test_screensaver(t):
+    t.start()
+    t.type(":")
+    t.type("screensaver now")
+    t.keys("Enter")
+    t.see("dcsaver is not installed")
+    t.program("dcsaver", SAVER)
+    t.keys("q")
+    t.see("code 0 done")
+    t.tmux("kill-server")
+    t.start()
+    t.type("$")
+    t.see("\u2502$")
+    t.type("sleep 1.3")
+    t.keys("Enter")
+    t.keys("C-Space", ":")
+    t.type("screensaver now")
+    t.see("Screensaver now")
+    t.keys("Enter")
+    t.see("stars")
+    assert "shell" not in t.screen() and "CPU" not in t.screen()
+    time.sleep(1.6)
+    t.type("q")                         # only ends it
+    t.see("While you were away")
+    t.see("sleep is ready in shell")
+    t.keys("Escape")
+    t.gone("While you were away")
+    t.see("1 shell")
+    t.keys("C-Space", ":")
+    t.type("screensaver after")
+    t.keys("Enter")
+    t.see("starts after 10 minutes")
+    with open(t.home + "/.config/dcos/config") as f:
+        assert f.read() == "saver = 10\n"
+
+
+def test_screensaver_and_detach(t):
+    t.program("dcsaver", SAVER)
+    with_top(t)
+    t.keys("C-Space", ":")
+    t.type("screensaver now")
+    t.keys("Enter")
+    t.see("stars")
+    t.tmux("kill-server")
+    time.sleep(0.4)
+    t.start(boot=False)
+    t.see("dctop <>")
+
+
 def test_check_at_start(t):
     t.start(boot=False)
     t.see("3 of 14 programs ready")
