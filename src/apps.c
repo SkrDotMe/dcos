@@ -1,0 +1,420 @@
+#include "apps.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+App *apps;
+int napps;
+char apps_problem[200];
+
+static const struct { const char *name, *files, *about; } family[] = {
+    {"dcedit", "text", "Text editor"},
+    {"dcnotes", "md markdown", "Markdown notes"},
+    {"dcjson", "json jsonl ndjson geojson", "JSON viewer"},
+    {"dcamp", "mp3 opus ogg oga flac wav aif aiff m3u m3u8 pls", "Music player"},
+    {"dctop", "", "Processes, with a memory"},
+    {"dcmon", "", "System monitor"},
+    {"dcprobe", "pcap pcapng", "Network conversations"},
+    {"dcdocker", "", "Docker containers"},
+    {"dcrss", "", "News feeds"},
+    {"dcfolio", "", "Cryptocurrency prices"},
+    {"dcwar", "", "The war in Ukraine in numbers"},
+    {"dcgame", "", "Idle role-playing game"},
+    {"dcsaver", "", "Screensaver"},
+    {"dc96", "", "Windows 95 style desktop"},
+};
+
+static App *add_app(const char *name)
+{
+    apps = xrealloc(apps, (size_t)(napps + 1) * sizeof *apps);
+    App *a = &apps[napps++];
+    memset(a, 0, sizeof *a);
+    snprintf(a->name, sizeof a->name, "%s", name);
+    snprintf(a->command, sizeof a->command, "%s", name);
+    return a;
+}
+
+App *app_named(const char *name)
+{
+    for (int i = 0; i < napps; i++)
+        if (strcmp(apps[i].name, name) == 0)
+            return &apps[i];
+    return NULL;
+}
+
+/* ---- the user's list --------------------------------------------------- */
+
+static void base_dir(char *out, size_t size, const char *var, const char *sub, const char *file)
+{
+    const char *x = getenv(var), *home = getenv("HOME");
+    bool ok = x && *x == '/' ? fmt(out, size, "%s/dcos/%s", x, file)
+            : home && *home ? fmt(out, size, "%s/%s/dcos/%s", home, sub, file) : false;
+    if (!ok)
+        out[0] = 0;
+}
+
+void apps_file(char *out, size_t size) { base_dir(out, size, "XDG_CONFIG_HOME", ".config", "apps"); }
+
+static void problem(int line, const char *what)
+{
+    if (!apps_problem[0])
+        snprintf(apps_problem, sizeof apps_problem, "~/.config/dcos/apps, line %d: %s", line, what);
+}
+
+static void read_user(void)
+{
+    char path[PATH_SIZE], line[1024];
+    apps_file(path, sizeof path);
+    FILE *f = path[0] ? fopen(path, "r") : NULL;
+    if (!f)
+        return;
+    int now = -1; /* the section, by number: the array moves when it grows */
+    for (int n = 1; fgets(line, sizeof line, f); n++) {
+        char *s = trim(line);
+        if (!*s || *s == '#')
+            continue;
+        if (*s == '[') {
+            char *end = strchr(s, ']');
+            now = -1;
+            if (!end || end == s + 1 || end - s > 31) {
+                problem(n, "a name of 1-30 letters in [ ] is expected");
+                continue;
+            }
+            *end = 0;
+            App *a = app_named(s + 1);
+            now = (int)((a ? a : add_app(s + 1)) - apps);
+            continue;
+        }
+        char *eq = strchr(s, '=');
+        if (!eq || now < 0) {
+            problem(n, now < 0 ? "a [name] has to come first" : "KEY = VALUE is expected");
+            continue;
+        }
+        *eq = 0;
+        char *key = trim(s), *val = trim(eq + 1);
+        App *a = &apps[now];
+        bool ok = true;
+        if (strcmp(key, "command") == 0)
+            ok = *val && fmt(a->command, sizeof a->command, "%s", val);
+        else if (strcmp(key, "files") == 0)
+            ok = fmt(a->files, sizeof a->files, "%s", val);
+        else if (strcmp(key, "about") == 0)
+            snprintf(a->about, sizeof a->about, "%s", val);
+        else
+            problem(n, "the keys are command, files and about");
+        if (!ok)
+            problem(n, "the value is empty or too long");
+    }
+    fclose(f);
+}
+
+/* ---- what is installed ------------------------------------------------- */
+
+static bool executable(const char *p)
+{
+    struct stat st;
+    return stat(p, &st) == 0 && S_ISREG(st.st_mode) && access(p, X_OK) == 0;
+}
+
+bool in_path(const char *program, char *out, size_t size)
+{
+    if (strchr(program, '/'))
+        return executable(program) && fmt(out, size, "%s", program);
+    const char *p = getenv("PATH");
+    if (!p || !*p)
+        p = "/usr/local/bin:/usr/bin:/bin";
+    for (;;) {
+        size_t n = strcspn(p, ":");
+        /* An empty part would mean the current directory, which is not asked. */
+        if (n && *p == '/' && fmt(out, size, "%.*s/%s", (int)n, p, program) && executable(out))
+            return true;
+        if (!p[n])
+            break;
+        p += n + 1;
+    }
+    out[0] = 0;
+    return false;
+}
+
+static void locate(App *a)
+{
+    char cmd[512];
+    snprintf(cmd, sizeof cmd, "%s", a->command);
+    cmd[strcspn(cmd, " \t")] = 0;
+    if (strpbrk(cmd, "='\"$`(){};&|<>~\\")) /* more than a name: let the shell see to it */
+        snprintf(a->path, sizeof a->path, "%s", cmd);
+    else
+        in_path(cmd, a->path, sizeof a->path);
+}
+
+typedef struct {
+    pid_t pid;
+    int fd;
+    char buf[256];
+    size_t n;
+} Ask;
+
+static void ask(Ask *q, const char *path)
+{
+    int p[2];
+    q->pid = 0;
+    q->fd = -1;
+    q->n = 0;
+    if (pipe2(p, O_CLOEXEC) != 0)
+        return;
+    q->pid = fork();
+    if (q->pid == 0) {
+        int null = open("/dev/null", O_RDWR);
+        setsid(); /* without the terminal, so it cannot draw on it */
+        dup2(null, 0);
+        dup2(p[1], 1);
+        dup2(null, 2);
+        execl(path, path, "--version", (char *)NULL);
+        _exit(127);
+    }
+    close(p[1]);
+    if (q->pid < 0) {
+        q->pid = 0;
+        close(p[0]);
+        return;
+    }
+    q->fd = p[0];
+}
+
+/* The first word that begins with a number: "dctop 1.0.0" gives 1.0.0. */
+static void version_of(char *out, size_t size, char *text)
+{
+    text[strcspn(text, "\r\n")] = 0;
+    for (char *w = strtok(text, " \t"); w; w = strtok(NULL, " \t")) {
+        if (*w == 'v')
+            w++;
+        if (*w >= '0' && *w <= '9') {
+            w[strspn(w, "0123456789abcdefghijklmnopqrstuvwxyz.-+_")] = 0;
+            snprintf(out, size, "%s", w);
+            return;
+        }
+    }
+}
+
+/* Asks all at once, and waits a second at most. */
+static void ask_versions(const bool *wanted)
+{
+    Ask *q = xcalloc((size_t)napps, sizeof *q);
+    struct pollfd *p = xcalloc((size_t)napps, sizeof *p);
+    int left = 0;
+    for (int i = 0; i < napps; i++) {
+        q[i].fd = -1;
+        if (wanted[i]) {
+            ask(&q[i], apps[i].path);
+            left += q[i].fd >= 0;
+        }
+    }
+    uint64_t end = now_ms() + 1000;
+    while (left) {
+        uint64_t t = now_ms();
+        for (int i = 0; i < napps; i++)
+            p[i] = (struct pollfd){q[i].fd, POLLIN, 0};
+        if (t >= end || (poll(p, (nfds_t)napps, (int)(end - t)) < 0 && errno != EINTR))
+            break;
+        for (int i = 0; i < napps; i++) {
+            if (q[i].fd < 0 || !p[i].revents)
+                continue;
+            ssize_t n = read(q[i].fd, q[i].buf + q[i].n, sizeof q[i].buf - 1 - q[i].n);
+            if (n > 0)
+                q[i].n += (size_t)n;
+            if (n <= 0 || q[i].n == sizeof q[i].buf - 1) {
+                close(q[i].fd);
+                q[i].fd = -1;
+                left--;
+            }
+        }
+    }
+    for (int i = 0; i < napps; i++) {
+        if (q[i].fd >= 0)
+            close(q[i].fd);
+        if (!q[i].pid)
+            continue;
+        int status = 0;
+        /* It has said what it had to say, or its time is up. */
+        kill(-q[i].pid, SIGKILL);
+        kill(q[i].pid, SIGKILL);
+        while (waitpid(q[i].pid, &status, 0) < 0 && errno == EINTR)
+            ;
+        q[i].buf[q[i].n] = 0;
+        version_of(apps[i].version, sizeof apps[i].version, q[i].buf);
+    }
+    free(p);
+    free(q);
+}
+
+/* The programs of the last time are in a file, so that they are asked for their
+ * version only when they have changed. */
+static bool remember(void)
+{
+    char path[PATH_SIZE], line[PATH_SIZE + 200], part[PATH_SIZE + 8];
+    bool first = true, changed = false;
+    bool *want = xcalloc((size_t)napps, sizeof *want);
+    base_dir(path, sizeof path, "XDG_CACHE_HOME", ".cache", "programs");
+
+    struct stat *st = xcalloc((size_t)napps, sizeof *st);
+    for (int i = 0; i < napps; i++) {
+        App *a = &apps[i];
+        if (!a->dc)
+            continue;
+        a->change = a->path[0] ? APP_NEW : APP_SAME;
+        want[i] = a->path[0] && stat(a->path, &st[i]) == 0;
+    }
+    FILE *f = path[0] ? fopen(path, "r") : NULL;
+    if (f && fgets(line, sizeof line, f) && strcmp(line, "dcos 1\n") == 0) {
+        first = false;
+        while (fgets(line, sizeof line, f)) {
+            char *s = line, *v[5];
+            int k = 0;
+            line[strcspn(line, "\n")] = 0;
+            while (k < 5 && s)
+                v[k++] = strsep(&s, "\t");
+            App *a = k == 5 ? app_named(v[0]) : NULL;
+            if (!a || !a->dc)
+                continue;
+            int i = (int)(a - apps);
+            char stamp[64];
+            snprintf(stamp, sizeof stamp, "%lld.%09ld", (long long)st[i].st_mtim.tv_sec, st[i].st_mtim.tv_nsec);
+            char bytes[32];
+            snprintf(bytes, sizeof bytes, "%lld", (long long)st[i].st_size);
+            if (!a->path[0]) {
+                a->change = APP_GONE;
+            } else if (want[i] && !strcmp(v[1], stamp) && !strcmp(v[2], bytes) && !strcmp(v[4], a->path)) {
+                a->change = APP_SAME;
+                want[i] = false;
+                snprintf(a->version, sizeof a->version, "%s", v[3]);
+            } else {
+                a->change = APP_UPDATED;
+            }
+        }
+    }
+    if (f)
+        fclose(f);
+    ask_versions(want);
+    for (int i = 0; i < napps; i++) {
+        changed |= apps[i].dc && apps[i].change != APP_SAME;
+        if (first)
+            apps[i].change = APP_SAME; /* everything is new: not worth telling */
+    }
+
+    if ((changed || first) && path[0]) {
+        char *slash = strrchr(path, '/');
+        *slash = 0;
+        bool ok = make_dirs(path);
+        *slash = '/';
+        snprintf(part, sizeof part, "%s.part", path);
+        f = ok ? fopen(part, "w") : NULL;
+        if (f) {
+            fputs("dcos 1\n", f);
+            for (int i = 0; i < napps; i++)
+                if (apps[i].dc && apps[i].path[0])
+                    fprintf(f, "%s\t%lld.%09ld\t%lld\t%s\t%s\n", apps[i].name, (long long)st[i].st_mtim.tv_sec,
+                            st[i].st_mtim.tv_nsec, (long long)st[i].st_size, apps[i].version, apps[i].path);
+            if (fclose(f) != 0 || rename(part, path) != 0)
+                unlink(part);
+        }
+    }
+    free(st);
+    free(want);
+    return changed || first;
+}
+
+bool apps_load(void)
+{
+    free(apps);
+    apps = NULL;
+    napps = 0;
+    apps_problem[0] = 0;
+    for (int i = 0; i < LEN(family); i++) {
+        App *a = add_app(family[i].name);
+        a->dc = true;
+        snprintf(a->files, sizeof a->files, "%s", family[i].files);
+        snprintf(a->about, sizeof a->about, "%s", family[i].about);
+    }
+    read_user();
+    for (int i = 0; i < napps; i++) {
+        locate(&apps[i]);
+        /* With another command it is not our program, so it is not asked. */
+        if (strcmp(apps[i].command, apps[i].name) != 0)
+            apps[i].dc = false;
+    }
+    return remember();
+}
+
+int apps_found(void)
+{
+    int n = 0;
+    for (int i = 0; i < napps; i++)
+        n += apps[i].dc && apps[i].path[0];
+    return n;
+}
+
+int apps_family(void)
+{
+    int n = 0;
+    for (int i = 0; i < napps; i++)
+        n += apps[i].dc;
+    return n;
+}
+
+/* ---- which program opens a file ---------------------------------------- */
+
+static bool opens(const App *a, const char *ext)
+{
+    size_t n = strlen(ext);
+    for (const char *p = a->files; *p;) {
+        p += strspn(p, " \t,");
+        size_t k = strcspn(p, " \t,");
+        const char *w = p;
+        size_t wn = k;
+        if (wn && *w == '.')
+            w++, wn--;
+        if (wn && wn == n && strncasecmp(w, ext, n) == 0)
+            return true;
+        p += k;
+    }
+    return false;
+}
+
+bool is_text(const char *path)
+{
+    char buf[4096];
+    int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    struct stat st;
+    if (fd < 0)
+        return false;
+    ssize_t n = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) ? read(fd, buf, sizeof buf) : -1;
+    close(fd);
+    return n >= 0 && !memchr(buf, 0, (size_t)n);
+}
+
+App *app_for(const char *path)
+{
+    const char *ext = path_ext(path_base(path));
+    /* The user's own programs are last in the list, and go first here. "text"
+     * is not an extension, but a file.text is text anyway. */
+    if (*ext)
+        for (int i = napps - 1; i >= 0; i--)
+            if (apps[i].path[0] && opens(&apps[i], ext))
+                return &apps[i];
+    if (!is_text(path))
+        return NULL;
+    for (int i = napps - 1; i >= 0; i--)
+        if (apps[i].path[0] && opens(&apps[i], "text"))
+            return &apps[i];
+    return NULL;
+}

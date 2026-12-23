@@ -1,0 +1,5 @@
+/dcos
+/dcos-static
+/dcos-debug
+/build/
+__pycache__/

@@ -1,0 +1,37 @@
+/* screen.h - the picture of the whole window. It is drawn from the beginning
+ * every time, and only the cells that differ are sent to the terminal. */
+#ifndef DCOS_SCREEN_H
+#define DCOS_SCREEN_H
+
+#include "dckit.h"
+#include "vt.h"
+
+typedef struct {
+    uint32_t fg, bg; /* as in VCell */
+    uint8_t attr;
+} Style;
+
+/* bits: 0 no colours, 4, 8 or 24. paint: use the background of the theme. */
+void scr_theme(const struct dk_theme *t, int bits, bool paint);
+void scr_ascii(bool on);
+/* A style from the roles of dckit, DK_TEXT and so on. */
+Style scr_style(int fg, int bg, int attr);
+Style scr_selected(void);
+
+void scr_size(int w, int h);
+void scr_clear(void);
+void scr_fill(int x, int y, int w, int h, Style s);
+/* Text cut to w columns. Control characters show as dots. Returns the columns used. */
+int scr_text(int x, int y, int w, Style s, const char *text);
+/* The same, but it is the beginning that is cut. */
+int scr_tail(int x, int y, int w, Style s, const char *text);
+int scr_width(const char *text);
+void scr_box(int x, int y, int w, int h, const char *title);
+void scr_vline(int x, int y, int h, Style s);
+/* A cell of a program, with its colours fitted to the theme. */
+void scr_cell(int x, int y, const VCell *c);
+void scr_cursor(int x, int y, bool on);
+void scr_redraw(void); /* send everything the next time */
+void scr_flush(void);
+
+#endif

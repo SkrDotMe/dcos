@@ -1,0 +1,101 @@
+/* vt.h - a terminal emulator without a screen: it reads what a program writes
+ * (xterm control sequences, UTF-8) into a grid of cells with a history, and
+ * turns keys and mouse clicks into the bytes the program expects. */
+#ifndef DCOS_VT_H
+#define DCOS_VT_H
+
+#include "util.h"
+
+/* Colours: VC_DEFAULT, VC_INDEX | 0..255, or 0xRRGGBB. */
+enum { VC_DEFAULT = 0x1000000, VC_INDEX = 0x2000000 };
+enum {
+    VA_BOLD = 1, VA_UNDERLINE = 2, VA_REVERSE = 4, VA_DIM = 8, VA_HIDDEN = 16,
+    VA_ITALIC = 32, VA_STRIKE = 64,
+    VA_RIGHT = 128 /* right half of a wide character; ch is 0 */
+};
+
+typedef struct {
+    uint32_t ch;
+    uint32_t fg, bg;
+    uint8_t attr;
+} VCell;
+
+typedef struct {
+    VCell *c;
+    int n;        /* cells */
+    bool wrapped; /* the text goes on in the next line */
+} VLine;
+
+enum { VM_NONE, VM_CLICK = 1000, VM_DRAG = 1002, VM_MOVE = 1003 };
+
+typedef struct Vt {
+    int cols, rows;
+    VLine *main, *alt, *lines; /* lines: the screen that is shown */
+    bool on_alt, had_alt;      /* had_alt: it has been a full-screen program */
+    int x, y;
+    bool wrapnext;             /* the last column is written: the next letter wraps */
+    VCell pen;
+    int top, bot;              /* scrolling region */
+    bool origin, autowrap, insert, newline_mode, app_cursor, show_cursor, paste_mode;
+    int mouse;                 /* VM_* */
+    bool mouse_sgr, focus_events;
+    uint8_t *tabs;
+    int charset[2], gl;        /* 'B' ASCII or '0' line drawing */
+    struct { int x, y, charset[2], gl; VCell pen; bool origin, wrapnext; } saved[2];
+    uint32_t last;             /* for REP */
+
+    /* history of the main screen, oldest first in a ring */
+    VLine *hist;
+    int hmax, hn, hfirst;
+    uint64_t pushed;           /* lines that ever went into the history */
+
+    /* parser */
+    int state;
+    int p[32], np;
+    uint32_t colon;            /* bit i: parameter i came after ':' */
+    char priv, inter;
+    char *str;                 /* OSC text */
+    size_t slen, scap;
+    uint32_t cp;
+    int need;                  /* UTF-8 bytes still to come */
+
+    char title[256];
+    bool title_changed, bell, cleared;
+    char cwd[1024];            /* from OSC 7, "" if the shell does not tell */
+
+    /* answers to the program (reports) */
+    void (*reply)(void *ctx, const char *s, size_t n);
+    /* OSC 52: the program puts text on the clipboard */
+    void (*clipboard)(void *ctx, const char *s, size_t n);
+    void *ctx;
+} Vt;
+
+Vt *vt_new(int cols, int rows, int history);
+void vt_free(Vt *v);
+void vt_write(Vt *v, const char *s, size_t n);
+void vt_resize(Vt *v, int cols, int rows);
+void vt_reset(Vt *v);
+/* Line y of the screen; negative y reaches back into the history (main screen). */
+const VLine *vt_line(const Vt *v, int y);
+int vt_history(const Vt *v); /* lines above the screen */
+void vt_clear_history(Vt *v);
+/* Adds a finished line above the screen, as if it had scrolled off. */
+void vt_push_history(Vt *v, const VCell *c, int n, bool wrapped);
+
+/* Bytes for a key (see term.h), or 0 if the key has none. */
+int vt_key(const Vt *v, int key, int mods, char out[32]);
+/* Bytes for a mouse event on cell x, y, or 0 if the program does not want it.
+ * act and btn as in term.h; wheel -1 up, +1 down. */
+int vt_mouse(const Vt *v, int act, int btn, int wheel, int mods, int x, int y, char out[32]);
+/* Text pasted into the program, in brackets if it asked for them. */
+char *vt_paste(const Vt *v, const char *s, size_t n, size_t *len);
+
+/* Columns a code point takes in the terminal: 0, 1 or 2. */
+int vt_width(uint32_t cp);
+/* RGB of colour 0-255 of a palette. */
+uint32_t vt_palette(int i);
+/* What programs are told when they ask for the default colours (OSC 10, 11).
+ * Without known colours the question is left unanswered. */
+void vt_defaults(bool known, uint32_t fg, uint32_t bg);
+
+#endif

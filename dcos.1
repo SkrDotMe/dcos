@@ -1,0 +1,75 @@
+.TH DCOS 1 "December 2026" "dcos 0.1.0"
+.SH NAME
+dcos \- files and the dc programs side by side
+.SH SYNOPSIS
+.B dcos
+.RI [ options ]
+.RI [ folder ]
+.SH DESCRIPTION
+Shows a folder on the left and running programs on the right. Enter opens a file
+in the program that is made for it. Up to nine programs run at the same time, as
+tabs.
+.PP
+At the first start, and when something has changed, dcos shows which of the dc
+programs are installed. Without a terminal as its output it only prints that list.
+.SH OPTIONS
+.TP
+.BR \-t ", " \-\-theme " \fINAME\fR"
+Color theme;
+.B \-\-theme list
+shows them.
+.TP
+.BR \-\-prefix " \fIKEY\fR"
+The key that calls dcos from a program:
+.BR ctrl\-space " (the default), " ctrl\-a
+and so on, or
+.BR f1 " to " f12 .
+.TP
+.B \-\-check
+Show the check even if nothing has changed.
+.TP
+.B \-\-list
+Print the programs and exit.
+.TP
+.BR \-\-colors " \fIN\fR"
+.BR 0 ", " 16 ", " 256 " or " 24bit .
+Normally detected.
+.TP
+.B \-\-ascii
+Draw lines with ASCII characters.
+.TP
+.BR \-h ", " \-\-help ", " \-V ", " \-\-version
+Show the help or the version.
+.SH KEYS
+Press
+.B ?
+for all of them. In a program every key goes to the program, except
+.BR Ctrl+Space ,
+which is followed by a command:
+.BR Tab " to the files, " z " for the whole window, " a " for another program, " x " to close, " q " to quit."
+.SH FILES
+.TP
+.I ~/.config/dcos/config
+.BR theme ", " prefix ", " split " (15\-80, per cent) and " hidden " (yes or no),"
+as
+.IR "key = value" .
+.TP
+.I ~/.config/dcos/apps
+Programs of your own. A section
+.RI [ name ]
+has the lines
+.BR command ", " files " (extensions, and " text " for any text file) and " about .
+.TP
+.I ~/.config/dc/config
+Settings shared by the dc programs.
+.TP
+.I ~/.cache/dcos/programs
+The programs that were found the last time.
+.SH ENVIRONMENT
+.BR PATH ", " SHELL ", " VISUAL ", " EDITOR ", " NO_COLOR .
+.SH EXIT STATUS
+0, 1 if dcos could not start, 2 for a mistake on the command line.
+.SH SEE ALSO
+.BR dcedit (1),
+.BR dctop (1),
+.BR dcrss (1)

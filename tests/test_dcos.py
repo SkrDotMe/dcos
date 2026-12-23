@@ -1,0 +1,550 @@
+#!/usr/bin/env python3
+"""Tests of dcos in a real terminal (tmux), with made-up programs.
+
+Usage: test_dcos.py PROGRAM [part of a test's name ...]
+Every test has its own home, tmux and folder, so they run at the same time.
+"""
+import os, re, shutil, signal, subprocess, sys, tempfile, time, traceback
+from concurrent.futures import ThreadPoolExecutor
+
+DCOS = os.path.abspath(sys.argv[1])
+FAKE = r"""#!/usr/bin/python3
+import os, signal, sys, termios, tty
+name = os.path.basename(sys.argv[0])
+if sys.argv[1:] == ["--version"]:
+    print(name, "1.2.3")
+    sys.exit()
+def put(text):
+    os.write(1, text.encode())
+def size():
+    c = os.get_terminal_size()
+    return f"{c.lines} {c.columns}"
+tty.setcbreak(0)
+signal.signal(signal.SIGWINCH, lambda *a: put(f"\033[2;1Hsize {size()} "))
+put(f"\033[?1049h\033[H{name} <{' '.join(sys.argv[1:])}> {size()}")
+while True:
+    k = os.read(0, 1).decode()
+    if k == "q":
+        put("\033[?1049l")
+        sys.exit()
+    if k == "f":
+        sys.exit(3)
+    put(f"\033[3;1Hkey {k} ")
+"""
+
+
+class T:
+    def __init__(self, name):
+        self.home = tempfile.mkdtemp(prefix="dcos-test-")
+        self.dir = self.home + "/work"
+        self.bin = self.home + "/bin"
+        os.mkdir(self.dir)
+        os.mkdir(self.bin)
+        self.sock = "dcos-" + os.path.basename(self.home)
+        self.env = {"HOME": self.home, "PATH": self.bin + ":/usr/bin:/bin", "TERM": "xterm-256color",
+                    "SHELL": "/bin/sh", "PS1": "$ ", "LANG": "C.UTF-8", "ASAN_OPTIONS": "detect_leaks=0"}
+        for p in ("dcedit", "dcjson", "dctop"):
+            self.program(p)
+
+    def program(self, name, text=FAKE):
+        with open(f"{self.bin}/{name}", "w") as f:
+            f.write(text)
+        os.chmod(f"{self.bin}/{name}", 0o755)
+
+    def file(self, name, text="x", base=None):
+        path = os.path.join(base or self.dir, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text)
+        return path
+
+    def read(self, name):
+        with open(os.path.join(self.dir, name)) as f:
+            return f.read()
+
+    def tmux(self, *a):
+        return subprocess.run(["tmux", "-L", self.sock, "-f", "/dev/null", *a], env=self.env, text=True,
+                              capture_output=True, errors="replace").stdout
+
+    def start(self, args="", w=120, h=30, boot=True):
+        self.tmux("new-session", "-d", "-s", "t", "-x", str(w), "-y", str(h),
+                  f"cd {self.dir}; {DCOS} {args} 2>{self.home}/err; echo code $? done; exec sleep 60")
+        if boot:
+            self.see("Press any key")
+            self.keys("Escape")
+            self.gone("Press any key")
+
+    def screen(self, *a):
+        return self.tmux("capture-pane", "-p", "-t", "t", *a)
+
+    def wait(self, ok, what):
+        end = time.time() + 5
+        while time.time() < end:
+            if ok():
+                return
+            time.sleep(0.03)
+        raise AssertionError(f"{what}\n{self.screen()}")
+
+    def see(self, text):
+        self.wait(lambda: text in self.screen(), f"not seen: {text!r}")
+
+    def gone(self, text):
+        self.wait(lambda: text not in self.screen(), f"still there: {text!r}")
+
+    def keys(self, *k):
+        self.tmux("send-keys", "-t", "t", *k)
+
+    def type(self, text):
+        self.tmux("send-keys", "-t", "t", "-l", text)
+
+    def pick(self, name):
+        """Puts the cursor on a file, by the filter."""
+        self.type("/")
+        self.see("Filter:")
+        self.type(name)
+        self.keys("Enter")
+        self.see(f"/{name}")
+        self.see("1 of 1")
+
+    def unfilter(self):
+        self.keys("Escape")
+        self.wait(lambda: "/" not in self.screen().split("\n")[0].split("work")[-1].split("│")[0], "filter stays")
+
+    def names(self):
+        return sorted(os.listdir(self.dir))
+
+    def close(self):
+        self.tmux("kill-server")
+        try:
+            with open(self.home + "/err", errors="replace") as f:
+                err = f.read()
+        except OSError:
+            err = ""
+        shutil.rmtree(self.home, ignore_errors=True)
+        assert "Sanitizer" not in err and "runtime error" not in err, err
+
+
+def test_check_at_start(t):
+    t.start(boot=False)
+    t.see("3 of 14 programs ready")
+    assert re.search(r"dctop +1\.2\.3 +OK", t.screen()), t.screen()
+    t.keys("Escape")
+    t.gone("Press any key")
+    t.keys("q")
+    t.see("code 0 done")
+    t.tmux("kill-server")
+    t.start(boot=False)  # nothing has changed: no check
+    t.see("3 of 14 dc programs ready")
+    t.tmux("kill-server")
+    os.unlink(t.bin + "/dctop")
+    t.program("dcmon")
+    t.start(boot=False)
+    t.see("Press any key")
+    s = t.screen()
+    assert re.search(r"dctop .* gone", s) and re.search(r"dcmon .* new", s), s
+
+
+def test_slow_version_does_not_hang(t):
+    t.program("dcmon", "#!/bin/sh\nsleep 30\n")
+    begin = time.time()
+    out = subprocess.run([DCOS, "--list"], env=t.env, text=True, capture_output=True).stdout
+    assert time.time() - begin < 5 and re.search(r"dcmon +OK", out), out
+
+
+def test_split_and_keys(t):
+    t.file("data.json", "{}")
+    t.start()
+    t.keys("Enter")
+    t.see(f"dcjson <{t.dir}/data.json> 28 71")
+    t.see("data.json ")          # the files stay
+    t.type("k")
+    t.see("key k")
+    t.keys("C-Space")
+    t.see("z zoom")
+    t.keys("z")
+    t.see("size 28 120")
+    t.keys("C-Space", "z")
+    t.see("size 28 71")
+    t.keys("C-Space", "Tab")
+    t.see("Enter open")
+    t.keys("Tab")
+    t.gone("Enter open")
+    t.type("q")                  # the program ends by itself
+    t.gone("1 dcjson")
+    t.see("Enter open")
+
+
+def test_many_programs(t):
+    t.file("data.json", "{}")
+    t.start()
+    t.type("a")
+    t.see("Type to search")
+    t.type("dctop")
+    t.keys("Enter")
+    t.see("dctop <>")
+    t.keys("C-Space", "Tab")
+    t.see("Enter open")
+    t.keys("Enter")
+    t.see("2 dcjson")
+    t.keys("C-Space", "1")
+    t.see("dctop <>")
+    t.keys("C-Space", "a")       # it runs already: no second one
+    t.see("Type to search")
+    t.type("dctop")
+    t.keys("Enter")
+    t.gone("Type to search")
+    assert "3 dctop" not in t.screen()
+    t.keys("C-Space", "q")
+    t.see("Quit, and close dctop, dcjson?")
+    t.type("n")
+    t.gone("Quit, and")
+    t.keys("C-Space", "x")
+    t.see("Close dctop?")
+    t.type("y")
+    t.see("1 dcjson")
+    t.keys("C-Space", "q")
+    t.type("y")
+    t.see("code 0 done")
+
+
+def test_failing_program_stays(t):
+    t.start()
+    t.type("a")
+    t.see("Type to search")
+    t.type("dctop")
+    t.keys("Enter")
+    t.see("dctop <>")
+    t.type("f")
+    t.see("[dctop ended with code 3. Press Enter.]")
+    t.keys("Enter")
+    t.gone("dctop ended")
+
+
+def test_own_programs(t):
+    t.file(".config/dcos/apps", "[wc]\ncommand = wc -c\nfiles = csv .tsv\nabout = Counts\n"
+           "[dcjson]\nfiles = json conf5\n", t.home)
+    t.file("it's $HOME; x.csv", "12345")
+    t.start()
+    t.keys("Enter")
+    t.see(f"5 {t.dir}/it's $HOME; x.csv")
+    t.see("[wc ended with code 0")
+
+
+def test_mistake_in_own_programs(t):
+    t.file(".config/dcos/apps", "[a]\ncolour = red\n", t.home)
+    t.start()
+    t.see("line 2: the keys are command, files and about")
+
+
+def test_shell_and_history(t):
+    t.start()
+    t.type("$")
+    t.see("1 shell")
+    t.type("pwd; seq 100")
+    t.keys("Enter")
+    t.see("100")
+    t.keys("S-PPage")
+    t.see("lines back")
+    t.type(" ")
+    t.gone("lines back")
+    t.type("touch made")
+    t.keys("Enter")
+    t.see(" made ")              # the list follows the folder
+    t.type("exit")
+    t.keys("Enter")
+    t.gone("1 shell")
+
+
+def test_copy_never_overwrites(t):
+    t.file("a.txt", "one")
+    t.file("sub/a.txt", "two")
+    t.start()
+    t.pick("a.txt")
+    t.type("c")
+    t.see("1 item to copy")
+    t.unfilter()
+    t.keys("Home", "Enter")
+    t.see("~/work/sub")
+    t.type("v")
+    t.see("Copied 1 item")
+    assert t.read("sub/a.txt") == "two" and t.read("sub/a (2).txt") == "one"
+    t.type("v")
+    t.wait(lambda: os.path.exists(t.dir + "/sub/a (3).txt"), "no third")
+    t.see("a (3).txt")
+    t.type("u")
+    t.wait(lambda: not os.path.exists(t.dir + "/sub/a (3).txt"), "not undone")
+    t.see("Undone: 1 item")
+    assert t.read("a.txt") == "one"
+
+
+def test_copy_tree(t):
+    t.file("tree/x/y.txt", "deep")
+    os.symlink("x/y.txt", t.dir + "/tree/link")
+    os.chmod(t.dir + "/tree/x/y.txt", 0o640)
+    os.utime(t.dir + "/tree/x/y.txt", (1e9, 1e9))
+    t.start()
+    t.type("cv")
+    t.see("Copied 1 item")
+    n = t.dir + "/tree (2)"
+    st = os.stat(n + "/x/y.txt")
+    assert st.st_mode & 0o777 == 0o640 and st.st_mtime == 1e9 and os.readlink(n + "/link") == "x/y.txt"
+    t.keys("Home", "Enter")
+    t.see("work/tree ")
+    t.type("v")
+    t.see("a folder cannot go into itself")
+    assert sorted(os.listdir(t.dir + "/tree")) == ["link", "x"]
+
+
+def test_special_file_is_not_half_copied(t):
+    t.file("tree/a", "a")
+    os.mkfifo(t.dir + "/tree/pipe")
+    t.start()
+    t.type("cv")
+    t.see("which are not copied")
+    assert t.names() == ["tree"], t.names()
+
+
+def test_move_and_undo(t):
+    t.file("a", "a")
+    t.file("b", "b")
+    os.mkdir(t.dir + "/sub")
+    t.start()
+    t.keys("End", "Space", "Up", "Space")
+    t.see("2 marked")
+    t.type("x")
+    t.see("2 items to move")
+    t.keys("Home", "Enter")
+    t.see("~/work/sub")
+    t.type("v")
+    t.see("Moved 2 items")
+    assert t.names() == ["sub"] and sorted(os.listdir(t.dir + "/sub")) == ["a", "b"]
+    t.type("u")
+    t.see("Undone: 2 items")
+    assert t.names() == ["a", "b", "sub"]
+
+
+def test_move_to_another_disk(t):
+    other = tempfile.mkdtemp(prefix="dcos-test-", dir="/dev/shm")
+    try:
+        if os.stat(other).st_dev == os.stat(t.dir).st_dev:
+            return
+        t.file("tree/f", "data")
+        os.symlink(other, t.dir + "/zz")
+        t.start()
+        t.pick("tree")
+        t.type("x")
+        t.unfilter()
+        t.keys("End", "Enter")
+        t.see("work/zz")
+        t.type("v")
+        t.see("Moved 1 item")
+        with open(other + "/tree/f") as f:
+            assert f.read() == "data"
+        assert t.names() == ["zz"]
+        t.type("u")
+        t.see("Undone: 1 item")
+        assert t.read("tree/f") == "data" and os.listdir(other) == []
+    finally:
+        shutil.rmtree(other)
+
+
+def test_trash_and_undo(t):
+    t.file("ä b.txt", "mine")
+    t.start()
+    t.type("d")
+    t.see("Moved to the trash: 1 item")
+    trash = t.home + "/.local/share/Trash"
+    assert t.names() == [] and os.listdir(trash + "/files") == ["ä b.txt"]
+    with open(trash + "/info/ä b.txt.trashinfo") as f:
+        assert f"Path={t.dir}/%C3%A4%20b.txt\n" in f.read()
+    t.type("u")
+    t.see("Undone: 1 item")
+    assert t.read("ä b.txt") == "mine" and os.listdir(trash + "/info") == []
+
+
+def test_undo_does_not_overwrite(t):
+    t.file("a", "old")
+    t.start()
+    t.type("d")
+    t.see("Moved to the trash")
+    t.file("a", "new")
+    t.type("u")
+    t.see("1 not done")
+    assert t.read("a") == "new"
+    os.unlink(t.dir + "/a")
+    t.type("u")                  # it can be tried again
+    t.see("Undone: 1 item")
+    assert t.read("a") == "old"
+
+
+def test_rename_and_new_folder(t):
+    t.file("a", "a")
+    t.file("b", "b")
+    t.start()
+    t.type("R")
+    t.see("New name:")
+    t.keys("C-u")
+    t.type("b")
+    t.keys("Enter")
+    t.see("there is one with that name already")
+    assert t.read("b") == "b"
+    t.type("R")
+    t.keys("C-u")
+    t.type("öö")
+    t.keys("BSpace", "Enter")
+    t.wait(lambda: t.names() == ["b", "ö"], "not renamed")
+    t.type("n")
+    t.see("New folder:")
+    t.type("x/y")
+    t.keys("Enter")
+    t.see("cannot have a /")
+    t.type("n")
+    t.type("dir")
+    t.keys("Enter")
+    t.wait(lambda: "dir" in t.names(), "no folder")
+    t.type("u")
+    t.wait(lambda: "dir" not in t.names(), "the folder stays")
+    t.see("Undone: 1 item")
+    t.type("u")
+    t.wait(lambda: t.names() == ["a", "b"], "not undone")
+
+
+def test_stop_copying(t):
+    with open(t.dir + "/big", "wb") as f:
+        f.truncate(200 << 30)    # takes no room, and would take minutes
+    t.start()
+    t.type("cv")
+    t.see("Ctrl+C stops")
+    t.keys("C-c")
+    t.see("1 not done")
+    assert t.names() == ["big"], t.names()
+
+
+def test_strange_names(t):
+    open(os.fsencode(t.dir) + b"/bad\xff\x1b[31mname", "w").close()
+    t.file("漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字.txt")
+    t.file("new\nline")
+    t.start()
+    t.see("bad\ufffd·[31mname")
+    t.see("new·line")
+    assert all(len(l) <= 120 for l in t.screen().split("\n"))
+
+
+def test_narrow_and_small(t):
+    t.file("data.json", "{}")
+    t.start(w=60, h=20)
+    t.keys("Enter")
+    t.see("18 60")
+    t.gone("Enter open")
+    t.keys("C-Space", "Tab")
+    t.see("Enter open")
+    t.tmux("resize-window", "-t", "t", "-x", "30", "-y", "8")
+    t.see("dcos needs 40 x 10")
+    t.tmux("resize-window", "-t", "t", "-x", "100", "-y", "24")
+    t.see("size 22 59")
+
+
+def test_theme(t):
+    t.file(".config/dc/config", "theme = nord\n", t.home)
+    t.start("--colors 24bit")
+    t.type("t")
+    t.see("gruvbox")
+    t.keys("Down", "Enter")
+    t.see("Theme gruvbox, saved for all dc programs")
+    with open(t.home + "/.config/dc/config") as f:
+        assert f.read() == "theme = gruvbox\n"
+    assert "48;2;40;40;40" in t.screen("-e"), t.screen("-e")[:500]
+    t.type("t")
+    t.keys("Down", "Down", "Escape")
+    t.gone("solarized")
+    with open(t.home + "/.config/dc/config") as f:
+        assert f.read() == "theme = gruvbox\n"
+
+
+def test_every_theme_and_depth(t):
+    t.file("data.json", "{}")
+    themes = subprocess.run([DCOS, "--theme", "list"], env=t.env, text=True, capture_output=True).stdout.split()
+    assert len(themes) > 20
+    subprocess.run([DCOS, "--list"], env=t.env, capture_output=True)
+    for args in ["-t " + n for n in themes[::6]] + ["--colors 0", "--colors 16", "--colors 256", "--ascii"]:
+        t.start(args, boot=False)
+        t.see("data.json")
+        s = t.screen("-e")
+        if args == "--colors 0":
+            assert not re.search(r"\x1b\[[0-9;]*[34][0-9][;m]", s), s
+        if args == "--ascii":
+            assert t.screen().isascii(), t.screen()
+        t.type("q")
+        t.see("code 0 done")
+        t.tmux("kill-server")
+
+
+def test_prefix_from_settings(t):
+    t.file(".config/dcos/config", "prefix = ctrl-a\n", t.home)
+    t.start()
+    t.type("$")
+    t.see("Ctrl+A dcos")
+    t.keys("C-a", "Tab")
+    t.see("Enter open")
+
+
+def test_signal_restores_the_terminal(t):
+    t.start()
+    t.type("$")
+    t.see("1 shell")
+    pid = t.tmux("list-panes", "-F", "#{pane_pid}").strip()
+    child = subprocess.run(["pgrep", "-P", pid], text=True, capture_output=True).stdout.split()[0]
+    inner = subprocess.run(["pgrep", "-P", child], text=True, capture_output=True).stdout.split()
+    os.kill(int(child), signal.SIGTERM)
+    t.see("code 0 done")
+    t.wait(lambda: not any(os.path.exists(f"/proc/{p}") for p in inner), "the shell was left behind")
+
+
+def test_mouse(t):
+    t.file("a.json", "{}")
+    t.file("b.json", "{}")
+    t.start()
+    click = lambda x, y: t.type(f"\x1b[<0;{x};{y}M\x1b[<0;{x};{y}m")
+    click(5, 3)
+    t.see("2 of 2")
+    click(5, 3)
+    t.see("b.json> 28 71")
+    t.type("\x1b[<0;49;9M\x1b[<32;61;9M\x1b[<0;61;9m")
+    t.see("size 28 59")
+    click(5, 2)
+    t.see("1 of 2")
+
+
+def test_options(t):
+    run = lambda *a: subprocess.run([DCOS, *a], env=t.env, text=True, capture_output=True)
+    assert run("--version").stdout.startswith("dcos ") and "Usage" in run("--help").stdout
+    for bad in (["--what"], ["-t", "nothing"], ["--prefix", "ctrl-m"], ["--colors", "7"], ["-t"]):
+        r = run(*bad)
+        assert r.returncode == 2 and r.stderr.startswith("dcos: "), r
+
+
+def one(item):
+    name, test = item
+    begin = time.time()
+    t = T(name)
+    problem = ""
+    try:
+        test(t)
+    except Exception:
+        problem = traceback.format_exc()
+    try:
+        t.close()
+    except AssertionError as e:
+        problem += str(e)
+    print(f"{'FAIL' if problem else 'ok  '} {name[5:]} ({time.time() - begin:.1f} s)", flush=True)
+    return problem
+
+
+wanted = sys.argv[2:]
+tests = [(n, f) for n, f in list(globals().items())
+         if n.startswith("test_") and (not wanted or any(w in n for w in wanted))]
+with ThreadPoolExecutor(min(6, os.cpu_count() or 2)) as pool:
+    problems = [p for p in pool.map(one, tests) if p]
+print("\n".join(problems))
+print(f"{len(tests) - len(problems)} of {len(tests)} tests passed")
+sys.exit(bool(problems))

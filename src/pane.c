@@ -1,0 +1,211 @@
+#include "pane.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/wait.h>
+#include <termios.h>
+#include <unistd.h>
+
+#include "term.h"
+
+enum { HISTORY = 3000 };
+
+static pid_t *closed; /* still to be waited for */
+static int nclosed;
+
+void pane_flush(Pane *p)
+{
+    while (p->on && p->fd >= 0) {
+        ssize_t r = write(p->fd, p->out, p->on);
+        if (r <= 0)
+            return; /* full: the rest goes later */
+        memmove(p->out, p->out + r, p->on - (size_t)r);
+        p->on -= (size_t)r;
+    }
+}
+
+void pane_send(Pane *p, const char *s, size_t n)
+{
+    if (p->fd < 0 || !n)
+        return;
+    p->out = xrealloc(p->out, p->on + n);
+    memcpy(p->out + p->on, s, n);
+    p->on += n;
+    pane_flush(p);
+}
+
+static void to_program(void *ctx, const char *s, size_t n) { pane_send(ctx, s, n); }
+static void to_clipboard(void *ctx, const char *s, size_t n) { (void)ctx; term_set_clipboard(s, n); }
+
+static void hang_up(Pane *p)
+{
+    if (p->fd >= 0) {
+        term_unwatch(p->fd);
+        close(p->fd);
+        p->fd = -1;
+    }
+}
+
+static void readable(void *ctx)
+{
+    Pane *p = ctx;
+    char buf[65536];
+    p->changed = true;
+    for (int round = 0; round < 8; round++) { /* the keyboard gets its turn too */
+        ssize_t n = read(p->fd, buf, sizeof buf);
+        if (n > 0) {
+            vt_write(p->vt, buf, (size_t)n);
+            continue;
+        }
+        if (n < 0 && (errno == EAGAIN || errno == EINTR))
+            return;
+        hang_up(p); /* EIO: nobody has the terminal open any more */
+        return;
+    }
+}
+
+const char *login_shell(void)
+{
+    const char *s = getenv("SHELL");
+    return s && *s && access(s, X_OK) == 0 ? s : "/bin/sh";
+}
+
+static void child(const char *command, const char *file, const char *dir, const char *slave, struct winsize ws)
+{
+    setsid();
+    int s = open(slave, O_RDWR);
+    if (s < 0)
+        _exit(127);
+    ioctl(s, TIOCSCTTY, 0);
+    ioctl(s, TIOCSWINSZ, &ws);
+    struct termios tio;
+    if (tcgetattr(s, &tio) == 0) {
+        tio.c_iflag |= IUTF8;
+        tio.c_cc[VERASE] = 0x7f;
+        tcsetattr(s, TCSANOW, &tio);
+    }
+    dup2(s, 0);
+    dup2(s, 1);
+    dup2(s, 2);
+    long max = sysconf(_SC_OPEN_MAX);
+    for (int fd = 3; fd < (max > 0 && max < 65536 ? max : 65536); fd++)
+        close(fd);
+    for (int sig = 1; sig < 65; sig++)
+        signal(sig, SIG_DFL);
+    sigset_t none;
+    sigemptyset(&none);
+    sigprocmask(SIG_SETMASK, &none, NULL);
+
+    setenv("TERM", "xterm-256color", 1);
+    setenv("COLORTERM", "truecolor", 1);
+    setenv("TERM_PROGRAM", "dcos", 1);
+    /* The terminal is dcos now, not the one that these tell about. */
+    static const char *const outer[] = {"COLUMNS", "LINES", "TMUX", "TMUX_PANE", "STY", "WT_SESSION",
+                                        "KITTY_WINDOW_ID", "VTE_VERSION", "TERM_PROGRAM_VERSION"};
+    for (int i = 0; i < LEN(outer); i++)
+        unsetenv(outer[i]);
+    if (chdir(dir) != 0 && chdir("/") != 0)
+        _exit(127);
+    setenv("PWD", dir, 1);
+
+    char line[600];
+    snprintf(line, sizeof line, "%s \"$@\"", command);
+    execl("/bin/sh", "sh", "-c", line, "dcos", file, (char *)NULL); /* file may be NULL: the end */
+    _exit(127);
+}
+
+Pane *pane_open(const char *name, const char *command, const char *file, const char *dir, int cols, int rows)
+{
+    int m = posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC);
+    char slave[128];
+    if (m < 0)
+        return NULL;
+    if (grantpt(m) != 0 || unlockpt(m) != 0 || ptsname_r(m, slave, sizeof slave) != 0) {
+        close(m);
+        return NULL;
+    }
+    struct winsize ws = {(unsigned short)imax(rows, 1), (unsigned short)imax(cols, 2), 0, 0};
+    pid_t pid = fork();
+    if (pid == 0)
+        child(command, file, dir, slave, ws);
+    Pane *p = xcalloc(1, sizeof *p);
+    if (pid < 0 || fcntl(m, F_SETFL, O_NONBLOCK) != 0 || !term_watch(m, readable, p)) {
+        int e = pid < 0 ? errno : EMFILE;
+        close(m);
+        free(p);
+        if (pid > 0) {
+            kill(pid, SIGHUP);
+            closed = xrealloc(closed, (size_t)(nclosed + 1) * sizeof *closed);
+            closed[nclosed++] = pid;
+        }
+        errno = e;
+        return NULL;
+    }
+    snprintf(p->name, sizeof p->name, "%s", name);
+    p->fd = m;
+    p->pid = pid;
+    p->vt = vt_new(cols, rows, HISTORY);
+    p->vt->reply = to_program;
+    p->vt->clipboard = to_clipboard;
+    p->vt->ctx = p;
+    p->changed = true;
+    return p;
+}
+
+void pane_size(Pane *p, int cols, int rows)
+{
+    cols = imax(cols, 2);
+    rows = imax(rows, 1);
+    if (p->vt->cols == cols && p->vt->rows == rows)
+        return;
+    vt_resize(p->vt, cols, rows);
+    struct winsize ws = {(unsigned short)rows, (unsigned short)cols, 0, 0};
+    if (p->fd >= 0)
+        ioctl(p->fd, TIOCSWINSZ, &ws);
+    p->changed = true;
+}
+
+bool pane_ended(Pane *p)
+{
+    if (!p->pid)
+        return true;
+    pid_t r = waitpid(p->pid, &p->status, WNOHANG);
+    if (r == 0)
+        return false;
+    if (r < 0)
+        p->status = 0;
+    p->pid = 0;
+    if (p->fd >= 0) /* the last words */
+        readable(p);
+    hang_up(p);
+    return true;
+}
+
+void pane_close(Pane *p)
+{
+    if (p->pid) {
+        pid_t fg = p->fd >= 0 ? tcgetpgrp(p->fd) : -1;
+        if (fg > 0 && fg != p->pid)
+            kill(-fg, SIGHUP);
+        kill(-p->pid, SIGHUP);
+        kill(-p->pid, SIGCONT); /* a stopped program has to wake up to hear it */
+        closed = xrealloc(closed, (size_t)(nclosed + 1) * sizeof *closed);
+        closed[nclosed++] = p->pid;
+    }
+    hang_up(p);
+    vt_free(p->vt);
+    free(p->out);
+    free(p);
+}
+
+void panes_reap(void)
+{
+    for (int i = 0; i < nclosed; i++)
+        if (waitpid(closed[i], NULL, WNOHANG) != 0)
+            closed[i--] = closed[--nclosed];
+}
