@@ -1230,6 +1230,50 @@ def test_palette_mouse(t):
     t.see("the folder above; ~ goes home")
 
 
+def test_preview_colors(t):
+    t.file("a.c", "/* one\n two */ int x = 42; // end\nchar *s = \"text\";\n\treturn;\n")
+    t.file("b/c.txt")
+    os.mkdir(t.dir + "/b/deep")
+    t.file("plain.txt", "int 42 \"text\"\n")
+    t.file("script", "#!/usr/bin/env python3\nimport os\n")
+    t.file("z.bin", "\0\1")
+    t.start("--colors 24bit --theme midnight")
+    def color(text):
+        """The color of a text in the right half."""
+        now = ""
+        for line in t.screen("-e").split("\n"):
+            right = line.split("\u2502", 1)
+            for m in re.finditer(r"\x1b\[([\d;]*)m|([^\x1b]+)", line):
+                if m[1] is not None:
+                    c = re.search(r"38;2;(\d+;\d+;\d+)", m[1])
+                    now = c[1] if c else now
+                elif text in m[2] and len(right) > 1 and text in right[1]:
+                    return now
+    def show(name, text):
+        filtered = lambda: " /" in t.screen().split("\n")[0]
+        if filtered():
+            t.keys("Escape")
+            t.wait(lambda: not filtered(), "still filtered")
+        t.pick(name)
+        t.see(text)
+        t.wait(lambda: color(text), f"{text}: no color")
+    show("a.c", "two */")
+    seen = {w: color(w) for w in ("one", "two */", "int", "42", '"text"', "return", "// end")}
+    assert None not in seen.values(), seen
+    assert seen["one"] == seen["two */"] == seen["// end"] and seen["int"] == seen["return"], seen
+    assert len(set(seen.values())) == 4, seen
+    show("plain.txt", 'int 42 "text"')  # one color
+    show("script", "import")
+    assert color("import") == seen["int"]
+    show("z.bin", "Size")
+    assert color("Size") != color("2 B")
+    t.keys("Escape")
+    t.see("5 of 5")
+    t.keys("Home")
+    t.see("deep/")
+    assert color("deep/") != color("c.txt")
+
+
 def test_width_is_kept(t):
     settings(t, "# mine\nhidden = yes\nsplit = 30\n")
     path = t.home + "/.config/dcos/config"

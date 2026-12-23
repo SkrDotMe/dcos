@@ -13,6 +13,8 @@ right, in one Linux terminal. Written in plain C with nothing but libc.
 - **It tells what happened:** a tab says when its command is ready, and coming back
   shows what was going on while you were away.
 - **Layouts:** `dcos @work` opens a folder with its programs.
+- **A preview in colors** of the file or folder under the cursor, for the same languages
+  as in dcedit.
 - **Git** marks in the list of files, and the branch above it.
 - **One search for everything:** `:` finds actions, programs, open tabs and the files
   in this folder and below it.
@@ -33,6 +35,10 @@ dcos is a good file manager without any of the other programs as well: text then
 opens in `$VISUAL`, `$EDITOR` or the editor that is found.
 
 ## Screenshots
+
+The file under the cursor is shown on the right, in the colors of dcedit.
+
+![A C file in the preview, with its words, strings and comments in colors](screenshots/preview.png)
 
 A JSON file open in dcjson, with two files marked on the left. The theme is nord.
 
@@ -281,6 +287,7 @@ as its last argument.
 | `src/git.c` | what git says about the files |
 | `src/load.c` | the load of the machine |
 | `src/song.c` | what dcamp plays |
+| `src/syntax.c` | colors for the preview, from dcedit |
 | `src/places.c` | bookmarks, folders used last, layouts |
 | `src/jobs.c` | copying, moving, trash and undo, in a process of their own |
 | `src/pane.c` | a program on a pseudo-terminal |

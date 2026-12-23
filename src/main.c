@@ -29,9 +29,10 @@
 #include "screen.h"
 #include "session.h"
 #include "song.h"
+#include "syntax.h"
 #include "term.h"
 
-#define VERSION "0.4.2"
+#define VERSION "0.5.0"
 
 static const char usage[] =
     "dcos " VERSION " - files and the dc programs side by side in a Linux terminal\n\n"
@@ -808,16 +809,18 @@ static struct {
     char path[PATH_SIZE];
     uint64_t size;
     time_t mtime;
-    char **line;
+    struct { char *text; uint8_t *color; } *line; /* color: a role for every byte */
     int n;
-    bool dim;
 } preview;
 
-static void preview_add(const char *s, size_t n)
+/* A line whose bytes have the colors in roles, or all the same one if it is NULL. */
+static void preview_add(const char *s, size_t n, const uint8_t *roles, int role)
 {
     char *out = xmalloc(n * 4 + 1);
+    uint8_t *color = xmalloc(n * 4 + 1);
     size_t k = 0, col = 0;
     for (size_t i = 0; i < n && col < 400; i++) {
+        size_t from = k;
         if (s[i] == '\t') {
             do
                 out[k++] = ' ';
@@ -826,21 +829,40 @@ static void preview_add(const char *s, size_t n)
             out[k++] = s[i];
             col++;
         }
+        memset(color + from, roles ? roles[i] : role, k - from);
     }
     out[k] = 0;
     preview.line = xrealloc(preview.line, (size_t)(preview.n + 1) * sizeof *preview.line);
-    preview.line[preview.n++] = out;
+    preview.line[preview.n].text = out;
+    preview.line[preview.n++].color = color;
 }
 
-static void preview_addf(const char *f, ...) __attribute__((format(printf, 1, 2)));
-static void preview_addf(const char *f, ...)
+static void preview_addf(int role, const char *f, ...) __attribute__((format(printf, 2, 3)));
+static void preview_addf(int role, const char *f, ...)
 {
     char b[PATH_SIZE];
     va_list ap;
     va_start(ap, f);
     vsnprintf(b, sizeof b, f, ap);
     va_end(ap);
-    preview_add(b, strlen(b));
+    preview_add(b, strlen(b), NULL, role);
+}
+
+/* "Size      31 M", with the name of the thing in another color. */
+static void preview_fact(const char *what, const char *value)
+{
+    char b[200];
+    uint8_t roles[200];
+    int n = snprintf(b, sizeof b, "%-10s%.150s", what, value);
+    memset(roles, DK_TEXT, sizeof roles);
+    memset(roles, DK_DIM, 10);
+    preview_add(b, (size_t)n, roles, 0);
+}
+
+static int entry_color(const Entry *e)
+{
+    return e->broken ? DK_BAD : e->dir ? DK_ACCENT : e->link ? DK_S8 : S_ISREG(e->mode) && e->mode & 0111 ? DK_GOOD
+           : e->name[0] == '.' ? DK_DIM : DK_TEXT;
 }
 
 static void preview_load(void)
@@ -851,11 +873,12 @@ static void preview_load(void)
         path[0] = 0;
     if (strcmp(path, preview.path) == 0 && (!e || (e->size == preview.size && e->mtime == preview.mtime)))
         return;
-    for (int i = 0; i < preview.n; i++)
-        free(preview.line[i]);
+    for (int i = 0; i < preview.n; i++) {
+        free(preview.line[i].text);
+        free(preview.line[i].color);
+    }
     preview.n = 0;
     snprintf(preview.path, sizeof preview.path, "%s", path);
-    preview.dim = false;
     if (!path[0])
         return;
     preview.size = e->size;
@@ -863,11 +886,11 @@ static void preview_load(void)
     if (e->dir) {
         Files in = {.hidden = files.hidden};
         if (!files_load(&in, path))
-            preview_addf("%s", strerror(errno));
+            preview_addf(DK_BAD, "%s", strerror(errno));
         else if (!in.nv)
-            preview_addf("(empty)");
+            preview_addf(DK_DIM, "(empty)");
         for (int i = 0; i < imin(in.nv, 300); i++)
-            preview_addf("%s%s", files_at(&in, i)->name, files_at(&in, i)->dir ? "/" : "");
+            preview_addf(entry_color(files_at(&in, i)), "%s%s", files_at(&in, i)->name, files_at(&in, i)->dir ? "/" : "");
         files_free(&in);
         return;
     }
@@ -877,28 +900,34 @@ static void preview_load(void)
     if (fd >= 0)
         close(fd);
     if (n > 0 && !memchr(buf, 0, (size_t)n)) {
+        static uint8_t roles[sizeof buf];
+        const Lang *lang = syntax_of(path, buf, (size_t)n);
+        int state = 0;
         for (ssize_t at = 0; at < n && preview.n < 300;) {
             char *end = memchr(buf + at, '\n', (size_t)(n - at));
             size_t len = end ? (size_t)(end - buf - at) : (size_t)(n - at);
-            preview_add(buf + at, len && buf[at + (ssize_t)len - 1] == '\r' ? len - 1 : len);
+            size_t shown = len && buf[at + (ssize_t)len - 1] == '\r' ? len - 1 : len;
+            if (lang)
+                state = syntax_line(lang, buf + at, (int)shown, state, roles);
+            preview_add(buf + at, shown, lang ? roles : NULL, DK_TEXT);
             at += (ssize_t)len + 1;
         }
         return;
     }
-    preview.dim = true;
     App *a = e->broken ? NULL : app_for(path);
     struct tm tm;
     strftime(when, sizeof when, "%e %b %Y %H:%M", localtime_r(&e->mtime, &tm));
     size_text(size, e->size);
-    preview_addf("%s", e->name);
-    preview_addf(" ");
-    preview_addf("Size      %s", size);
-    preview_addf("Changed   %s", when);
-    preview_addf("Mode      %03o", (unsigned)(e->mode & 0777));
+    preview_addf(entry_color(e), "%s", e->name);
+    preview_addf(DK_TEXT, " ");
+    preview_fact("Size", size);
+    preview_fact("Changed", when);
+    snprintf(when, sizeof when, "%03o", (unsigned)(e->mode & 0777));
+    preview_fact("Mode", when);
     if (e->broken)
-        preview_addf("A link to something that is not there");
+        preview_addf(DK_BAD, "A link to something that is not there");
     else if (a)
-        preview_addf("Opens in  %s", a->name);
+        preview_fact("Opens in", a->name);
 }
 
 /* ---- drawing ----------------------------------------------------------- */
@@ -947,8 +976,7 @@ static void draw_files(void)
     for (int i = 0; i < rows() && files.top + i < files.nv; i++) {
         int row = files.top + i, y = 1 + i;
         Entry *e = files_at(&files, row);
-        int bg = DK_BG, fg = e->broken ? DK_BAD : e->dir ? DK_ACCENT : e->link ? DK_S8
-                 : S_ISREG(e->mode) && e->mode & 0111 ? DK_GOOD : e->name[0] == '.' ? DK_DIM : DK_TEXT;
+        int bg = DK_BG, fg = entry_color(e);
         Style name = scr_style(fg, bg, e->dir ? VA_BOLD : 0), side = scr_style(DK_DIM, bg, 0);
         if (row == files.cur) {
             name = side = on ? scr_selected() : scr_style(fg, DK_PANEL, VA_BOLD);
@@ -987,6 +1015,21 @@ static void draw_files(void)
     }
 }
 
+static void draw_colored(int x, int y, int w, const char *text, const uint8_t *color)
+{
+    char part[1700];
+    for (size_t i = 0, n; text[i] && w > 0; i += n) {
+        for (n = 1; text[i + n] && color[i + n] == color[i] && n < sizeof part - 1; n++)
+            ;
+        memcpy(part, text + i, n);
+        part[n] = 0;
+        /* Without colors the words of the language are told apart by weight. */
+        int k = scr_text(x, y, w, scr_style(color[i], DK_BG, !color_bits && color[i] == DK_S3 ? VA_BOLD : 0), part);
+        x += k;
+        w -= k;
+    }
+}
+
 static void draw_preview(Span s)
 {
     scr_fill(s.x, 0, s.w, 1, scr_style(DK_TEXT, DK_PANEL, 0));
@@ -994,7 +1037,7 @@ static void draw_preview(Span s)
     if (preview.path[0])
         scr_text(s.x + 1, 0, s.w - 2, scr_style(DK_DIM, DK_PANEL, 0), path_base(preview.path));
     for (int i = 0; i < imin(preview.n, rows()); i++)
-        scr_text(s.x + 1, 1 + i, s.w - 1, scr_style(preview.dim ? DK_DIM : DK_TEXT, DK_BG, 0), preview.line[i]);
+        draw_colored(s.x + 1, 1 + i, s.w - 1, preview.line[i].text, preview.line[i].color);
 }
 
 static const char *cross(void) { return ascii_only ? "x" : "\u00d7"; }

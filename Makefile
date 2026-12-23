@@ -3,8 +3,8 @@ CFLAGS  ?= -O2 -g
 WARN     = -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes -Wmissing-prototypes
 PREFIX  ?= /usr/local
 MANDIR  ?= $(PREFIX)/share/man
-SRC      = src/main.c src/apps.c src/files.c src/find.c src/git.c src/jobs.c src/load.c src/pane.c src/places.c src/screen.c src/session.c src/song.c src/term.c src/vt.c src/util.c
-HDR      = src/apps.h src/files.h src/find.h src/git.h src/jobs.h src/load.h src/pane.h src/places.h src/screen.h src/session.h src/song.h src/term.h src/vt.h src/util.h src/dckit.h
+SRC      = src/main.c src/apps.c src/files.c src/find.c src/git.c src/jobs.c src/load.c src/pane.c src/places.c src/screen.c src/session.c src/song.c src/syntax.c src/term.c src/vt.c src/util.c
+HDR      = src/apps.h src/files.h src/find.h src/git.h src/jobs.h src/load.h src/pane.h src/places.h src/screen.h src/session.h src/song.h src/syntax.h src/term.h src/vt.h src/util.h src/dckit.h
 BUILD    = $(CC) -std=c11 -D_GNU_SOURCE $(WARN)
 
 dcos: $(SRC) $(HDR)
