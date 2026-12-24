@@ -32,7 +32,7 @@
 #include "syntax.h"
 #include "term.h"
 
-#define VERSION "0.6.0"
+#define VERSION "0.7.0"
 
 static const char usage[] =
     "dcos " VERSION " - files and the dc programs side by side in a Linux terminal\n\n"
@@ -61,6 +61,8 @@ static Files files;
 static Pane *panes[MAX_PANES];
 static int npanes, cur;
 static bool in_program;    /* the keys go to the program */
+static bool viewing;       /* tab 0, the preview, is in the place of the (upper) program */
+static bool follow = true; /* moving in the files chooses it */
 static uint64_t hint_at;   /* when to show what can follow the prefix, or 0 */
 static bool zoom, prefixed, running = true, dirty = true;
 static int split = 40;     /* width of the files, per cent */
@@ -152,7 +154,9 @@ static int index_of(const Pane *p)
 /* Is it on the screen, with somebody to look at it? */
 static bool seen(const Pane *p)
 {
-    return term_attached() && !saver && (in_program || !alone()) && (p == pane() || (both() && (p == slot[0] || p == slot[1])));
+    if (!term_attached() || saver || (!in_program && alone()))
+        return false;
+    return both() ? p == slot[1] || (p == slot[0] && !viewing) : p == pane() && !viewing;
 }
 
 static void fit_panes(void)
@@ -185,7 +189,9 @@ static void focus(bool program)
     if (in_program && !program) /* something may have been committed there */
         ask_git();
     in_program = program;
-    if (!program)
+    if (program)
+        viewing = false;
+    else
         zoom = false;
     fit_panes();
     dirty = true;
@@ -307,6 +313,16 @@ static void show_pane(int i)
     cur = i;
     p->changed = true;
     focus(true);
+}
+
+/* Tab 0. The keys are for the files, whose preview it is. */
+static void show_view(void)
+{
+    focus(false);
+    if (alone())
+        complain("The window is too narrow for the preview");
+    else
+        viewing = npanes > 0; /* without programs it is there anyway */
 }
 
 /* Starts a program, or shows it if it runs already. False if there is none. */
@@ -435,6 +451,7 @@ static void drop_pane(int i)
     dirty = true;
     stale = true; /* it may have changed something, and not every disk tells */
     if (!npanes) {
+        viewing = false;
         mode = mode == M_GLANCE ? M_MAIN : mode;
         asked_in = M_MAIN;
     }
@@ -1064,13 +1081,11 @@ static void draw_colored(int x, int y, int w, const char *text, const uint8_t *c
     }
 }
 
-static void draw_preview(Span s)
+static void draw_preview(Span s, int high)
 {
     scr_fill(s.x, 0, s.w, 1, scr_style(DK_TEXT, DK_PANEL, 0));
     preview_load();
-    if (preview.path[0])
-        scr_text(s.x + 1, 0, s.w - 2, scr_style(DK_DIM, DK_PANEL, 0), path_base(preview.path));
-    for (int i = 0; i < imin(preview.n, rows()); i++)
+    for (int i = 0; i < imin(preview.n, high); i++)
         draw_colored(s.x + 1, 1 + i, s.w - 1, preview.line[i].text, preview.line[i].color);
 }
 
@@ -1144,13 +1159,21 @@ static int draw_name(int x, int y, int w, const Pane *p, Style st, int bg, bool 
     return all;
 }
 
+enum { NO_TAB = -1, VIEW_TAB = -2 };
+
 /* Draws the tabs, or with find_x >= 0 tells which of them is there, and whether
- * it is the cross that closes it. */
+ * it is the cross that closes it. The preview cannot be closed. */
 static int tabs(Span s, int find_x, bool *on_cross)
 {
-    int x = s.x;
+    static const char view[] = " 0 view ";
+    bool shown = viewing || !npanes;
+    int x = s.x + (int)strlen(view);
+    if (find_x >= s.x && find_x < x)
+        return VIEW_TAB;
+    if (find_x < 0)
+        scr_text(s.x, 0, s.w, shown ? scr_style(DK_BRIGHT, DK_PANEL, VA_BOLD) : scr_style(DK_DIM, DK_PANEL, 0), view);
     for (int i = 0; i < npanes; i++) {
-        bool chosen = i == cur;
+        bool chosen = i == cur && !viewing;
         int w = draw_name(0, 0, 0, panes[i], (Style){0}, 0, chosen);
         if (find_x >= x && find_x < x + w) {
             *on_cross = chosen && find_x >= x + w - 3;
@@ -1164,7 +1187,13 @@ static int tabs(Span s, int find_x, bool *on_cross)
         }
         x += w;
     }
-    return -1;
+    if (find_x < 0 && shown && preview.path[0]) { /* at the right end, so that it is not like a tab */
+        const char *name = path_base(preview.path);
+        int room = s.x + s.w - x - 3, w = imin(scr_width(name), room);
+        if (room > 4)
+            scr_text(s.x + s.w - 1 - w, 0, w, scr_style(DK_DIM, DK_PANEL, 0), name);
+    }
+    return NO_TAB;
 }
 
 static void draw_cells(const Pane *p, Area a)
@@ -1209,10 +1238,14 @@ static void draw_program(Pane *p)
 static void draw_programs(Span s)
 {
     scr_fill(s.x, 0, s.w, 1, scr_style(DK_TEXT, DK_PANEL, 0));
-    tabs(s, -1, NULL);
+    if (viewing || !npanes)
+        draw_preview(s, npanes && both() ? area(slot[0]).h : rows());
+    tabs(s, -1, NULL); /* with the name of what is in the preview */
     if (both())
-        draw_program(slot[slot[0] == pane()]);
-    draw_program(pane());
+        for (int i = viewing; i < 2; i++)
+            draw_program(slot[i]);
+    else if (npanes && !viewing)
+        draw_program(pane());
 }
 
 /* A list in the middle, for the mouse too. */
@@ -1337,6 +1370,7 @@ static const Hint help[] = {
     {":", "find an action, a folder, a program or a file; Ctrl+P"},
     {"a  t  q", "programs, theme, quit"},
     {"w", "all programs at a glance"},
+    {"0", "the preview, in the place of the program"},
     {"Tab", "to the program"},
     {"", ""},
     {"", "PREFIX, and then"},
@@ -1346,6 +1380,7 @@ static const Hint help[] = {
     {":", "find an action, a program or a file"},
     {"a  $", "start another program, a shell"},
     {"1-9 n p", "choose a program, the next, the previous"},
+    {"0", "the preview of the file under the cursor"},
     {"s", "two programs, one above the other, and back"},
     {"o", "to the other one of them; also the up and down arrows"},
     {"< > + -", "move the borders"},
@@ -1414,6 +1449,7 @@ static const struct {
     {"Help", "?", IN_FILES, '?'},
     {"Detach: leave everything running", "d", IN_DCOS, 'd'},
     {"Quit", "q", IN_FILES, 'q'},
+    {"Preview of the file", "0", IN_FILES, '0'},
     {"All programs at a glance", "w", IN_PROGRAM, 'w'},
     {"Zoom the program", "z", IN_PROGRAM, 'z'},
     {"Two programs, one above the other, or one", "s", IN_PROGRAM, 's'},
@@ -1537,7 +1573,7 @@ static void draw_status(void)
 /* What can follow the prefix, for one who stops to think. */
 static const struct { const char *key, *text; int press; bool program; } after_keys[] = {
     {"Tab", "files or program", K_TAB, true}, {"w", "all at a glance", 'w', true},
-    {"1-9", "choose a program", 0, true}, {"n", "the next one", 'n', true}, {"p", "the previous one", 'p', true},
+    {"1-9", "choose a program", 0, true}, {"0", "preview", '0', true}, {"n", "the next one", 'n', true}, {"p", "the previous one", 'p', true},
     {"z", "whole window", 'z', true}, {"s", "two programs, or one", 's', true}, {"o", "the other of the two", 'o', true},
     {"< >", "width", 0, true}, {"+ -", "height of the two", 0, true}, {"PgUp", "read back", K_PGUP, true},
     {"a", "start a program", 'a', false}, {"$", "shell", '$', false}, {":", "find anything", ':', false},
@@ -1671,10 +1707,7 @@ static void draw(void)
         draw_files();
     if (!alone() || in_program) {
         Span s = program_span();
-        if (pane())
-            draw_programs(s);
-        else
-            draw_preview(s);
+        draw_programs(s);
     }
     if (!alone()) {
         scr_vline(left_width(), 0, H - 1, scr_style(DK_LINE, DK_BG, 0));
@@ -1991,7 +2024,13 @@ static void ask_close_of(int i)
     confirm(close_asked, "Close %s? What is not saved may be lost", closing->name);
 }
 
-static void ask_close(void) { ask_close_of(cur); }
+static void ask_close(void)
+{
+    if (viewing)
+        complain("The preview is always there. Choose a program first");
+    else
+        ask_close_of(cur);
+}
 
 static void toggle_zoom(void)
 {
@@ -2129,6 +2168,7 @@ static void glance_key(const Event *ev)
         if (glance / c < (npanes - 1) / c)
             glance = imin(glance + c, npanes - 1);
         break;
+    case '0': mode = M_MAIN; show_view(); break;
     case K_HOME: glance = 0; break;
     case K_END: glance = npanes - 1; break;
     case K_ENTER: mode = M_MAIN; show_pane(glance); break;
@@ -2175,6 +2215,7 @@ static void prefix_command(const Event *ev)
     }
     switch (ev->key) {
     case K_TAB: focus(!in_program); break;
+    case '0': show_view(); break;
     case 'w': open_glance(); break;
     case 'z': toggle_zoom(); break;
     case 'a': open_apps(NULL); break;
@@ -2289,6 +2330,7 @@ static void files_key(const Event *ev)
     case ':': open_palette(); break;
     case '$': case '!': open_shell(); break;
     case 'w': open_glance(); break;
+    case '0': show_view(); break;
     case 't': open_themes(); break;
     case '?': case K_F1: help_top = 0; mode = M_HELP; break;
     case 'q': quit(); break;
@@ -2729,7 +2771,33 @@ static void close_news(void)
     mode = M_MAIN;
 }
 
+/* Moving in the files, with the keys or the mouse, brings their preview. */
+static void follow_files(bool before)
+{
+    static char dir[PATH_SIZE];
+    static int at;
+    if (before) {
+        snprintf(dir, sizeof dir, "%s", files.dir);
+        at = files.cur;
+    } else if (follow && npanes && !in_program && !alone() && (at != files.cur || strcmp(dir, files.dir) != 0)) {
+        viewing = true;
+        dirty = true;
+    }
+}
+
+static void take_key(const Event *ev);
+
 static void key(const Event *ev)
+{
+    bool in_files = !saver && (mode == M_MAIN || mode == M_PROMPT || (mode == M_PALETTE && ev->key == K_TAB));
+    if (in_files)
+        follow_files(true);
+    take_key(ev);
+    if (in_files)
+        follow_files(false);
+}
+
+static void take_key(const Event *ev)
 {
     if (saver) { /* which may be locked: nothing else gets the key */
         char b[32];
@@ -2878,6 +2946,7 @@ static void mouse(const Event *ev)
     bool on_files = alone() ? !in_program : ev->x < left_width();
     if (on_files) {
         int row = files.top + ev->y - 1;
+        follow_files(true);
         if (ev->act == MA_WHEEL) {
             files_move(&files, ev->wheel * 3);
         } else if (ev->act == MA_DOWN) {
@@ -2895,6 +2964,7 @@ static void mouse(const Event *ev)
                     files_at(&files, row)->marked ^= true;
             }
         }
+        follow_files(false);
         return;
     }
     Span s = program_span();
@@ -2903,7 +2973,9 @@ static void mouse(const Event *ev)
         return;
     if (ev->y == 0) {
         bool on_cross = false;
-        int t = ev->act == MA_DOWN ? tabs(s, ev->x, &on_cross) : -1;
+        int t = ev->act == MA_DOWN ? tabs(s, ev->x, &on_cross) : NO_TAB;
+        if (t == VIEW_TAB)
+            show_view();
         if (t >= 0 && (ev->btn == 2 || (ev->btn == 1 && on_cross))) {
             show_pane(t);
             ask_close();
@@ -2924,6 +2996,8 @@ static void mouse(const Event *ev)
         }
         p = slot[ev->y >= area(slot[1]).y];
     }
+    if (viewing && !seen(p) && ev->act != MA_UP)
+        return; /* the preview does not use the mouse */
     /* What began in one program goes on there. */
     if (ev->act == MA_DOWN)
         held = p;
@@ -3207,6 +3281,8 @@ int main(int argc, char **argv)
         show_song = strcasecmp(value, "no") != 0;
     if (dk_get(own_config, "git", value, sizeof value))
         show_git = strcasecmp(value, "no") != 0;
+    if (dk_get(own_config, "follow", value, sizeof value))
+        follow = strcasecmp(value, "no") != 0;
     if (dk_get(own_config, "dim", value, sizeof value))
         dimmed = strcasecmp(value, "no") != 0;
     if (dk_get(own_config, "quiet", value, sizeof value))

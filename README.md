@@ -16,7 +16,7 @@ right, in one Linux terminal. Written in plain C with nothing but libc.
   went well, and coming back shows what was going on while you were away.
 - **Layouts:** `dcos @work` opens a folder with its programs.
 - **A preview in colors** of the file or folder under the cursor, for the same languages
-  as in dcedit.
+  as in dcedit. It is always there as tab 0.
 - **Git** marks in the list of files, and the branch above it.
 - **One search for everything:** `:` finds actions, programs, open tabs and the files
   in this folder and below it.
@@ -112,6 +112,7 @@ dcos --list       # which programs there are
 | `:`, `Ctrl+P` | find an action, a folder, a layout, a program or a file |
 | `$` | a shell in this folder |
 | `a`, `t`, `?`, `q` | programs, theme, help, quit |
+| `0` | the preview, in the place of the program |
 | `w` | all programs at a glance |
 | `Tab` | to the program |
 
@@ -126,6 +127,7 @@ it, a panel shows what can follow, and a click on it does the same. The keys are
 | Key | Action |
 |---|---|
 | `Tab` | to the files, and back |
+| `0` | the preview of the file under the cursor |
 | `w` | all programs at a glance |
 | `z` | the program in the whole window, and back |
 | `:` | find an action, a program or a file |
@@ -145,6 +147,13 @@ borders. The `×` on the tab closes the program, and so does the middle button o
 hold `Shift`.
 
 In a window narrower than 80 columns one side is shown at a time, without the load.
+
+### The preview
+
+Tab `0 view` shows the file or folder under the cursor, and cannot be closed. Moving in
+the files brings it in the place of the program, which goes on running; `Tab`, its number
+or a click on its tab brings the program back. Of two programs, the lower one stays. With
+`follow = no` the preview comes only with `0`, `Ctrl+Space` `0` or a click on its tab.
 
 ### All at a glance
 
@@ -266,6 +275,7 @@ hidden = no           # yes shows hidden files from the start
 load = yes            # no hides the load of the machine
 song = yes            # no hides the song that dcamp plays
 git = yes             # no leaves git alone
+follow = yes          # no keeps the program there when you move in the files
 dim = yes             # no draws the sides without the keys as bright as the other
 quiet = 10            # seconds of silence before a tab says so, 0 never
 saver = 0             # minutes without a key before dcsaver starts, 0 never
