@@ -434,6 +434,10 @@ void preview_draw(int x, int y, int w, int h)
 {
     page = imax(h, 1);
     top = iclamp(top, 0, imax(n - page, 0));
+    if (n > page) {
+        w -= 2;
+        scr_bar(x + w + 1, y, h, n, top, page, scr_style(DK_DIM, DK_BG, 0));
+    }
     for (int i = 0; i < h && top + i < n; i++)
         draw_line(x, y + i, w, &line[top + i]);
 }

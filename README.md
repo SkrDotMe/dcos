@@ -12,6 +12,8 @@ right, in one Linux terminal. Written in plain C with nothing but libc.
 - **All programs at a glance:** `Ctrl+Space` `w` shows them side by side, alive, to
   choose or close one.
 - **Two programs at once**, one above the other, such as an editor and a shell.
+- **Commands as blocks:** in a shell each command has `✓` or `✗` and its time beside it.
+  Two keys go from one command to another, and one copies what it wrote.
 - **It tells what happened:** a tab shows how long its command has run and whether it
   went well, and coming back shows what was going on while you were away.
 - **Layouts:** `dcos @work` opens a folder with its programs.
@@ -23,7 +25,8 @@ right, in one Linux terminal. Written in plain C with nothing but libc.
   file in the preview.
 - **One search for everything:** `:` finds actions, programs, open tabs and the files
   in this folder and below it.
-- **The load of the machine** on the last line, whatever program is open.
+- **The load of the machine** on the last line, with the last two minutes as a graph,
+  whatever program is open.
 - **Leave and come back:** `Ctrl+Space` `d` leaves everything running, and `dcos` comes
   back to it, also after a lost SSH connection.
 - **A check at the start** tells which dc programs are installed. It is shown the
@@ -49,6 +52,10 @@ The file under the cursor is shown on the right, in the colors of dcedit.
 What has changed in a file since the last commit. The folder `src` is open in its place.
 
 ![The changed lines of a C file, the old one red and the new one green](screenshots/changes.png)
+
+Commands in a shell. The first one is chosen, and `y` copies what it wrote.
+
+![Three commands with their results at the right end, one of them highlighted](screenshots/shell.png)
 
 All programs at a glance. A command has run in the shell for 7 seconds.
 
@@ -181,6 +188,8 @@ it, a panel shows what can follow, and a click on it does the same. The keys are
 | `o`, `↑` `↓` | to the other one of them |
 | `<` `>` `+` `-` | move the borders |
 | `PgUp` `PgDn` | read what has scrolled away in a shell; also `Shift+PgUp` |
+| `[` `]` | an earlier command of the shell, a later one |
+| `y` | copy what the chosen command wrote, or else the last one |
 | `x`, `q` | close the program, quit |
 | `d` | detach: leave everything running |
 | `,` | the settings |
@@ -252,6 +261,7 @@ terminals know (OSC 133). For zsh, in `~/.zshrc`:
 
 ```sh
 precmd() { printf '\033]133;D;%s\033\\' $? }
+preexec() { printf '\033]133;C\033\\' }
 ```
 
 A shell that does not tell gets `ready` instead of `✓` and `✗`. When a program is not on
@@ -265,6 +275,20 @@ the screen, its tab tells in yellow:
 | `ended` | the program has ended, and what it wrote can be read |
 
 What happens while dcos is detached is listed with the times when you come back.
+
+### Commands in a shell
+
+At the right end of the line of each command is how it ended: `✓`, or `✗` and the exit code,
+and the time if it took at least 0.1 seconds. There is no sign if the line has no room for it.
+
+`Ctrl+Space` `[` chooses the last command and scrolls to it, and then `[` and `]` go to earlier
+and later ones. `y` copies what the command wrote, also what has scrolled away, and `Esc` goes
+back. With the mouse, a click on the sign chooses the command and another click copies. The
+terminal has to allow programs to use the clipboard (OSC 52), and 73 kB is the most it takes.
+
+bash 4.4 and later tells about its commands by itself, unless your `.bashrc` sets `PS0` or
+`PROMPT_COMMAND`. For zsh, see the lines above. `marks = no` leaves the
+signs out, but the keys work.
 
 ### Layouts
 
@@ -316,7 +340,8 @@ files are found.
 
 `CPU` is the use of all processors together, so 100% means that every one of them is
 busy. `MEM` is the memory in use, without the caches that the system gives up when needed.
-The numbers turn yellow at 80% and red at 95%. Hide them with `:` and
+The numbers turn yellow at 80% and red at 95%. A window of 100 columns or more has a graph of
+the last two minutes beside each; it gives its room to messages and questions. Hide them with `:` and
 *Show or hide the load*.
 
 If dcamp is playing, the song is on the last line too.
@@ -350,6 +375,8 @@ load = yes            # no hides the load of the machine
 song = yes            # no hides the song that dcamp plays
 git = yes             # no leaves git alone
 follow = yes          # no keeps the program there when you move in the files
+icons = no            # yes shows icons before the names of the files
+marks = yes           # no leaves out how the commands in a shell ended
 follow_shell = yes    # no keeps the files where they are when you use cd in a shell
 shine = yes           # no leaves the names of the dc programs plain
 dim = yes             # no draws the sides without the keys as bright as the other
@@ -361,6 +388,12 @@ saver = 0             # minutes without a key before dcsaver starts, 0 never
 `~/.config/dc/config` are followed. If you want one theme for all dc programs, make
 that file as the README of dckit tells: then `t` in dcos changes it for all.
 Programs that are already running take the new theme when they are started again.
+
+### Icons
+
+With `icons = yes`, or `:` "File icons, or not", files have icons and colors by their kinds.
+They are characters of a [Nerd Font](https://www.nerdfonts.com), which has to be the font
+of your terminal; without one you see empty boxes. That is why they are off at first.
 
 ### Your own programs
 
@@ -411,6 +444,7 @@ as its last argument.
 | `src/apps.c` | the programs: finding, versions, which one opens a file |
 | `src/files.c` | the list of files |
 | `src/find.c` | the files below a folder, and matching |
+| `src/icons.c` | icons for kinds of files |
 | `src/git.c` | what git says about the files |
 | `src/preview.c` | the file or folder under the cursor |
 | `src/archive.c` | the names in zip and tar packages |

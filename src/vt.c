@@ -126,6 +126,7 @@ static void line_clear(const Vt *v, VLine *l)
     line_size(l, v->cols, blank(v));
     line_fill(l, 0, l->n, blank(v));
     l->wrapped = false;
+    l->prompt = l->output = l->at = 0;
 }
 
 /* The ring buffer of old lines. */
@@ -160,7 +161,7 @@ static void hist_push(Vt *v, VLine *l)
 
 void vt_push_history(Vt *v, const VCell *c, int n, bool wrapped)
 {
-    VLine l = {xmalloc((size_t)imax(n, 1) * sizeof *c), n, wrapped};
+    VLine l = {.c = xmalloc((size_t)imax(n, 1) * sizeof *c), .n = n, .wrapped = wrapped};
     memcpy(l.c, c, (size_t)n * sizeof *c);
     hist_push(v, &l);
     free(l.c);
@@ -415,7 +416,8 @@ static void erase_display(Vt *v, int how)
             last--;
         }
         for (int y = 0; y <= last && !v->on_alt; y++) {
-            VLine copy = {xmalloc((size_t)v->lines[y].n * sizeof(VCell)), v->lines[y].n, v->lines[y].wrapped};
+            VLine copy = v->lines[y];
+            copy.c = xmalloc((size_t)copy.n * sizeof(VCell));
             memcpy(copy.c, v->lines[y].c, (size_t)copy.n * sizeof(VCell));
             hist_push(v, &copy);
             free(copy.c);
@@ -752,6 +754,67 @@ static int unbase64(const char *s, char *out)
     return n;
 }
 
+/* ---- commands of the shell --------------------------------------------- */
+
+const VCommand *vt_command(const Vt *v, uint32_t id)
+{
+    return id && id <= v->prompts && v->prompts - id < VT_COMMANDS ? &v->commands[id % VT_COMMANDS] : NULL;
+}
+
+bool vt_find(const Vt *v, uint32_t id, bool output, int *y)
+{
+    for (int i = v->rows - 1; id && !v->on_alt && i >= -v->hn; i--) {
+        const VLine *l = vt_line(v, i);
+        if ((output ? l->output : l->prompt) == id) {
+            *y = i;
+            return true;
+        }
+    }
+    return false;
+}
+
+static void prompt_here(Vt *v)
+{
+    VLine *l = &v->lines[v->y];
+    if (l->prompt && l->prompt == v->prompts && vt_command(v, l->prompt)->state == VT_ASKED)
+        return; /* told twice */
+    l->prompt = ++v->prompts;
+    l->at = (uint16_t)imin(v->x, UINT16_MAX);
+    v->commands[v->prompts % VT_COMMANDS] = (VCommand){.status = -1};
+}
+
+static void command_begins(Vt *v)
+{
+    int y;
+    if (!v->prompts)
+        prompt_here(v);
+    VCommand *c = &v->commands[v->prompts % VT_COMMANDS];
+    if (c->state != VT_ASKED)
+        return;
+    /* After Ctrl+L the prompt is drawn on a new line, and the shell does not tell. */
+    bool there = vt_find(v, v->prompts, false, &y);
+    if (!there || y < 0) {
+        if (there)
+            hist_at(v, v->hn + y)->prompt = 0;
+        VLine *l = &v->lines[imax(v->y - 1, 0)];
+        l->prompt = v->prompts;
+        l->at = 0;
+    }
+    v->lines[v->y].output = v->prompts;
+    c->state = VT_RUNS;
+    c->began = now_ms();
+}
+
+static void command_ends(Vt *v, int status)
+{
+    VCommand *c = &v->commands[v->prompts % VT_COMMANDS];
+    if (!v->prompts || c->state != VT_RUNS)
+        return;
+    c->state = VT_DONE;
+    c->status = status;
+    c->took = now_ms() - c->began;
+}
+
 static void osc(Vt *v)
 {
     char *s = v->str ? v->str : "";
@@ -790,6 +853,18 @@ static void osc(Vt *v)
     } else if (code == 133 && s[0] == 'D' && s[1] == ';') {
         v->prompt_told = true;
         v->prompt_status = atoi(s + 2);
+    }
+    if (code == 133 && !v->on_alt) {
+        if (s[0] == 'D') {
+            command_ends(v, s[1] == ';' ? atoi(s + 2) : -1);
+            if (!v->tells_prompt)
+                prompt_here(v);
+        } else if (s[0] == 'A' && !strstr(s, "k=s")) { /* not of a second line */
+            v->tells_prompt = true;
+            prompt_here(v);
+        } else if (s[0] == 'C') {
+            command_begins(v);
+        }
     } else if (code == 52 && v->clipboard) {
         const char *data = strchr(s, ';');
         if (data && strcmp(data + 1, "?") != 0) {

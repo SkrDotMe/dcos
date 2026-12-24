@@ -24,6 +24,7 @@ typedef struct {
     int view;        /* history lines scrolled back */
     uint64_t seen;   /* vt->pushed when it was drawn */
     bool changed;    /* since it was drawn */
+    uint32_t block;  /* the command that is chosen, or 0 */
     Note note;
     char *was_in;    /* the folder of a shell when it was looked at */
     uint64_t wrote, writing_since; /* when it wrote the last time, and without a long pause */

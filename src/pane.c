@@ -119,6 +119,8 @@ static void child(const char *command, const char *file, const char *dir, const 
     /* bash tells how a command ended before it asks for the next one. Others may
      * do it by themselves: this is how terminals are told in general. */
     setenv("PROMPT_COMMAND", "printf '\\033]133;D;%s\\033\\\\' \"$?\"", 0);
+    /* And this is written when a command has been read, before it is run. */
+    setenv("PS0", "\033]133;C\007", 0);
     /* The terminal is dcos now, not the one that these tell about. */
     static const char *const outer[] = {"COLUMNS", "LINES", "TMUX", "TMUX_PANE", "STY", "WT_SESSION",
                                         "KITTY_WINDOW_ID", "VTE_VERSION", "TERM_PROGRAM_VERSION"};

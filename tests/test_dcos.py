@@ -475,6 +475,119 @@ while read a; do sed -i "$a" "$1"; echo "done $a"; done
 """
 
 
+def test_commands_of_a_shell(t):
+    bash(t)
+    t.start()
+    t.tmux("set-option", "-s", "set-clipboard", "on")
+    t.type("$")
+    t.see("\u2502$")
+    def do(s):
+        t.type(s)
+        t.keys("Enter")
+    def row(start):
+        return next((l.split("\u2502", 1)[1].rstrip() for l in t.screen().split("\n") if "\u2502$ " + start in l), "")
+    do("echo one; echo two")
+    t.wait(lambda: row("echo one").endswith("\u2713"), "no sign")
+    t.keys("Enter", "Enter")            # these are not commands
+    do("(exit 7)")
+    t.wait(lambda: row("(exit 7)").endswith("\u2717 7"), "no code")
+    do("sleep 0.4")
+    t.wait(lambda: re.search(r"\u2713 0\.[4-9] s$", row("sleep")), "no time")
+    do("printf half")                   # no end of a line
+    t.see("half$")
+    assert sum("\u2713" in l or "\u2717" in l for l in t.screen().split("\n")) == 4
+    t.keys("C-Space", "[")
+    t.see("[ earlier  ] later  y copy what it wrote")
+    t.type("y")
+    t.see("Copied 1 line")
+    assert t.tmux("show-buffer") == "half\n"
+    t.keys("C-Space", "[", "[", "[", "[", "[")
+    t.type("y")
+    t.see("Copied 2 lines")
+    assert t.tmux("show-buffer") == "one\ntwo\n"
+    t.keys("C-Space", "]")
+    t.type("y")
+    t.see("The command wrote nothing")
+    t.keys("C-c")
+    do("clear")
+    t.gone("half")
+    do("seq 100 299")                   # it goes far away
+    t.see("299")
+    do("echo last")
+    t.see("\u2502last")
+    t.keys("C-Space", "[", "[")
+    t.see("$ seq 100 299")
+    t.see("lines back")
+    t.type("y")
+    t.see("Copied 200 lines")
+    assert t.tmux("show-buffer") == "".join(f"{i}\n" for i in range(100, 300))
+    t.keys("C-Space", "[", "Escape")
+    t.gone("lines back")
+    t.keys("C-l")                       # the prompt is drawn anew
+    t.gone("last")
+    do("echo after")
+    t.wait(lambda: row("echo after").endswith("\u2713"), "no sign after Ctrl+L")
+    x, y = at(t, "\u2713")
+    click(t, x, y)
+    t.see("y copy what it wrote")
+    click(t, x, y)
+    t.see("Copied 1 line")
+    assert t.tmux("show-buffer") == "after\n"
+    do("x" * 200 + " 2>/dev/null")      # over many lines
+    t.see("\u2717 127")
+
+
+def test_commands_without_marks(t):
+    bash(t)
+    settings(t, "marks = no\nload = no\n")
+    t.start()
+    t.type("$")
+    t.see("\u2502$")
+    t.type("echo one")
+    t.keys("Enter")
+    t.see("\u2502one")
+    time.sleep(0.3)
+    assert "\u2713" not in t.screen()
+    t.keys("C-Space", "y")
+    t.see("Copied 1 line")
+
+
+def test_icons(t):
+    t.file("a.c")
+    t.file("b/c.py")
+    t.start()
+    t.see("a.c")
+    assert not re.search("[\ue000-\uf8ff]", t.screen())
+    t.type(":")
+    t.type("file icons")
+    t.keys("Enter")
+    t.see("the terminal needs a Nerd Font")
+    t.see("\u25b8 \uf07b b/")
+    t.see("\ue61e a.c")
+    t.keys("Home", "Right")
+    t.see("\u25be \uf07c b/")
+    t.see("\ue73c c.py")
+    with open(t.home + "/.config/dcos/config") as f:
+        assert "icons = yes" in f.read()
+
+
+def test_scroll_bars(t):
+    for i in range(200):
+        t.file(f"f{i:03}", "x\n" * 500)
+    t.start()
+    t.see("f000")
+    def bars(col):
+        rows = t.screen().split("\n")
+        return [y for y, l in enumerate(rows) if len(l) > col and l[col] == "\u2503"]
+    border = at(t, "\u2503")[0]
+    t.wait(lambda: 1 in bars(border) and 1 in bars(119), "no bars at the top")
+    t.keys("End")
+    t.wait(lambda: 28 in bars(border) and 1 not in bars(border), "not at the end")
+    t.type("?")
+    t.see("Help")
+    t.see("\u2503")
+
+
 def test_settings_file(t):
     t.program("dcedit", SED)
     conf = t.home + "/.config/dcos/config"
@@ -549,7 +662,7 @@ def test_every_setting_is_told(t):
     with open(top + "/src/main.c") as f:
         table = f.read().split("} settings[] = {")[1].split("};")[0]
     names = re.findall(r'\{(?:\.key = )?"(\w+)"', table)
-    assert len(names) == 13
+    assert len(names) == 15
     assert sorted(names) == sorted(re.findall(r"^#?(\w+) = ", said, re.M))
     # The values that are told to be the default ones are.
     usual = dict(re.findall(r'\{"(\w+)", \S+ \S+ (\d+)', table))
@@ -1841,7 +1954,7 @@ def test_signal_restores_the_terminal(t):
 
 def test_load(t):
     t.start()
-    t.wait(lambda: re.search(r"CPU +\d+%  MEM +\d+% *$", t.screen().rstrip()), "no load")
+    t.wait(lambda: re.search(r"CPU [\u2581-\u2588]{8} +\d+%  MEM [\u2581-\u2588]{8} +\d+% *$", t.screen().rstrip()), "no load")
     t.type("$")
     t.see("Ctrl+Space dcos")
     assert "MEM" in t.screen()

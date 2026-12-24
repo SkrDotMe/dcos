@@ -42,6 +42,7 @@ void term_write(const char *s, size_t n);
 /* Waits up to timeout ms (-1 = forever). Returns false if nothing happened, and
  * true with EV_NONE when a watched file was read or a child process ended. */
 bool term_poll(Event *ev, int timeout);
+enum { CLIPBOARD_MAX = 74994 }; /* the limit xterm puts on one sequence */
 void term_set_clipboard(const char *s, size_t n); /* OSC 52 */
 
 /* While fd is watched, term_poll calls ready(ctx) when it can be read (or has

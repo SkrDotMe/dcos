@@ -185,8 +185,40 @@ void scr_frame(int x, int y, int w, int h, Style s)
     put(x + w - 1, y + h - 1, (VCell){ascii ? '+' : 0x256F, s.fg, s.bg, 0});
 }
 
+static uint32_t rgb(uint32_t c, bool bg)
+{
+    return c == VC_DEFAULT ? theme->c[bg ? DK_BG : DK_TEXT] : c & VC_INDEX ? vt_palette((int)(c & 0xFF)) : c;
+}
+
+void scr_bar(int x, int y, int h, int total, int first, int page, Style s)
+{
+    if (total <= page || h < 2)
+        return;
+    int len = iclamp((int)((int64_t)h * page / total), 1, h - 1);
+    int at = (int)(((int64_t)(h - len) * first + (total - page) / 2) / (total - page));
+    at = iclamp(at, first > 0, h - len - (first < total - page)); /* the ends only at the ends */
+    for (int i = 0; i < len; i++)
+        put(x, y + imax(at, 0) + i, (VCell){ascii ? '#' : 0x2503, s.fg, s.bg, s.attr});
+}
+
+/* Darkens what is to the right of a window and below it, but not the last line. */
+static void shadow(int x, int y, int w, int h)
+{
+    for (int j = y + 1; depth >= 8 && j <= y + h && j < H - 1; j++)
+        for (int i = j == y + h ? x + 2 : x + w; i < x + w + 2; i++)
+            if (i >= 0 && i < W && j >= 0) {
+                VCell *c = &now[j * W + i];
+                c->fg = dk_mix(rgb(c->fg, false), 0, 0.5);
+                c->bg = dk_mix(rgb(c->bg, true), 0, 0.5);
+                c->attr &= (uint8_t)~VA_RIGHT;
+                if (!c->ch)
+                    c->ch = ' ';
+            }
+}
+
 void scr_box(int x, int y, int w, int h, const char *title)
 {
+    shadow(x, y, w, h);
     scr_fill(x, y, w, h, scr_style(DK_TEXT, DK_PANEL, 0));
     scr_frame(x, y, w, h, scr_style(DK_ACCENT, DK_PANEL, 0));
     char t[160];
@@ -197,11 +229,6 @@ void scr_box(int x, int y, int w, int h, const char *title)
 void scr_cell(int x, int y, const VCell *c)
 {
     put(x, y, (VCell){c->ch, program_color(c->fg, false), program_color(c->bg, true), c->attr});
-}
-
-static uint32_t rgb(uint32_t c, bool bg)
-{
-    return c == VC_DEFAULT ? theme->c[bg ? DK_BG : DK_TEXT] : c & VC_INDEX ? vt_palette((int)(c & 0xFF)) : c;
 }
 
 void scr_dim(int x, int y, int w, int h)

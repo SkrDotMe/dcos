@@ -24,7 +24,17 @@ typedef struct {
     VCell *c;
     int n;        /* cells */
     bool wrapped; /* the text goes on in the next line */
+    uint16_t at;  /* the column where the prompt begins, if there is one */
+    uint32_t prompt, output; /* the number of the command whose prompt, or first output, is here; or 0 */
 } VLine;
+
+/* A command of the shell, for a shell that tells (OSC 133). */
+typedef struct {
+    uint64_t began, took; /* milliseconds */
+    int status;           /* -1 if the shell did not tell */
+    enum { VT_ASKED, VT_RUNS, VT_DONE } state;
+} VCommand;
+enum { VT_COMMANDS = 256 }; /* that are remembered */
 
 enum { VM_NONE, VM_CLICK = 1000, VM_DRAG = 1002, VM_MOVE = 1003 };
 
@@ -63,6 +73,9 @@ typedef struct Vt {
     bool title_changed, bell, cleared;
     bool prompt_told;          /* OSC 133;D: the shell told how a command ended */
     int prompt_status;
+    uint32_t prompts;          /* the number of the last prompt */
+    bool tells_prompt;         /* OSC 133;A is used, and D does not stand for it */
+    VCommand commands[VT_COMMANDS];
     char cwd[1024];            /* from OSC 7, "" if the shell does not tell */
 
     /* answers to the program (reports) */
@@ -81,6 +94,10 @@ void vt_reset(Vt *v);
 const VLine *vt_line(const Vt *v, int y);
 int vt_history(const Vt *v); /* lines above the screen */
 void vt_clear_history(Vt *v);
+/* NULL if it is not remembered any more. */
+const VCommand *vt_command(const Vt *v, uint32_t id);
+/* The line with the prompt of a command, or with the beginning of its output. */
+bool vt_find(const Vt *v, uint32_t id, bool output, int *y);
 /* Adds a finished line above the screen, as if it had scrolled off. */
 void vt_push_history(Vt *v, const VCell *c, int n, bool wrapped);
 

@@ -211,7 +211,7 @@ void term_size(int *w, int *h)
 void term_set_clipboard(const char *s, size_t n)
 {
     static const char b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    if (n > 74994) /* the limit xterm puts on one sequence */
+    if (n > CLIPBOARD_MAX)
         return;
     char *out = xmalloc(n / 3 * 4 + 16), *p = out;
     p += sprintf(p, "\x1b]52;c;");

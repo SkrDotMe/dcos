@@ -22,6 +22,7 @@
 #include "files.h"
 #include "find.h"
 #include "git.h"
+#include "icons.h"
 #include "jobs.h"
 #include "load.h"
 #include "pane.h"
@@ -34,7 +35,7 @@
 #include "song.h"
 #include "term.h"
 
-#define VERSION "0.11.0"
+#define VERSION "0.12.0"
 
 static const char usage[] =
     "dcos " VERSION " - files and the dc programs side by side in a Linux terminal\n\n"
@@ -67,6 +68,8 @@ static bool in_program;    /* the keys go to the program */
 static bool viewing;       /* tab 0, the preview, is in the place of the (upper) program */
 static bool follow = true; /* moving in the files chooses it */
 static bool diffs = true; /* it shows what git says has changed, when something has */
+static bool icons;         /* before the names of the files */
+static bool marks = true;  /* beside the commands of a shell */
 static bool follow_shell = true; /* cd in a shell takes the files there */
 static uint64_t hint_at;   /* when to show what can follow the prefix, or 0 */
 static bool zoom, prefixed, running = true, dirty = true;
@@ -1125,6 +1128,13 @@ static void draw_files(void)
                 scr_text(s.x + 1 + d, y, 1, row == files.cur ? side : scr_style(DK_LINE, bg, 0), ascii_only ? "|" : "\u2502");
         if (e->dir)
             scr_text(x - 2, y, 1, side, ascii_only ? e->opened ? "-" : "+" : e->opened ? "\u25be" : "\u25b8");
+        if (icons && !ascii_only && w > 6) {
+            int role;
+            const char *icon = icon_for(e, &role);
+            scr_text(x, y, 1, row == files.cur && on ? side : scr_style(role, row == files.cur ? DK_PANEL : bg, 0), icon);
+            x += 2;
+            w -= 2;
+        }
         const char *label = path_base(e->name);
         int k = scr_text(x, y, w, name, label);
         if (scr_width(label) > w)
@@ -1289,6 +1299,167 @@ static void draw_cells(const Pane *p, Area a)
     }
 }
 
+/* ---- commands in a shell ------------------------------------------------ */
+
+static struct { const Pane *p; int x, y; uint32_t id; } signs[256]; /* that are drawn, for the mouse */
+static int nsigns;
+
+/* How a command ended, such as "\u2713 1.2 s". Returns the role of its color. */
+static int sign_text(const VCommand *c, char out[48], bool only_sign)
+{
+    char took[32] = "", code[16] = "", t[48];
+    bool stopped = c->status == 128 + SIGINT || c->status == 128 + SIGTSTP;
+    if (c->took >= 100 && c->took < 9950)
+        snprintf(took, sizeof took, "%d.%d s", (int)(c->took + 50) / 1000, (int)(c->took + 50) / 100 % 10);
+    else if (c->took >= 9950)
+        time_text(took, c->took + 500);
+    if (c->status > 0 && !stopped)
+        snprintf(code, sizeof code, " %d", c->status);
+    const char *sign = c->status == 0 ? ascii_only ? "ok" : "\u2713" : ascii_only ? "x" : "\u2717";
+    snprintf(t, sizeof t, "%s%s%s", code, took[0] ? " " : "", took);
+    snprintf(out, 48, "%s%.40s", sign, only_sign ? "" : t);
+    return c->status == 0 ? DK_GOOD : stopped ? DK_DIM : DK_BAD;
+}
+
+/* The lines of a command: from its prompt up to the next one. */
+static bool block_lines(const Vt *v, uint32_t id, int *from, int *to)
+{
+    if (!vt_find(v, id, false, from))
+        return false;
+    if (!vt_find(v, id + 1, false, to))
+        *to = v->y + 1;
+    return *to > *from;
+}
+
+/* At the right end of the line of each command, if there is room. */
+static void draw_signs(const Pane *p, Area a)
+{
+    const Vt *v = p->vt;
+    int from, to;
+    uint32_t id = 0; /* of the command whose line has no sign yet */
+    if (v->on_alt)
+        return;
+    if (p->block && block_lines(v, p->block, &from, &to))
+        for (int y = imax(from + p->view, 0); y < imin(to + p->view, a.h); y++)
+            scr_tint(a.x, a.y + y, a.w, DK_ACCENT);
+    for (int y = 0; marks && y < a.h && y < v->rows; y++) {
+        const VLine *l = vt_line(v, y - p->view);
+        if (l->output)
+            id = 0;
+        if (l->prompt)
+            id = l->prompt;
+        const VCommand *c = vt_command(v, id);
+        if (!c || c->state != VT_DONE || c->status < 0)
+            continue;
+        for (int only_sign = 0; only_sign < 2; only_sign++) {
+            char t[48];
+            int role = sign_text(c, t, only_sign), w = scr_width(t), x = a.w - w - 1;
+            bool room = x > 0;
+            for (int i = x - 1; i < l->n && room; i++)
+                room = l->c[i].ch == ' ' && l->c[i].bg == VC_DEFAULT;
+            if (!room)
+                continue;
+            scr_text(a.x + x, a.y + y, w, id == p->block ? scr_selected() : scr_style(role, DK_BG, 0), t);
+            if (nsigns < LEN(signs)) {
+                signs[nsigns].p = p;
+                signs[nsigns].x = a.x + x;
+                signs[nsigns].y = a.y + y;
+                signs[nsigns++].id = id;
+            }
+            id = 0;
+            break;
+        }
+    }
+}
+
+/* Chooses a command and brings it to the screen. */
+static bool choose_block(Pane *p, uint32_t id)
+{
+    int from, to;
+    const VCommand *c = vt_command(p->vt, id);
+    if (!c || c->state != VT_DONE || !block_lines(p->vt, id, &from, &to))
+        return false;
+    p->block = id;
+    if (from + p->view < 0 || to + p->view > p->vt->rows)
+        p->view = iclamp(1 - from, 0, vt_history(p->vt));
+    p->changed = true;
+    return true;
+}
+
+static void leave_block(Pane *p)
+{
+    p->block = 0;
+    p->view = 0;
+    p->changed = true;
+}
+
+/* The command before the chosen one, or after it. True if one is chosen. */
+static bool step_block(int by)
+{
+    Pane *p = pane();
+    if (!p || p->vt->on_alt || strcmp(p->name, "shell") != 0) {
+        complain("That is for a shell");
+        return false;
+    }
+    if (viewing || !in_program)
+        show_pane(cur);
+    uint32_t last = p->vt->prompts, id = p->block ? p->block : last + 1;
+    while (by < 0 ? id > 1 && last - id + 1 < VT_COMMANDS : id < last) {
+        id = by < 0 ? id - 1 : id + 1;
+        if (choose_block(p, id))
+            return true;
+    }
+    if (by > 0)
+        leave_block(p); /* back to the prompt */
+    else if (!p->block)
+        complain("The shell has not told about any commands");
+    return p->block != 0;
+}
+
+/* What the chosen command wrote, or else the last one, to the clipboard. */
+static void copy_block(void)
+{
+    Pane *p = pane();
+    int from, to, y;
+    if (!p || (!p->block && !step_block(-1)))
+        return;
+    const Vt *v = p->vt;
+    if (!block_lines(v, p->block, &from, &to)) {
+        complain("It is not there any more");
+        return;
+    }
+    if (!vt_find(v, p->block, true, &y))
+        y = to;
+    char *s = NULL;
+    size_t n = 0;
+    int count = 0;
+    for (; y <= to && y < v->rows; y++) {
+        const VLine *l = vt_line(v, y);
+        int cells = y < to ? l->n : l->prompt == p->block + 1 ? imin(l->at, l->n) : 0; /* the last one may have no line end */
+        while (!l->wrapped && cells && l->c[cells - 1].ch == ' ')
+            cells--;
+        if (y == to && !cells)
+            break;
+        s = xrealloc(s, n + (size_t)cells * 4 + 2);
+        for (int i = 0; i < cells; i++)
+            if (!(l->c[i].attr & VA_RIGHT))
+                n += (size_t)utf8_encode(l->c[i].ch ? l->c[i].ch : ' ', s + n);
+        if (!l->wrapped || y == to) {
+            s[n++] = '\n';
+            count++;
+        }
+    }
+    if (n > CLIPBOARD_MAX) {
+        complain("That is too long for the clipboard: %d lines", count);
+    } else if (count) {
+        term_set_clipboard(s, n);
+        say("Copied %d line%s", count, count == 1 ? "" : "s");
+    } else {
+        say("The command wrote nothing");
+    }
+    free(s);
+}
+
 static int lower_cross; /* where the one on the name of the lower program begins */
 
 static void draw_program(Pane *p)
@@ -1311,6 +1482,9 @@ static void draw_program(Pane *p)
         scr_text(a.x + a.w - n, a.y - 1, n, scr_style(DK_WARN, DK_PANEL, VA_BOLD), t);
     }
     draw_cells(p, a);
+    draw_signs(p, a);
+    if (p->view)
+        scr_bar(a.x + a.w - 1, a.y, a.h, vt_history(v) + v->rows, vt_history(v) - p->view, v->rows, scr_style(DK_WARN, DK_BG, 0));
     if (dimmed && !(p == pane() && in_program))
         scr_dim(a.x, a.y, a.w, a.h);
     p->changed = false;
@@ -1320,6 +1494,7 @@ static void draw_program(Pane *p)
 
 static void draw_programs(Span s)
 {
+    nsigns = 0;
     scr_fill(s.x, 0, s.w, 1, scr_style(DK_TEXT, DK_PANEL, 0));
     if (viewing || !npanes)
         draw_preview(s, npanes && both() ? area(slot[0]).h : rows());
@@ -1343,6 +1518,12 @@ static void open_box(int w, int h, const char *title)
     box.x = (W - box.w) / 2;
     box.y = imax((H - box.h) / 2, 0);
     scr_box(box.x, box.y, box.w, box.h, title);
+}
+
+/* On the right border of the box, beside its n rows from y on. */
+static void box_bar(int y, int total, int first, int n)
+{
+    scr_bar(box.x + box.w - 1, y, n, total, first, n, scr_style(DK_ACCENT, DK_PANEL, VA_BOLD));
 }
 
 static int listed[128], nlisted;
@@ -1392,6 +1573,7 @@ static void draw_apps(bool boot)
     box.top = iclamp(box.top, 0, imax(nlisted - box.n, 0));
     for (int i = 0; i < box.n && box.top + i < nlisted; i++)
         draw_app(x, y + 2 + i, w, &apps[listed[box.top + i]], !boot && box.top + i == pick);
+    box_bar(y + 2, nlisted, box.top, box.n);
     if (boot) {
         snprintf(t, sizeof t, "%d of %d programs ready", apps_found(), apps_family());
         scr_text(x + 1, box.y + box.h - 3, w - 2, scr_style(DK_BRIGHT, DK_PANEL, VA_BOLD), t);
@@ -1436,6 +1618,7 @@ static void draw_themes(void)
             scr_fill(box.x + 1, box.y + 1 + i, box.w - 2, 1, s);
         scr_text(box.x + 2, box.y + 1 + i, box.w - 4, s, dk_theme_get(box.top + i)->name);
     }
+    box_bar(box.y + 1, n, box.top, box.n);
 }
 
 static const Hint help[] = {
@@ -1473,6 +1656,8 @@ static const Hint help[] = {
     {"o", "to the other one of them; also the up and down arrows"},
     {"< > + -", "move the borders"},
     {"PgUp PgDn", "read what has scrolled away in a shell"},
+    {"[ ]", "choose an earlier or a later command of the shell"},
+    {"y", "copy what the chosen command wrote, or else the last one"},
     {"d", "detach: leave everything running; dcos comes back"},
     {"x  t  q", "close the program, theme, quit"},
 };
@@ -1483,6 +1668,7 @@ static void draw_help(void)
     open_box(66, LEN(help) + 2, "Help");
     int n = box.h - 2;
     help_top = iclamp(help_top, 0, LEN(help) - n);
+    box_bar(box.y + 1, LEN(help), help_top, n);
     for (int i = 0; i < n; i++) {
         const Hint *h = &help[help_top + i];
         int y = box.y + 1 + i, x = box.x + 2, w = box.w - 4;
@@ -1502,7 +1688,7 @@ static void draw_help(void)
 typedef enum { P_TAB, P_LAYOUT, P_FOLDER, P_ACTION, P_APP, P_FILE } PickKind;
 typedef struct { PickKind kind; int ref, score; } Pick;
 
-enum { OWN_LOAD = 1, OWN_SAVE, OWN_SAVER, OWN_IDLE, OWN_SHELL, OWN_RUN };
+enum { OWN_LOAD = 1, OWN_SAVE, OWN_SAVER, OWN_IDLE, OWN_SHELL, OWN_RUN, OWN_ICONS };
 
 static const struct {
     const char *name, *key;
@@ -1537,6 +1723,7 @@ static const struct {
     {"Show or hide the load", "", OWN, OWN_LOAD},
     {"Files follow cd in the shell, or not", "", OWN, OWN_SHELL},
     {"Run this file without asking, or ask again", "", OWN, OWN_RUN},
+    {"File icons, or not: they need a Nerd Font", "", OWN, OWN_ICONS},
     {"Screensaver now", "", OWN, OWN_SAVER},
     {"Screensaver after 10 minutes, or never", "", OWN, OWN_IDLE},
     {"Help", "?", IN_FILES, '?'},
@@ -1546,6 +1733,8 @@ static const struct {
     {"All programs at a glance", "w", IN_PROGRAM, 'w'},
     {"Zoom the program", "z", IN_PROGRAM, 'z'},
     {"Two programs, one above the other, or one", "s", IN_PROGRAM, 's'},
+    {"Earlier command of the shell", "[", IN_PROGRAM, '['},
+    {"Copy what the command wrote", "y", IN_PROGRAM, 'y'},
     {"Close the program", "x", IN_PROGRAM, 'x'},
 };
 
@@ -1569,22 +1758,56 @@ static void (*confirmed)(void);
 
 static bool load_shown(void) { return show_load && W >= WIDE && term_attached(); }
 
-/* At the right end of the last line. Returns the columns it took. */
-static int draw_load(int y)
+/* The last two minutes of the load, each step the mean of some readings. */
+enum { STEPS = 8, READINGS = 7 };
+static struct { int step[STEPS], sum, n; } past[2]; /* step: per cent + 1, or 0 when it is not known */
+
+static void remember_load(void)
 {
+    for (int i = 0; i < 2; i++) {
+        int v = i ? load.mem : load.cpu;
+        if (v < 0)
+            continue;
+        if (past[i].n == READINGS || !past[i].n) {
+            memmove(past[i].step, past[i].step + 1, sizeof past[i].step - sizeof past[i].step[0]);
+            past[i].sum = past[i].n = 0;
+        }
+        past[i].sum += v;
+        past[i].step[STEPS - 1] = past[i].sum / ++past[i].n + 1;
+    }
+}
+
+static int load_role(int v, int usual) { return v >= 95 ? DK_BAD : v >= 80 ? DK_WARN : usual; }
+
+static void draw_past(int x, int y, int i)
+{
+    for (int k = 0; k < STEPS; k++) {
+        int v = past[i].step[k] - 1;
+        char bar[4] = "\u2581";
+        bar[2] = (char)(bar[2] + iclamp(v * 8 / 100, 0, 7));
+        scr_text(x + k, y, 1, scr_style(v < 0 ? DK_LINE : load_role(v, i ? DK_ACCENT2 : DK_ACCENT), DK_PANEL, 0), bar);
+    }
+}
+
+/* At the right end of the last line. Returns the columns it took. */
+static int draw_load(int y, bool graphs)
+{
+    int graph = graphs && W >= 100 && !ascii_only ? STEPS + 1 : 0;
     char t[16];
-    int v[2] = {load.cpu, load.mem}, x = W - 20;
+    int v[2] = {load.cpu, load.mem}, x = W - 20 - 2 * graph;
     if (!load_shown())
         return 0;
-    for (int i = 0; i < 2; i++, x += 10) {
+    for (int i = 0; i < 2; i++, x += 10 + graph) {
+        if (graph)
+            draw_past(x + 4, y, i);
         scr_text(x, y, 3, scr_style(DK_DIM, DK_PANEL, 0), i ? "MEM" : "CPU");
         if (v[i] < 0)
             snprintf(t, sizeof t, "   -");
         else
             snprintf(t, sizeof t, "%3d%%", v[i]);
-        scr_text(x + 4, y, 4, scr_style(v[i] >= 95 ? DK_BAD : v[i] >= 80 ? DK_WARN : DK_TEXT, DK_PANEL, 0), t);
+        scr_text(x + 4 + graph, y, 4, scr_style(load_role(v[i], DK_TEXT), DK_PANEL, 0), t);
     }
-    return 21;
+    return 21 + 2 * graph;
 }
 
 /* To the left of x. Returns the columns it took. */
@@ -1609,14 +1832,15 @@ static int answer_width(int i) { return scr_width(answers[i].key) + 1 + scr_widt
 
 static void draw_status(void)
 {
-    static const Hint in_files[] = {{"Enter", "open"}, {"Space", "mark"}, {"c", "copy"}, {"x", "cut"}, {"v", "paste"},
-                                    {"d", "trash"}, {"u", "undo"}, {":", "find"}, {"?", "help"}, {"a", "programs"}, {"Tab", "program"}};
+    static const Hint in_files[] = {{"Enter", "open"}, {"Space", "mark"}, {":", "find"}, {"?", "help"}, {"c", "copy"}, {"x", "cut"}, {"v", "paste"},
+                                    {"d", "trash"}, {"u", "undo"}, {"a", "programs"}, {"Tab", "program"}};
     static const Hint after[] = {{"Tab", "files"}, {"w", "all"}, {"z", "zoom"}, {"a", "programs"}, {":", "find"}, {"1-9", "choose"}, {"s", "split"}, {"o", "other"}, {"x", "close"},
                                  {"d", "detach"}, {"<>+-", "borders"}, {"?", "help"}, {"q", "quit"}, {"Esc", "back"}};
     char t[300];
     int y = H - 1;
     scr_fill(0, y, W, 1, scr_style(DK_TEXT, DK_PANEL, 0));
-    int width = W - draw_load(y);
+    /* What there is to say needs the room more than the graphs do. */
+    int width = W - draw_load(y, mode != M_PROMPT && mode != M_CONFIRM && !prefixed && !message[0] && !job_running());
     if (mode == M_PROMPT) {
         int x = 1 + scr_text(1, y, width / 2, scr_style(DK_ACCENT, DK_PANEL, VA_BOLD), prompt.label) + 1;
         char before[NAME_MAX + 1];
@@ -1637,6 +1861,10 @@ static void draw_status(void)
     }
     if (mode == M_GLANCE && !message[0]) {
         draw_hints(1, y, width - 2, (Hint[]){{"Arrows", "choose"}, {"Enter", "open"}, {"1-9", "open"}, {"x", "close"}, {"Esc", "back"}}, 5);
+        return;
+    }
+    if (prefixed && npanes && !viewing && pane()->block) {
+        draw_hints(1, y, width - 2, (Hint[]){{"[", "earlier"}, {"]", "later"}, {"y", "copy what it wrote"}, {"Esc", "back"}}, 4);
         return;
     }
     if (prefixed) {
@@ -1678,6 +1906,7 @@ static const struct { const char *key, *text; int press; bool program; } after_k
     {"z", "whole window", 'z', true}, {"s", "two programs, or one", 's', true}, {"o", "the other of the two", 'o', true},
     {"< >", "width", 0, true}, {"+ -", "height of the two", 0, true}, {"PgUp", "read back", K_PGUP, true},
     {"a", "start a program", 'a', false}, {"$", "shell", '$', false}, {":", "find anything", ':', false},
+    {"[ ]", "commands of a shell", '[', true}, {"y", "copy its output", 'y', true},
     {"x", "close", 'x', true}, {"d", "detach", 'd', false}, {"t", "theme", 't', false}, {",", "settings", ',', false}, {"?", "help", '?', false},
     {"q", "quit", 'q', false},
 };
@@ -1812,6 +2041,7 @@ static void draw(void)
     }
     if (!alone()) {
         scr_vline(left_width(), 0, H - 1, scr_style(DK_LINE, DK_BG, 0));
+        scr_bar(left_width(), 1, rows(), files.nv, files.top, rows(), scr_style(DK_DIM, DK_BG, 0));
         if (in_program) { /* beside the one that has the keys */
             Area a = area(pane());
             if (dimmed)
@@ -1897,6 +2127,7 @@ static void draw_palette(void)
         scr_tail(x + 1, row, w - sw - 4, s, name);
         scr_text(x + w - sw - 1, row, sw, sel ? s : scr_style(DK_DIM, DK_PANEL, 0), side);
     }
+    box_bar(y + 2, npicks, box.top, box.n);
     PickKind k = npicks ? picks[pick].kind : P_ACTION;
     Hint h[] = {{"Enter", "do or open"}, {"Esc", "back"}, {"Tab", "show in the folder"}};
     if (k == P_LAYOUT || (k == P_FOLDER && picks[pick].ref < nbookmarks))
@@ -2305,6 +2536,7 @@ static void send_key(const Event *ev)
     }
     int n = vt_key(p->vt, ev->key, ev->mods, b);
     p->view = 0;
+    p->block = 0;
     p->job_took = 0; /* how it did has been seen */
     pane_send(p, b, (size_t)n);
 }
@@ -2401,6 +2633,13 @@ static void prefix_command(const Event *ev)
     case '>': case K_RIGHT: move_border(3); keep = true; break;
     case K_PGUP: scroll_back(area(pane()).h - 1); keep = true; break;
     case K_PGDN: scroll_back(1 - area(pane()).h); keep = true; break;
+    case '[': keep = step_block(-1); break;
+    case ']': keep = step_block(1); break;
+    case 'y': copy_block(); break;
+    case K_ESC:
+        if (npanes && pane()->block)
+            leave_block(pane());
+        break;
     case 's': toggle_stacked(); break;
     case 'o': other_half(-1); break;
     case K_UP: other_half(0); break;
@@ -2872,6 +3111,15 @@ static void remove_layout(void)
         complain("%s: %s", removing, strerror(errno));
 }
 
+static void toggle_icons(void)
+{
+    icons = !icons;
+    if (dk_set(own_config, "icons", icons ? "yes" : "no") == 0)
+        say(icons ? "Icons are shown. If you see empty boxes, the terminal needs a Nerd Font" : "Icons are not shown");
+    else
+        complain("Not saved: %s", strerror(errno));
+}
+
 static void toggle_follow_shell(void)
 {
     follow_shell = !follow_shell;
@@ -2905,6 +3153,7 @@ static void do_own(int what)
     case OWN_IDLE: set_idle(); break;
     case OWN_SHELL: toggle_follow_shell(); break;
     case OWN_RUN: toggle_run(); break;
+    case OWN_ICONS: toggle_icons(); break;
     }
 }
 
@@ -3285,6 +3534,19 @@ static void mouse(const Event *ev)
         p = panes[index_of(held)];
     if (ev->act == MA_UP)
         held = NULL;
+    for (int i = 0; i < nsigns && ev->act == MA_DOWN && ev->btn == 1 && p->vt->mouse == VM_NONE; i++)
+        if (signs[i].p == p && signs[i].y == ev->y && ev->x >= signs[i].x) {
+            bool again = p->block == signs[i].id;
+            show_pane(index_of(p));
+            message[0] = 0;
+            prefixed = choose_block(p, signs[i].id); /* its keys are at hand */
+            hint_at = 0;
+            if (again) {
+                copy_block();
+                prefixed = false;
+            }
+            return;
+        }
     if (ev->act == MA_DOWN && (!in_program || p != pane()))
         show_pane(index_of(p));
     else if (ev->act == MA_DOWN && strcmp(p->name, "dcsaver") == 0 && !p->told) {
@@ -3492,7 +3754,8 @@ static struct {
     {"song", &show_song, NULL, 1, 0, 1, ""}, {"git", &show_git, NULL, 1, 0, 1, ""},
     {"follow", &follow, NULL, 1, 0, 1, ""}, {"follow_shell", &follow_shell, NULL, 1, 0, 1, ""},
     {"shine", &shiny, NULL, 1, 0, 1, ""}, {"dim", &dimmed, NULL, 1, 0, 1, ""},
-    {"quiet", NULL, &quiet_after, 10, 0, 86400, ""}, {"saver", NULL, &saver_after, 0, 0, 1440, ""},
+    {"quiet", NULL, &quiet_after, 10, 0, 86400, ""}, {"icons", &icons, NULL, 0, 0, 1, ""}, {"marks", &marks, NULL, 1, 0, 1, ""},
+    {"saver", NULL, &saver_after, 0, 0, 1440, ""},
 };
 static int applied; /* how many settings got another value */
 
@@ -3813,6 +4076,7 @@ int main(int argc, char **argv)
             load_at = t + (l.cpu < 0 ? 500 : 2000);
             dirty |= l.cpu != load.cpu || l.mem != load.mem;
             load = l;
+            remember_load();
         }
         bool songs = show_song && term_attached() && W >= WIDE;
         if (songs && t >= song_at) {
