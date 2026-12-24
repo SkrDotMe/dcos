@@ -1,4 +1,4 @@
-.TH DCOS 1 "December 2026" "dcos 0.9.0"
+.TH DCOS 1 "December 2026" "dcos 0.10.0"
 .SH NAME
 dcos \- files and the dc programs side by side
 .SH SYNOPSIS
@@ -67,6 +67,8 @@ Press
 for all of them, or
 .B :
 to find an action, a program or a file by a part of its name. In the files,
+.B Enter
+opens a folder or a file, and asks before it runs a program,
 .B Right
 opens a folder in its place and
 .B Left
@@ -98,6 +100,9 @@ The layouts.
 .TP
 .I ~/.config/dcos/bookmarks
 The bookmarks, one folder on a line.
+.TP
+.I ~/.config/dcos/run
+The files that are run without asking, one on a line.
 .TP
 .I ~/.local/state/dcos/folders
 The folders used last.

@@ -431,6 +431,29 @@ bool is_text(const char *path)
     return n >= 0 && !memchr(buf, 0, (size_t)n);
 }
 
+bool can_run(const char *path)
+{
+    unsigned char b[18] = {0};
+    const char *name = path_base(path), *ext = path_ext(name);
+    struct stat st;
+    if (stat(path, &st) != 0 || !S_ISREG(st.st_mode) || access(path, X_OK) != 0)
+        return false;
+    int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0)
+        return errno == EACCES; /* a program can be run without being read */
+    ssize_t n = read(fd, b, sizeof b);
+    close(fd);
+    if (n >= 2 && b[0] == '#' && b[1] == '!')
+        return true;
+    if (n == sizeof b && memcmp(b, "\177ELF", 4) == 0) { /* not object files, nor libraries by their names */
+        int type = b[5] == 2 ? b[16] << 8 | b[17] : b[17] << 8 | b[16];
+        return (type == 2 || type == 3) && strcmp(ext, "so") != 0 && !strstr(name, ".so.");
+    }
+    if (n >= 2 && b[0] == 'M' && b[1] == 'Z')
+        return strcasecmp(ext, "exe") == 0; /* WSL runs these */
+    return n > 0 && !memchr(b, 0, (size_t)n) && (strcmp(ext, "sh") == 0 || strcmp(ext, "bash") == 0);
+}
+
 App *app_for(const char *path)
 {
     const char *ext = path_ext(path_base(path));

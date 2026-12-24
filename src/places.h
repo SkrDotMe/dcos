@@ -11,6 +11,9 @@ extern int nbookmarks, nrecent;
 void places_load(void); /* another dcos may have changed them */
 /* Adds a bookmark or takes it away. 1 added, 0 taken away, -1 and errno. */
 int bookmark_toggle(const char *dir);
+/* The files that are run without asking, by their whole paths. */
+bool run_always(const char *path);
+int run_always_toggle(const char *path); /* as bookmark_toggle */
 void place_used(const char *dir);
 
 enum { LAYOUT_MAX = 9 };

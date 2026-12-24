@@ -104,25 +104,49 @@ static void take(char **list, int *n, int i)
     memmove(list + i, list + i + 1, (size_t)(--*n - i) * sizeof *list);
 }
 
-int bookmark_toggle(const char *dir)
+static int toggle(const char *file, char ***list, int *n, const char *s)
 {
-    char path[PATH_SIZE];
-    if (strchr(dir, '\n')) {
+    if (strchr(s, '\n')) {
         errno = EINVAL;
         return -1;
     }
-    bookmarks_file(path, sizeof path);
-    read_list(path, &bookmarks, &nbookmarks, BOOKMARKS);
-    int i = find(bookmarks, nbookmarks, dir);
+    read_list(file, list, n, BOOKMARKS);
+    int i = find(*list, *n, s);
     if (i >= 0) {
-        take(bookmarks, &nbookmarks, i);
-    } else if (nbookmarks == BOOKMARKS) {
+        take(*list, n, i);
+    } else if (*n == BOOKMARKS) {
         errno = ENOSPC;
         return -1;
     } else {
-        push(&bookmarks, &nbookmarks, dir);
+        push(list, n, s);
     }
-    return write_list(path, bookmarks, nbookmarks) ? i < 0 : -1;
+    return write_list(file, *list, *n) ? i < 0 : -1;
+}
+
+int bookmark_toggle(const char *dir)
+{
+    char path[PATH_SIZE];
+    bookmarks_file(path, sizeof path);
+    return toggle(path, &bookmarks, &nbookmarks, dir);
+}
+
+static char **trusted;
+static int ntrusted;
+static void run_file(char *out, size_t size) { user_file(out, size, "XDG_CONFIG_HOME", ".config", "run"); }
+
+bool run_always(const char *file)
+{
+    char path[PATH_SIZE];
+    run_file(path, sizeof path);
+    read_list(path, &trusted, &ntrusted, BOOKMARKS);
+    return find(trusted, ntrusted, file) >= 0;
+}
+
+int run_always_toggle(const char *file)
+{
+    char path[PATH_SIZE];
+    run_file(path, sizeof path);
+    return toggle(path, &trusted, &ntrusted, file);
 }
 
 void place_used(const char *dir)

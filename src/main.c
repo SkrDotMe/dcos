@@ -33,7 +33,7 @@
 #include "song.h"
 #include "term.h"
 
-#define VERSION "0.9.0"
+#define VERSION "0.10.0"
 
 static const char usage[] =
     "dcos " VERSION " - files and the dc programs side by side in a Linux terminal\n\n"
@@ -481,6 +481,28 @@ static void edit(const char *path)
         complain("There is no text editor. Install dcedit or set $EDITOR");
 }
 
+static void ask_run(const char *path);
+static void drop_pane(int i);
+
+/* Runs a file in a tab of its own, in the folder where it is. */
+static bool run_program(const char *path)
+{
+    char dir[PATH_SIZE], name[sizeof panes[0]->name];
+    snprintf(dir, sizeof dir, "%s", path);
+    parent(dir);
+    /* With ./ it is not taken for a program of dcos that has the same name. */
+    size_t n = (size_t)imin(snprintf(name, sizeof name, "./%s", path_base(path)), (int)sizeof name - 1);
+    const char *whole = path_base(path) + n - 2;
+    while (n > 2 && ((unsigned char)*whole & 0xc0) == 0x80) { /* not a part of a letter */
+        name[--n] = 0;
+        whole--;
+    }
+    for (int i = 0; i < npanes; i++)
+        if (panes[i]->told && panes[i]->file && strcmp(panes[i]->file, path) == 0 && strcmp(panes[i]->name, name) == 0)
+            drop_pane(i--); /* the last time it was run */
+    return run_in(name, "exec", path, dir);
+}
+
 static void open_path(const char *path)
 {
     const char *name = path_base(path);
@@ -495,6 +517,11 @@ static void open_path(const char *path)
         go(path, NULL);
     } else if (!S_ISREG(st.st_mode)) {
         complain("%s is not a regular file", name);
+    } else if (can_run(path)) {
+        if (run_always(path))
+            run_program(path);
+        else
+            ask_run(path);
     } else if (access(path, R_OK) != 0) {
         complain("%s: %s", name, strerror(errno));
     } else {
@@ -1405,7 +1432,7 @@ static void draw_themes(void)
 
 static const Hint help[] = {
     {"", "Files"},
-    {"Enter", "open the folder, or the file in its program"},
+    {"Enter", "open the folder, or the file in its program; runs a program"},
     {"Backspace", "the folder above; ~ goes home"},
     {"\u2192  \u2190", "open a folder in its place, close it"},
     {"Space", "mark; * turns the marks around, Esc clears them"},
@@ -1466,7 +1493,7 @@ static void draw_help(void)
 typedef enum { P_TAB, P_LAYOUT, P_FOLDER, P_ACTION, P_APP, P_FILE } PickKind;
 typedef struct { PickKind kind; int ref, score; } Pick;
 
-enum { OWN_LOAD = 1, OWN_SAVE, OWN_SAVER, OWN_IDLE, OWN_SHELL };
+enum { OWN_LOAD = 1, OWN_SAVE, OWN_SAVER, OWN_IDLE, OWN_SHELL, OWN_RUN };
 
 static const struct {
     const char *name, *key;
@@ -1499,6 +1526,7 @@ static const struct {
     {"Save the layout: this folder and its programs", "", OWN, OWN_SAVE},
     {"Show or hide the load", "", OWN, OWN_LOAD},
     {"Files follow cd in the shell, or not", "", OWN, OWN_SHELL},
+    {"Run this file without asking, or ask again", "", OWN, OWN_RUN},
     {"Screensaver now", "", OWN, OWN_SAVER},
     {"Screensaver after 10 minutes, or never", "", OWN, OWN_IDLE},
     {"Help", "?", IN_FILES, '?'},
@@ -1562,7 +1590,12 @@ static int draw_song(int y, int x, int most)
     return w + sign + 2;
 }
 
-static int answers_x; /* where "y yes  n no" is, for the mouse */
+static Hint answers[4]; /* to a question */
+static int nanswers;
+static void (*answered)(int key); /* one of the others than y and n */
+static int answers_x;   /* where they are, for the mouse */
+
+static int answer_width(int i) { return scr_width(answers[i].key) + 1 + scr_width(answers[i].text) + 2; }
 
 static void draw_status(void)
 {
@@ -1584,9 +1617,12 @@ static void draw_status(void)
         return;
     }
     if (mode == M_CONFIRM) {
-        int x = 1 + scr_text(1, y, width - 14, scr_style(DK_WARN, DK_PANEL, VA_BOLD), prompt.label) + 2;
+        int need = 1;
+        for (int i = 0; i < nanswers; i++)
+            need += answer_width(i);
+        int x = 1 + scr_text(1, y, imax(width - need - 2, 1), scr_style(DK_WARN, DK_PANEL, VA_BOLD), prompt.label) + 2;
         answers_x = x;
-        draw_hints(x, y, width - x, (Hint[]){{"y", "yes"}, {"n", "no"}}, 2);
+        draw_hints(x, y, width - x, answers, nanswers);
         return;
     }
     if (mode == M_GLANCE && !message[0]) {
@@ -1879,8 +1915,58 @@ static void confirm(void (*yes)(void), const char *f, ...)
     vsnprintf(prompt.label, sizeof prompt.label, f, ap);
     va_end(ap);
     confirmed = yes;
+    answered = NULL;
+    answers[0] = (Hint){"y", "yes"};
+    answers[1] = (Hint){"n", "no"};
+    nanswers = 2;
     asked_in = mode == M_GLANCE ? M_GLANCE : M_MAIN;
     mode = M_CONFIRM;
+}
+
+static char to_run[PATH_SIZE];
+
+static void run_asked(void) { run_program(to_run); }
+
+static void run_answered(int k)
+{
+    if (k == 'e') {
+        edit(to_run);
+        return;
+    }
+    int now = run_always(to_run) ? 1 : run_always_toggle(to_run), e = errno;
+    if (!run_program(to_run))
+        return;
+    if (now == 1)
+        say("%s is run without asking from now on", path_base(to_run));
+    else
+        complain("Not saved: %s", strerror(e));
+}
+
+static void ask_run(const char *path)
+{
+    snprintf(to_run, sizeof to_run, "%s", path);
+    confirm(run_asked, "Run %.150s?", path_base(path));
+    answered = run_answered;
+    nanswers = 1;
+    answers[nanswers++] = (Hint){"a", "always"};
+    if (is_text(path))
+        answers[nanswers++] = (Hint){"e", "edit"};
+    answers[nanswers++] = (Hint){"n", "no"};
+}
+
+/* For the file under the cursor: whether it is run without asking. */
+static void toggle_run(void)
+{
+    char path[PATH_SIZE];
+    if (!current_path(path, sizeof path) || !can_run(path)) {
+        complain("That is not a file that can be run");
+        return;
+    }
+    int now = run_always_toggle(path);
+    if (now < 0)
+        complain("Not saved: %s", strerror(errno));
+    else
+        say(now ? "%s is run without asking from now on" : "%s is not run without asking", path_base(path));
 }
 
 static void prompt_insert(const char *s, size_t n)
@@ -2720,6 +2806,7 @@ static void open_layout(const char *name)
         const LayoutProgram *p = &l.program[i];
         App *a = app_named(p->name);
         const char *command = !strcmp(p->name, "shell") ? login_shell() : !strcmp(p->name, "editor") ? other_editor()
+                              : !strncmp(p->name, "./", 2) ? p->file && can_run(p->file) && run_always(p->file) ? "exec" : NULL
                               : a && a->path[0] ? a->command : NULL;
         got[i] = running_one(p, got, i);
         if (!got[i] && command && run_in(p->name, command, p->file, p->dir))
@@ -2786,6 +2873,7 @@ static void do_own(int what)
     case OWN_SAVER: start_saver(); break;
     case OWN_IDLE: set_idle(); break;
     case OWN_SHELL: toggle_follow_shell(); break;
+    case OWN_RUN: toggle_run(); break;
     }
 }
 
@@ -2961,6 +3049,13 @@ static void take_key(const Event *ev)
             confirmed();
         } else if (ev->key == 'n' || ev->key == 'N' || ev->key == K_ESC || ev->mods & MOD_CTRL) {
             mode = asked_in;
+        } else if (answered) {
+            for (int i = 0; i < nanswers; i++)
+                if (ev->key == answers[i].key[0]) {
+                    mode = asked_in;
+                    answered(ev->key);
+                    break;
+                }
         }
         return;
     case M_HELP:
@@ -3044,8 +3139,11 @@ static void mouse(const Event *ev)
         return;
     if (mode == M_CONFIRM) {
         int x = ev->x - answers_x;
-        if (ev->act == MA_DOWN && ev->y == H - 1 && x >= 0 && x < 11 && x != 5 && x != 6)
-            key(&(Event){.type = EV_KEY, .key = x < 5 ? 'y' : 'n'});
+        for (int i = 0; ev->act == MA_DOWN && ev->y == H - 1 && x >= 0 && i < nanswers; x -= answer_width(i++))
+            if (x < answer_width(i) - 2) {
+                key(&(Event){.type = EV_KEY, .key = answers[i].key[0]});
+                break;
+            }
         return;
     }
     if (mode == M_GLANCE) {

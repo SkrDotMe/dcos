@@ -570,6 +570,99 @@ def test_view_that_does_not_follow(t):
     t.see("first words")
 
 
+def script(t, name, text):
+    t.file(name, text)
+    os.chmod(f"{t.dir}/{name}", 0o755)
+
+
+def test_running_a_file(t):
+    script(t, "bin/it's a job.sh", '#!/bin/sh\necho "in $(pwd) ($#)"; echo x >> count; read a; echo "got $a"; exit 3\n')
+    t.start()
+    t.keys("Right", "Down", "Enter")
+    t.see("Run it's a job.sh?  y yes  a always  e edit  n no")
+    t.type("n")
+    t.gone("y yes")
+    assert not os.path.exists(t.dir + "/bin/count")
+    t.keys("Enter")
+    t.see("y yes")
+    t.type("z")                         # not an answer
+    time.sleep(0.2)
+    t.see("y yes")
+    t.type("y")
+    t.see("work/bin (0)")
+    t.see("1 ./it's a job.sh")
+    t.type("hello")                     # the keys go to it
+    t.keys("Enter")
+    t.see("got hello")
+    t.see("ended with code 3. Press Enter.")
+    t.keys("C-Space", "Tab", "Enter")
+    t.see("y yes")                      # yes is for one time
+    t.type("a")
+    t.see("is run without asking from now on")
+    t.see("work/bin (0)")
+    assert "2 " not in tab_row(t)       # in the place of the one that had ended
+    with open(t.home + "/.config/dcos/run") as f:
+        assert f.read() == t.dir + "/bin/it's a job.sh\n"
+    t.keys("C-Space", "Tab", "Enter")
+    t.see("2 ./it's")                   # the first one still runs
+    assert t.read("bin/count") == "x\nx\nx\n"
+    t.keys("C-Space", "Tab")
+    t.see("Enter open")
+    t.type(":")
+    t.type("run this file")
+    t.keys("Enter")
+    t.see("is not run without asking")
+    t.keys("Enter")
+    t.see("y yes")
+    x, y = at(t, "n no")
+    click(t, x, y)
+    t.gone("y yes")
+    t.keys("Enter")
+    t.see("y yes")
+    click(t, *at(t, "a always"))
+    t.see("3 ./it's")
+
+
+def test_layout_runs_only_what_may_be_run(t):
+    for n in "ab":
+        script(t, n, f"#!/bin/sh\necho x >> count-{n}\nsleep 60\n")
+    t.file(".config/dcos/run", t.dir + "/b\n", base=t.home)
+    t.file(".config/dcos/layouts/work", "folder = ~/work\n" + "".join(
+        f"\nprogram = ./{n}\nfile = {t.dir}/{n}\nin = {t.dir}\n" for n in "ab"), base=t.home)
+    t.start("@work")
+    t.see("1 of its programs could not be started")
+    t.see("1 ./b")
+    t.wait(lambda: os.path.exists(t.dir + "/count-b"), "not run")
+    assert not os.path.exists(t.dir + "/count-a")
+
+
+def test_what_is_not_run(t):
+    import shutil
+    script(t, "a.txt", "every file on a Windows disk is so\n")
+    script(t, "b.so", "")
+    shutil.copy("/bin/true", t.dir + "/b.so")
+    shutil.copy("/bin/true", t.dir + "/c")
+    script(t, "shell", "#!/bin/sh\nsleep 0.1\n")
+    t.program("dcedit")
+    t.start()
+    t.keys("Enter")
+    t.see("1 dcedit")
+    t.keys("C-Space", "Tab", "Down", "Enter")
+    t.see("No program opens b.so")
+    t.keys("Down", "Enter")
+    t.see("Run c?  y yes  a always  n no")
+    t.keys("Escape", "Down")
+    t.see("4 of 4")
+    t.keys("Enter")
+    t.see("Run shell?")
+    t.type("e")
+    t.see("2 dcedit")
+    t.keys("C-Space", "Tab", "Enter")
+    t.see("Run shell?")
+    t.type("y")
+    t.see("./shell ended with code 0. Press Enter.")
+
+
 def test_tree(t):
     t.file("src/core/deep.c", "int deep;\n")
     t.file("src/main.c", "int main;\n")

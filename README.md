@@ -106,7 +106,7 @@ dcos --list       # which programs there are
 
 | Key | Action |
 |---|---|
-| `Enter` | go into the folder, or open the file in its program |
+| `Enter` | go into the folder, open the file in its program, or run it if it is one |
 | `Backspace` | the folder above; `~` goes home |
 | `→` | open the folder in its place, and then go to the first file in it |
 | `←` | close the folder, or go to the one the file is in |
@@ -138,6 +138,20 @@ cursor.
 there and `g` takes the shell there. On an opened folder it is that folder itself. The filter
 finds files in the opened folders too. Folders stay open when you go elsewhere and
 come back.
+
+### Running a file
+
+`Enter` on a program or script with the right to be run (`x`) asks first. `y` runs it, in a
+new tab and in the folder where it is. `a` runs it and does not ask about that file again,
+`e` opens a script in the editor and `n` does nothing. When it ends, its tab stays until you
+press `Enter` there.
+
+`a` remembers the whole path, not what is in the file: it is run without asking also after it
+has changed. `:` "Run this file without asking, or ask again" takes that back. A layout
+starts only such files again.
+
+On Windows disks every file has that right, so dcos also looks at how the file begins: it
+asks about programs, scripts with `#!` on the first line, and `.sh` files.
 
 ### The files and the shell
 
@@ -359,6 +373,7 @@ as its last argument.
 |---|---|
 | `~/.config/dcos/layouts/` | layouts, as text that can be edited |
 | `~/.config/dcos/bookmarks` | one folder on a line |
+| `~/.config/dcos/run` | the files that are run without asking, one on a line |
 | `~/.local/state/dcos/folders` | the folders used last |
 | `~/.cache/dcos/programs` | the programs that were found |
 

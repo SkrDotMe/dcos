@@ -31,6 +31,9 @@ App *app_named(const char *name);
 /* The program that opens a file, or NULL. */
 App *app_for(const char *path);
 bool is_text(const char *path);
+/* Is it a program or a script that may be run? On Windows disks every file says
+ * so, and that is why its beginning is looked at too. */
+bool can_run(const char *path);
 bool in_path(const char *program, char *out, size_t size);
 void apps_file(char *out, size_t size); /* where the user's list is */
 
