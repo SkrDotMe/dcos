@@ -171,10 +171,8 @@ void scr_vline(int x, int y, int h, Style s)
         put(x, y + j, (VCell){ascii ? '|' : 0x2502, s.fg, s.bg, s.attr});
 }
 
-void scr_box(int x, int y, int w, int h, const char *title)
+void scr_frame(int x, int y, int w, int h, Style s)
 {
-    Style s = scr_style(DK_ACCENT, DK_PANEL, 0);
-    scr_fill(x, y, w, h, scr_style(DK_TEXT, DK_PANEL, 0));
     for (int i = x + 1; i < x + w - 1; i++) {
         put(i, y, (VCell){ascii ? '-' : 0x2500, s.fg, s.bg, 0});
         put(i, y + h - 1, (VCell){ascii ? '-' : 0x2500, s.fg, s.bg, 0});
@@ -185,6 +183,12 @@ void scr_box(int x, int y, int w, int h, const char *title)
     put(x + w - 1, y, (VCell){ascii ? '+' : 0x256E, s.fg, s.bg, 0});
     put(x, y + h - 1, (VCell){ascii ? '+' : 0x2570, s.fg, s.bg, 0});
     put(x + w - 1, y + h - 1, (VCell){ascii ? '+' : 0x256F, s.fg, s.bg, 0});
+}
+
+void scr_box(int x, int y, int w, int h, const char *title)
+{
+    scr_fill(x, y, w, h, scr_style(DK_TEXT, DK_PANEL, 0));
+    scr_frame(x, y, w, h, scr_style(DK_ACCENT, DK_PANEL, 0));
     char t[160];
     snprintf(t, sizeof t, " %s ", title);
     scr_text(x + 2, y, w - 4, scr_style(DK_BRIGHT, DK_PANEL, VA_BOLD), t);
@@ -193,6 +197,22 @@ void scr_box(int x, int y, int w, int h, const char *title)
 void scr_cell(int x, int y, const VCell *c)
 {
     put(x, y, (VCell){c->ch, program_color(c->fg, false), program_color(c->bg, true), c->attr});
+}
+
+static uint32_t rgb(uint32_t c, bool bg)
+{
+    return c == VC_DEFAULT ? theme->c[bg ? DK_BG : DK_TEXT] : c & VC_INDEX ? vt_palette((int)(c & 0xFF)) : c;
+}
+
+void scr_dim(int x, int y, int w, int h)
+{
+    if (depth < 8)
+        return;
+    for (int j = imax(y, 0); j < imin(y + h, H); j++)
+        for (int i = imax(x, 0); i < imin(x + w, W); i++) {
+            VCell *c = &now[j * W + i];
+            c->fg = dk_mix(rgb(c->fg, false), rgb(c->bg, true), 0.3);
+        }
 }
 
 void scr_cursor(int x, int y, bool on)

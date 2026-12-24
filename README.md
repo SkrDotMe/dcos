@@ -9,9 +9,11 @@ right, in one Linux terminal. Written in plain C with nothing but libc.
   music in dcamp, captures in dcprobe, and any other text in dcedit.
 - **Up to nine programs at once**, as tabs. They go on running while you look at
   something else.
+- **All programs at a glance:** `Ctrl+Space` `w` shows them side by side, alive, to
+  choose or close one.
 - **Two programs at once**, one above the other, such as an editor and a shell.
-- **It tells what happened:** a tab says when its command is ready, and coming back
-  shows what was going on while you were away.
+- **It tells what happened:** a tab shows how long its command has run and whether it
+  went well, and coming back shows what was going on while you were away.
 - **Layouts:** `dcos @work` opens a folder with its programs.
 - **A preview in colors** of the file or folder under the cursor, for the same languages
   as in dcedit.
@@ -27,6 +29,7 @@ right, in one Linux terminal. Written in plain C with nothing but libc.
   `u` takes back the last 20 changes.
 - **The themes of [dckit](../dckit)**, shared with the other dc programs. Programs
   that use the 16 basic colors get those of the theme too.
+- **Nothing to learn by heart:** stop after `Ctrl+Space`, and the keys are shown.
 - **Light:** it uses about 2 MB, and while nothing happens it only looks at the load
   every two seconds and at the song every four. With `load = no` and `song = no`, or
   detached, it does nothing at all.
@@ -39,6 +42,14 @@ opens in `$VISUAL`, `$EDITOR` or the editor that is found.
 The file under the cursor is shown on the right, in the colors of dcedit.
 
 ![A C file in the preview, with its words, strings and comments in colors](screenshots/preview.png)
+
+All programs at a glance. A command has run in the shell for 7 seconds.
+
+![Four programs side by side, one of them chosen](screenshots/glance.png)
+
+The keys after `Ctrl+Space`, for one who stops to think.
+
+![A panel with the keys at the bottom of the window](screenshots/keys.png)
 
 A JSON file open in dcjson, with two files marked on the left. The theme is nord.
 
@@ -101,6 +112,7 @@ dcos --list       # which programs there are
 | `:`, `Ctrl+P` | find an action, a folder, a layout, a program or a file |
 | `$` | a shell in this folder |
 | `a`, `t`, `?`, `q` | programs, theme, help, quit |
+| `w` | all programs at a glance |
 | `Tab` | to the program |
 
 What is done to files is done to the marked ones, or else to the one under the
@@ -108,11 +120,13 @@ cursor.
 
 ### In a program
 
-Every key goes to the program, except `Ctrl+Space`. After it:
+Every key goes to the program, except `Ctrl+Space`. If you wait for half a second after
+it, a panel shows what can follow, and a click on it does the same. The keys are:
 
 | Key | Action |
 |---|---|
 | `Tab` | to the files, and back |
+| `w` | all programs at a glance |
 | `z` | the program in the whole window, and back |
 | `:` | find an action, a program or a file |
 | `a`, `$` | start another program, a shell |
@@ -132,6 +146,13 @@ hold `Shift`.
 
 In a window narrower than 80 columns one side is shown at a time, without the load.
 
+### All at a glance
+
+`w` in the files, or `Ctrl+Space` `w`, shows a part of every program, and it goes on
+living there. Choose one with the arrows and `Enter`, by its number, or with a click. `x`
+or the `×` closes it, and `Esc` goes back. After the name is the file that is open, or the
+command that runs in a shell.
+
 ### Two programs
 
 `Ctrl+Space` `s` shows the program you are in and the one before it. If there is only
@@ -140,18 +161,36 @@ program you are in, and closing one gives its room to the other.
 
 ### What happened
 
-When a program is not on the screen, its tab tells about it in yellow:
+The tab of a shell tells about a command that takes at least a second:
 
 | Tab | Meaning |
 |---|---|
-| `ready` | a command in the shell has ended; it took at least a second |
+| `⠹ 12 s` | it has run for 12 seconds |
+| `✓ 12 s` | it went well, in 12 seconds |
+| `✗ 12 s` | it failed. If you did not see it, the last line tells the exit code |
+
+The mark goes away with the next key in that shell. A command that you stop with `Ctrl+C`
+gets none.
+
+bash tells how a command ended without any settings, unless your `.bashrc` sets
+`PROMPT_COMMAND` anew. Other shells have to be asked, with the sequence that many
+terminals know (OSC 133). For zsh, in `~/.zshrc`:
+
+```sh
+precmd() { printf '\033]133;D;%s\033\\' $? }
+```
+
+A shell that does not tell gets `ready` instead of `✓` and `✗`. When a program is not on
+the screen, its tab tells in yellow:
+
+| Tab | Meaning |
+|---|---|
+| `ready 12 s` | a command has ended, but not how |
 | `bell` | it rang the bell |
 | `quiet` | it wrote for a while, and then nothing for 10 seconds |
 | `ended` | the program has ended, and what it wrote can be read |
 
-What happens while dcos is detached is listed with the times when you come back. The exit
-code is told of programs that dcos started, but not of commands in a shell, because the
-shell does not tell it.
+What happens while dcos is detached is listed with the times when you come back.
 
 ### Layouts
 
@@ -227,6 +266,7 @@ hidden = no           # yes shows hidden files from the start
 load = yes            # no hides the load of the machine
 song = yes            # no hides the song that dcamp plays
 git = yes             # no leaves git alone
+dim = yes             # no draws the sides without the keys as bright as the other
 quiet = 10            # seconds of silence before a tab says so, 0 never
 saver = 0             # minutes without a key before dcsaver starts, 0 never
 ```

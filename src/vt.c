@@ -787,6 +787,9 @@ static void osc(Vt *v)
             reply(v, "\x1b]%d;rgb:%02x%02x/%02x%02x/%02x%02x\x1b\\", code, c >> 16, c >> 16, c >> 8 & 0xFF,
                   c >> 8 & 0xFF, c & 0xFF, c & 0xFF);
         }
+    } else if (code == 133 && s[0] == 'D' && s[1] == ';') {
+        v->prompt_told = true;
+        v->prompt_status = atoi(s + 2);
     } else if (code == 52 && v->clipboard) {
         const char *data = strchr(s, ';');
         if (data && strcmp(data + 1, "?") != 0) {

@@ -26,10 +26,14 @@ int scr_text(int x, int y, int w, Style s, const char *text);
 /* The same, but it is the beginning that is cut. */
 int scr_tail(int x, int y, int w, Style s, const char *text);
 int scr_width(const char *text);
+/* A window with a border, and one that is the border alone. */
+void scr_frame(int x, int y, int w, int h, Style s);
 void scr_box(int x, int y, int w, int h, const char *title);
 void scr_vline(int x, int y, int h, Style s);
 /* A cell of a program, with its colours fitted to the theme. */
 void scr_cell(int x, int y, const VCell *c);
+/* Moves what has been drawn towards the background. */
+void scr_dim(int x, int y, int w, int h);
 void scr_cursor(int x, int y, bool on);
 void scr_redraw(void); /* send everything the next time */
 void scr_flush(void);

@@ -61,6 +61,8 @@ typedef struct Vt {
 
     char title[256];
     bool title_changed, bell, cleared;
+    bool prompt_told;          /* OSC 133;D: the shell told how a command ended */
+    int prompt_status;
     char cwd[1024];            /* from OSC 7, "" if the shell does not tell */
 
     /* answers to the program (reports) */

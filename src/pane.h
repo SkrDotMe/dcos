@@ -30,6 +30,9 @@ typedef struct {
     pid_t home, job;               /* the shell itself, and its command or 0 */
     uint64_t job_since;
     char job_name[32];
+    bool tells;                    /* the shell tells how its commands end */
+    int job_status;                /* how the last one did, or -1 */
+    uint64_t job_took;             /* and how long it was, or 0 when it is not shown any more */
 } Pane;
 
 /* Runs a command of the shell with a file as its last argument, or without one
@@ -43,8 +46,8 @@ bool pane_ended(Pane *p);
 /* Ends the program as closing a terminal window does. */
 void pane_close(Pane *p);
 /* Follows what a shell runs. True when a command has ended: job_name tells which
- * one, and *ms how long it took. */
-bool pane_job_ended(Pane *p, uint64_t *ms);
+ * one, job_took how long it took and job_status its exit code. */
+bool pane_job_ended(Pane *p);
 /* The folder the program is in now. */
 void pane_dir(const Pane *p, char *out, size_t size);
 void panes_reap(void); /* waits for the programs of closed panes */

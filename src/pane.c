@@ -111,6 +111,9 @@ static void child(const char *command, const char *file, const char *dir, const 
     setenv("COLORTERM", "truecolor", 1);
     setenv("TERM_PROGRAM", "dcos", 1);
     setenv("DCOS", "1", 1); /* so that a dcos in it knows */
+    /* bash tells how a command ended before it asks for the next one. Others may
+     * do it by themselves: this is how terminals are told in general. */
+    setenv("PROMPT_COMMAND", "printf '\\033]133;D;%s\\033\\\\' \"$?\"", 0);
     /* The terminal is dcos now, not the one that these tell about. */
     static const char *const outer[] = {"COLUMNS", "LINES", "TMUX", "TMUX_PANE", "STY", "WT_SESSION",
                                         "KITTY_WINDOW_ID", "VTE_VERSION", "TERM_PROGRAM_VERSION"};
@@ -196,7 +199,7 @@ bool pane_ended(Pane *p)
     return true;
 }
 
-bool pane_job_ended(Pane *p, uint64_t *ms)
+bool pane_job_ended(Pane *p)
 {
     uint64_t t = now_ms();
     if (!p->look_at || t < p->look_at || p->fd < 0)
@@ -205,17 +208,21 @@ bool pane_job_ended(Pane *p, uint64_t *ms)
     pid_t fg = tcgetpgrp(p->fd);
     if (fg <= 0)
         return false;
-    if (!p->home) {
+    if (!p->home)
         p->home = fg;
+    if (fg == p->home && !p->job) {
+        p->tells |= p->vt->prompt_told;
     } else if (fg == p->home) {
-        *ms = t - p->job_since;
-        bool ended = p->job != 0;
         p->job = 0;
-        return ended;
+        p->job_took = t - p->job_since;
+        p->job_status = p->tells && p->vt->prompt_told ? p->vt->prompt_status : -1;
+        return true;
     } else if (fg != p->job) {
         char path[64];
         p->job = fg;
         p->job_since = t;
+        p->job_took = 0;
+        p->vt->prompt_told = false; /* that was about the one before */
         snprintf(p->job_name, sizeof p->job_name, "The command");
         snprintf(path, sizeof path, "/proc/%d/comm", (int)fg);
         FILE *f = fopen(path, "r");

@@ -129,12 +129,7 @@ class T:
 
     def close(self):
         self.tmux("kill-server")
-        for p in self.sessions():
-            os.kill(p, signal.SIGTERM)
-        end = time.time() + 5
-        while self.sessions() and time.time() < end:
-            time.sleep(0.03)
-        assert not self.sessions(), "a session does not end"
+        self.close_sessions()
         try:
             with open(self.home + "/err", errors="replace") as f:
                 err = f.read()
@@ -142,6 +137,14 @@ class T:
             err = ""
         shutil.rmtree(self.home, ignore_errors=True)
         assert "Sanitizer" not in err and "runtime error" not in err, err
+
+    def close_sessions(self):
+        for p in self.sessions():
+            os.kill(p, signal.SIGTERM)
+        end = time.time() + 5
+        while self.sessions() and time.time() < end:
+            time.sleep(0.03)
+        assert not self.sessions(), "a session does not end"
 
 
 def with_top(t, **a):
@@ -393,6 +396,190 @@ def test_notes_of_a_shell(t):
     t.keys("Enter")
     time.sleep(2.2)
     assert "is ready" not in t.screen()
+
+
+def bash(t, rc="PS1='$ '\n"):
+    t.env["SHELL"] = "/bin/bash"
+    t.file(".bashrc", rc, t.home)
+
+
+def tab_row(t):
+    return t.screen().split("\n")[0]
+
+
+def test_tabs_tell_how_commands_end(t):
+    bash(t)
+    t.start()
+    t.type("$")
+    t.see("\u2502$")
+    t.type("sleep 2.3")
+    t.keys("Enter")
+    t.wait(lambda: re.search(r"1 shell [\u2800-\u28ff] 1 s \u00d7", tab_row(t)), "no sign")
+    turning = set()
+    for i in range(12):
+        turning.update(re.findall(r"[\u2800-\u28ff]", tab_row(t)))
+        time.sleep(0.05)
+    assert len(turning) > 2, turning
+    t.see("1 shell \u2713 2 s \u00d7")
+    t.type("(sleep 1.1; exit 3)")      # a key: the last one has been seen
+    t.wait(lambda: "\u2713" not in tab_row(t), "the mark stays")
+    t.keys("Enter")
+    t.see("1 shell \u2717 1 s")
+    t.type("sleep 9")
+    t.keys("Enter")
+    t.wait(lambda: re.search(r"[\u2800-\u28ff] 1 s", tab_row(t)), "no sign")
+    t.keys("C-c")                       # stopped by the user: no mark
+    t.wait(lambda: "1 shell \u00d7" in tab_row(t), "still a mark")
+    t.type("(sleep 1.2; exit 7)")
+    t.keys("Enter")
+    t.keys("C-Space", "$")
+    t.see("2 shell")
+    t.see("1 shell \u2717 1 s")
+    t.see("failed in shell with code 7, after 1 s")
+
+
+def test_shell_with_its_own_prompt_command(t):
+    bash(t, "PS1='$ '\nPROMPT_COMMAND=true\n")  # it does not tell any more
+    t.start()
+    t.type("$")
+    t.see("\u2502$")
+    t.type("bash --norc -c 'sleep 1.2; exit 2'")
+    t.keys("Enter")
+    t.keys("C-Space", "$")
+    t.see("2 shell")
+    t.see("1 shell ready 1 s")
+
+
+def test_keys_after_the_prefix(t):
+    with_top(t)
+    t.keys("C-Space")
+    t.see("d detach")
+    assert "all at a glance" not in t.screen()
+    t.see("all at a glance")
+    t.keys("Escape")
+    t.gone("all at a glance")
+    t.keys("C-Space")
+    t.see("all at a glance")
+    x, y = at(t, "theme   ")
+    click(t, x, y)
+    t.see("gruvbox")
+    assert "all at a glance" not in t.screen()
+    t.keys("Escape")
+    t.gone("gruvbox")
+    t.keys("C-Space", "<")              # these are pressed many times
+    time.sleep(0.8)
+    assert "all at a glance" not in t.screen()
+    t.keys("Escape")
+    t.tmux("resize-window", "-t", "t", "-x", "40", "-y", "10")
+    t.see("size 8 40")
+    t.keys("C-Space")
+    time.sleep(0.8)
+    t.keys("x")
+    t.see("Close dctop?")
+
+
+def test_glance(t):
+    t.program("dcmon", "#!/bin/sh\n[ \"$1\" ] && exit\nwhile :; do i=$((i+1)); echo tick $i; sleep 0.2; done\n")
+    t.start()
+    t.type("w")
+    t.see("Start a program first")
+    for name in ("dctop", "dcmon", "dcedit"):
+        t.keys("C-Space", "a")
+        t.see("Type to search")
+        t.type(name)
+        t.keys("Enter")
+        t.see(f"{name} \u00d7")
+    t.keys("C-Space", "w")
+    t.see("Esc back")
+    for name in ("1 dctop \u00d7", "2 dcmon \u00d7", "3 dcedit \u00d7", "tick"):
+        t.see(name)
+    n = lambda: max(map(int, re.findall(r"tick (\d+)", t.screen())))
+    before = n()
+    t.wait(lambda: n() > before + 2, "it stands still")
+    t.keys("Left")
+    t.keys("Enter")
+    t.gone("Esc back")
+    t.wait(lambda: "2 dcmon \u00d7" in tab_row(t), "the wrong one")
+    t.keys("C-Space", "w")
+    t.see("Esc back")
+    t.keys("x")
+    t.see("Close dcmon?")
+    t.see("3 dcedit")                   # still all of them
+    t.type("n")
+    t.gone("Close dcmon?")
+    t.see("Esc back")
+    click(t, *[c + d for c, d in zip(at(t, "2 dcmon \u00d7"), (8, 0))])
+    t.see("Close dcmon?")
+    t.type("y")
+    t.gone("dcmon")
+    t.see("2 dcedit \u00d7")
+    t.see("Esc back")
+    x, y = at(t, "1 dctop")
+    click(t, x + 3, y + 4)
+    t.gone("Esc back")
+    t.type("k")
+    t.see("key k")
+    t.keys("C-Space", "w")
+    t.see("Esc back")
+    for w, h in ((40, 10), (60, 12), (200, 50)):
+        t.tmux("resize-window", "-t", "t", "-x", str(w), "-y", str(h))
+        t.see("2 dcedit")
+    for name in ("dctop", "dcedit"):
+        t.keys("Home")
+        t.keys("x")
+        t.see(f"Close {name}?")
+        t.type("y")
+        t.gone(name + "?")
+    t.see("Enter open")                 # none is left
+
+
+def test_glance_with_few_colors(t):
+    for args in ("--ascii", "--colors 0", "--colors 16", "--colors 256"):
+        t.start(args + " --new", boot=False)
+        t.see("Press")
+        if "Press any key" in t.screen():
+            t.keys("Escape")
+            t.gone("Press any key")
+        t.type("$")
+        t.see("1 shell")
+        t.keys("C-Space", "a")
+        t.see("Type to search")
+        t.type("dctop")
+        t.keys("Enter")
+        t.see("dctop <>")
+        t.keys("C-Space", "w")
+        t.see("Esc back")
+        t.see("1 shell")
+        t.see("dctop <>")
+        t.tmux("kill-server")
+
+
+def test_dimming(t):
+    def color(text):
+        line = next(l for l in t.screen("-e").split("\n") if text in l)
+        return re.findall(r"38;2;(\d+;\d+;\d+)", line[:line.index(text)])[-1]
+    settings(t, "")
+    with_top(t, args="--colors 24bit --theme midnight")
+    bright = color("dctop <>")
+    t.keys("C-Space", "Tab")
+    t.wait(lambda: color("dctop <>") != bright, "not dimmed")
+    t.keys("Tab")
+    t.wait(lambda: color("dctop <>") == bright, "still dimmed")
+    t.keys("C-Space", "d")
+    t.see("code 0 done")
+    t.close_sessions()
+    t.tmux("kill-server")
+    settings(t, "dim = no\n")
+    t.start("--colors 24bit --theme midnight", boot=False)
+    t.see("programs ready")
+    t.type(":")
+    t.see("Undo")
+    t.type("dctop")
+    t.keys("Enter")
+    t.see("dctop <>")
+    t.keys("C-Space", "Tab")
+    t.see("Enter open")
+    assert color("dctop <>") == bright
 
 
 def test_note_of_silence(t):

@@ -32,7 +32,7 @@
 #include "syntax.h"
 #include "term.h"
 
-#define VERSION "0.5.0"
+#define VERSION "0.6.0"
 
 static const char usage[] =
     "dcos " VERSION " - files and the dc programs side by side in a Linux terminal\n\n"
@@ -55,12 +55,13 @@ static const char usage[] =
 
 enum { MAX_PANES = 9, WIDE = 80, MIN_W = 40, MIN_H = 10, UNDOS = 20 };
 
-typedef enum { M_MAIN, M_BOOT, M_NEWS, M_APPS, M_THEMES, M_HELP, M_PALETTE, M_PROMPT, M_CONFIRM } Mode;
+typedef enum { M_MAIN, M_BOOT, M_NEWS, M_APPS, M_THEMES, M_HELP, M_PALETTE, M_GLANCE, M_PROMPT, M_CONFIRM } Mode;
 
 static Files files;
 static Pane *panes[MAX_PANES];
 static int npanes, cur;
 static bool in_program;    /* the keys go to the program */
+static uint64_t hint_at;   /* when to show what can follow the prefix, or 0 */
 static bool zoom, prefixed, running = true, dirty = true;
 static int split = 40;     /* width of the files, per cent */
 static uint64_t split_save_at; /* it was changed, and is saved then; or 0 */
@@ -74,14 +75,15 @@ static int saver_after;    /* minutes without a key, or 0 */
 static uint64_t touched;   /* the last key */
 static int prefix_key = ' ', prefix_mods = MOD_CTRL;
 static char prefix_name[24] = "Ctrl+Space";
-static Mode mode;
+static Mode mode, asked_in; /* asked_in: the one a question goes back to */
+static int glance;         /* the program chosen of all of them */
 static int W, H;
 static char message[600];
 static bool message_bad;
 
 static bool show_load = true;
 static Load load = {-1, -1};
-static bool show_song = true, show_git = true, ascii_only;
+static bool show_song = true, show_git = true, dimmed = true, ascii_only;
 static int quiet_after = 10; /* seconds; 0: silence is not told */
 
 static int theme_no, color_bits;
@@ -419,6 +421,8 @@ static void drop_pane(int i)
     }
     if (previous == p)
         previous = NULL;
+    if (glance > i || glance == npanes - 1)
+        glance = imax(glance - 1, 0);
     memmove(&panes[i], &panes[i + 1], (size_t)(--npanes - i) * sizeof *panes);
     pane_close(p);
     cur = imax(index_of(now), 0);
@@ -430,6 +434,10 @@ static void drop_pane(int i)
         now->changed = true;
     dirty = true;
     stale = true; /* it may have changed something, and not every disk tells */
+    if (!npanes) {
+        mode = mode == M_GLANCE ? M_MAIN : mode;
+        asked_in = M_MAIN;
+    }
     if (mode == M_PALETTE) /* the tabs have other numbers now */
         list_picks();
 }
@@ -490,7 +498,6 @@ static void look_after_panes(void)
     for (int i = 0; i < npanes; i++) {
         Pane *p = panes[i];
         bool looked = seen(p);
-        uint64_t ms;
         pane_flush(p);
         if (looked) {
             p->note = NOTE_NONE;
@@ -503,10 +510,16 @@ static void look_after_panes(void)
             if (!looked && p->note != NOTE_BELL)
                 tell(p, NOTE_BELL, "%s rang the bell", p->name);
         }
-        if (pane_job_ended(p, &ms)) {
-            stale = true;
-            time_text(took, ms);
-            if (!looked && ms >= 1000)
+        if (pane_job_ended(p)) {
+            stale = dirty = true;
+            time_text(took, p->job_took);
+            if (p->job_status == 128 + SIGINT || p->job_status == 128 + SIGTSTP)
+                p->job_took = 0; /* the user stopped it */
+            else if (p->job_took < 1000)
+                p->job_took = 0;
+            else if (!looked && p->job_status > 0)
+                tell(p, NOTE_READY, "%s failed in %s with code %d, after %s", p->job_name, p->name, p->job_status, took);
+            else if (!looked)
                 tell(p, NOTE_READY, "%s is ready in %s, after %s", p->job_name, p->name, took);
         }
         if (!looked && quiet_at(p) && now_ms() >= quiet_at(p)) {
@@ -552,6 +565,27 @@ static int panes_wait(uint64_t t)
             at = b;
     }
     return !at ? -1 : at <= t ? 0 : (int)(at - t);
+}
+
+/* Is a command running that a tab should tell about? */
+static bool working(const Pane *p) { return p->job && !p->told && !p->vt->on_alt; }
+
+/* The sign of a running command turns 8 times a second, and once a second when
+ * nothing has happened for a while. Milliseconds to the next time, or -1. */
+static int turn_wait(uint64_t t)
+{
+    int least = -1;
+    if (!term_attached() || saver || (alone() && !in_program && mode != M_GLANCE))
+        return -1;
+    for (int i = 0; i < npanes; i++) {
+        const Pane *p = panes[i];
+        if (!working(p))
+            continue;
+        uint64_t age = t - p->job_since;
+        int ms = age < 1000 ? (int)(1000 - age) : age < 60000 || t - p->wrote < 10000 ? 125 : (int)(1000 - age % 1000);
+        least = least < 0 ? ms : imin(least, ms);
+    }
+    return least;
 }
 
 /* ---- the screensaver --------------------------------------------------- */
@@ -1042,27 +1076,91 @@ static void draw_preview(Span s)
 
 static const char *cross(void) { return ascii_only ? "x" : "\u00d7"; }
 
+/* 12 s, 3:05 or 1:03:05 */
+static void clock_text(char out[24], uint64_t ms)
+{
+    int sec = (int)(ms / 1000);
+    if (sec < 60)
+        snprintf(out, 24, "%d s", sec);
+    else if (sec < 3600)
+        snprintf(out, 24, "%d:%02d", sec / 60, sec % 60);
+    else
+        snprintf(out, 24, "%d:%02d:%02d", sec / 3600, sec / 60 % 60, sec % 60);
+}
+
+/* What a program is doing, or how it did, such as " \u2713 12 s". Returns the role of
+ * its color. */
+static int state_text(const Pane *p, char out[48])
+{
+    static const char *const turning[] = {"\u280b", "\u2819", "\u2839", "\u2838", "\u283c",
+                                          "\u2834", "\u2826", "\u2827", "\u2807", "\u280f"};
+    static const char *const notes[] = {"", " bell", " ready", " quiet", " ended"};
+    char took[24];
+    uint64_t t = now_ms(), age = t - p->job_since;
+    out[0] = 0;
+    if (p->told) {
+        snprintf(out, 48, " ended");
+        return p->status ? DK_BAD : p->note ? DK_WARN : DK_DIM;
+    }
+    if (p->note == NOTE_BELL || p->note == NOTE_QUIET) {
+        snprintf(out, 48, "%s", notes[p->note]);
+        return DK_WARN;
+    }
+    if (working(p) && age >= 1000) {
+        uint64_t step = age < 60000 || t - p->wrote < 10000 ? t / 125 : t / 1000;
+        clock_text(took, age);
+        snprintf(out, 48, " %s %s", ascii_only ? (const char *[]){"|", "/", "-", "\\"}[step % 4] : turning[step % LEN(turning)], took);
+        return DK_ACCENT;
+    }
+    if (!p->job && p->job_took && (p->job_status >= 0 || p->note == NOTE_READY)) {
+        clock_text(took, p->job_took);
+        const char *how = p->job_status < 0 ? "ready" : p->job_status ? ascii_only ? "failed" : "\u2717" : ascii_only ? "ok" : "\u2713";
+        snprintf(out, 48, " %s %s", how, took);
+        return p->job_status < 0 ? DK_WARN : p->job_status ? DK_BAD : DK_GOOD;
+    }
+    return DK_DIM;
+}
+
+/* The number, name and state of a program, with a cross to close it if wanted.
+ * Returns the columns, also when nothing is drawn because w is 0. */
+static int draw_name(int x, int y, int w, const Pane *p, Style st, int bg, bool crossed)
+{
+    char name[64], state[48];
+    int role = state_text(p, state);
+    snprintf(name, sizeof name, " %d %s", index_of(p) + 1, p->name);
+    int n = scr_width(name), k = scr_width(state), all = n + k + (crossed ? 3 : 1);
+    if (w <= 0)
+        return all;
+    scr_text(x, y, w, st, name);
+    /* The colors of states have not been chosen for the selected row. */
+    scr_text(x + n, y, w - n, bg == DK_SEL_BG ? st : scr_style(role, bg, p->note || p->told ? VA_BOLD : 0), state);
+    if (crossed) {
+        char t[8];
+        snprintf(t, sizeof t, " %s ", cross());
+        scr_text(x + n + k, y, w - n - k, st, t);
+    } else {
+        scr_text(x + n + k, y, w - n - k, st, " ");
+    }
+    return all;
+}
+
 /* Draws the tabs, or with find_x >= 0 tells which of them is there, and whether
  * it is the cross that closes it. */
 static int tabs(Span s, int find_x, bool *on_cross)
 {
-    static const char *const notes[] = {"", " bell", " ready", " quiet", " ended"};
     int x = s.x;
     for (int i = 0; i < npanes; i++) {
-        char t[64];
-        snprintf(t, sizeof t, " %d %s%s ", i + 1, panes[i]->name, panes[i]->told ? " ended" : notes[panes[i]->note]);
-        if (i == cur)
-            snprintf(t + strlen(t), sizeof t - strlen(t), "%s ", cross());
-        int w = scr_width(t);
+        bool chosen = i == cur;
+        int w = draw_name(0, 0, 0, panes[i], (Style){0}, 0, chosen);
         if (find_x >= x && find_x < x + w) {
-            *on_cross = i == cur && find_x >= x + w - 3;
+            *on_cross = chosen && find_x >= x + w - 3;
             return i;
         }
-        if (find_x < 0) {
-            Style st = i == cur ? in_program ? scr_selected() : scr_style(DK_BRIGHT, DK_PANEL, VA_BOLD)
+        if (find_x < 0 && x < s.x + s.w) {
+            Style st = chosen ? in_program ? scr_selected() : scr_style(DK_BRIGHT, DK_PANEL, VA_BOLD)
                        : panes[i]->note ? scr_style(DK_WARN, DK_PANEL, VA_BOLD)
                        : scr_style(both() && index_of(slot[slot[0] == pane()]) == i ? DK_TEXT : DK_DIM, DK_PANEL, 0);
-            scr_text(x, 0, s.x + s.w - x, st, t);
+            draw_name(x, 0, s.x + s.w - x, panes[i], st, chosen && in_program ? DK_SEL_BG : DK_PANEL, chosen);
         }
         x += w;
     }
@@ -1090,12 +1188,10 @@ static void draw_program(Pane *p)
     p->view = iclamp(p->view, 0, vt_history(v));
     p->seen = v->pushed;
     if (p == slot[1] && both()) {
-        char t[64];
+        bool keys = p == pane() && in_program;
         scr_fill(a.x, a.y - 1, a.w, 1, scr_style(DK_TEXT, DK_PANEL, 0));
-        snprintf(t, sizeof t, " %d %s%s %s ", index_of(p) + 1, p->name, p->told ? " ended" : "", cross());
-        lower_cross = a.x + scr_width(t) - 3;
-        scr_text(a.x, a.y - 1, a.w, p != pane() ? scr_style(DK_DIM, DK_PANEL, 0)
-                 : in_program ? scr_selected() : scr_style(DK_BRIGHT, DK_PANEL, VA_BOLD), t);
+        lower_cross = a.x - 3 + draw_name(a.x, a.y - 1, a.w, p, p != pane() ? scr_style(DK_DIM, DK_PANEL, 0)
+                          : keys ? scr_selected() : scr_style(DK_BRIGHT, DK_PANEL, VA_BOLD), keys ? DK_SEL_BG : DK_PANEL, true);
     }
     if (p->view) {
         char t[32];
@@ -1103,6 +1199,8 @@ static void draw_program(Pane *p)
         scr_text(a.x + a.w - n, a.y - 1, n, scr_style(DK_WARN, DK_PANEL, VA_BOLD), t);
     }
     draw_cells(p, a);
+    if (dimmed && !(p == pane() && in_program))
+        scr_dim(a.x, a.y, a.w, a.h);
     p->changed = false;
     if (p == pane() && in_program && mode == M_MAIN && !p->view && v->show_cursor && !p->told)
         scr_cursor(a.x + imin(v->x, a.w - 1), a.y + imin(v->y, a.h - 1), true);
@@ -1238,10 +1336,12 @@ static const Hint help[] = {
     {"b", "bookmark this folder, or take the bookmark away"},
     {":", "find an action, a folder, a program or a file; Ctrl+P"},
     {"a  t  q", "programs, theme, quit"},
+    {"w", "all programs at a glance"},
     {"Tab", "to the program"},
     {"", ""},
     {"", "PREFIX, and then"},
     {"Tab", "to the files, and back"},
+    {"w", "all programs at a glance: choose or close one"},
     {"z", "the program in the whole window, and back"},
     {":", "find an action, a program or a file"},
     {"a  $", "start another program, a shell"},
@@ -1314,6 +1414,7 @@ static const struct {
     {"Help", "?", IN_FILES, '?'},
     {"Detach: leave everything running", "d", IN_DCOS, 'd'},
     {"Quit", "q", IN_FILES, 'q'},
+    {"All programs at a glance", "w", IN_PROGRAM, 'w'},
     {"Zoom the program", "z", IN_PROGRAM, 'z'},
     {"Two programs, one above the other, or one", "s", IN_PROGRAM, 's'},
     {"Close the program", "x", IN_PROGRAM, 'x'},
@@ -1376,7 +1477,7 @@ static void draw_status(void)
 {
     static const Hint in_files[] = {{"Enter", "open"}, {"Space", "mark"}, {"c", "copy"}, {"x", "cut"}, {"v", "paste"},
                                     {"d", "trash"}, {"u", "undo"}, {":", "find"}, {"?", "help"}, {"a", "programs"}, {"Tab", "program"}};
-    static const Hint after[] = {{"Tab", "files"}, {"z", "zoom"}, {"a", "programs"}, {":", "find"}, {"1-9", "choose"}, {"s", "split"}, {"o", "other"}, {"x", "close"},
+    static const Hint after[] = {{"Tab", "files"}, {"w", "all"}, {"z", "zoom"}, {"a", "programs"}, {":", "find"}, {"1-9", "choose"}, {"s", "split"}, {"o", "other"}, {"x", "close"},
                                  {"d", "detach"}, {"<>+-", "borders"}, {"?", "help"}, {"q", "quit"}, {"Esc", "back"}};
     char t[300];
     int y = H - 1;
@@ -1395,6 +1496,10 @@ static void draw_status(void)
         int x = 1 + scr_text(1, y, width - 14, scr_style(DK_WARN, DK_PANEL, VA_BOLD), prompt.label) + 2;
         answers_x = x;
         draw_hints(x, y, width - x, (Hint[]){{"y", "yes"}, {"n", "no"}}, 2);
+        return;
+    }
+    if (mode == M_GLANCE && !message[0]) {
+        draw_hints(1, y, width - 2, (Hint[]){{"Arrows", "choose"}, {"Enter", "open"}, {"1-9", "open"}, {"x", "close"}, {"Esc", "back"}}, 5);
         return;
     }
     if (prefixed) {
@@ -1429,6 +1534,115 @@ static void draw_status(void)
     draw_hints(1, y, width - w - 4, in_files, LEN(in_files) - !npanes);
 }
 
+/* What can follow the prefix, for one who stops to think. */
+static const struct { const char *key, *text; int press; bool program; } after_keys[] = {
+    {"Tab", "files or program", K_TAB, true}, {"w", "all at a glance", 'w', true},
+    {"1-9", "choose a program", 0, true}, {"n", "the next one", 'n', true}, {"p", "the previous one", 'p', true},
+    {"z", "whole window", 'z', true}, {"s", "two programs, or one", 's', true}, {"o", "the other of the two", 'o', true},
+    {"< >", "width", 0, true}, {"+ -", "height of the two", 0, true}, {"PgUp", "read back", K_PGUP, true},
+    {"a", "start a program", 'a', false}, {"$", "shell", '$', false}, {":", "find anything", ':', false},
+    {"x", "close", 'x', true}, {"d", "detach", 'd', false}, {"t", "theme", 't', false}, {"?", "help", '?', false},
+    {"q", "quit", 'q', false},
+};
+static struct { int x, y, cols, rows, n, of[LEN(after_keys)]; } keys_box;
+enum { WIDTH = 27 }; /* of a column in it */
+/* keys_box.n is 0 when it is not shown. */
+
+static bool thinking(void) { return prefixed && mode == M_MAIN && hint_at && now_ms() >= hint_at; }
+
+static void draw_after_keys(void)
+{
+    int n = 0;
+    keys_box.n = 0;
+    if (!thinking())
+        return;
+    for (int i = 0; i < LEN(after_keys); i++)
+        if (npanes || !after_keys[i].program)
+            keys_box.of[n++] = i;
+    int cols = iclamp((W - 2) / WIDTH, 1, 5), high = (n + cols - 1) / cols;
+    if (high + 3 > H)
+        return; /* the last line has to do */
+    cols = (n + high - 1) / high;
+    keys_box.n = n;
+    keys_box.cols = cols;
+    keys_box.rows = high;
+    keys_box.x = (W - cols * WIDTH) / 2;
+    keys_box.y = H - 2 - high;
+    scr_box(keys_box.x - 1, keys_box.y - 1, cols * WIDTH + 2, high + 2, prefix_name);
+    for (int i = 0; i < n; i++) {
+        int x = keys_box.x + i / high * WIDTH, y = keys_box.y + i % high;
+        const char *key = after_keys[keys_box.of[i]].key;
+        scr_text(x + 5 - (int)strlen(key), y, 5, scr_style(DK_ACCENT, DK_PANEL, VA_BOLD), key);
+        scr_text(x + 6, y, WIDTH - 7, scr_style(DK_TEXT, DK_PANEL, 0), after_keys[keys_box.of[i]].text);
+    }
+}
+
+/* ---- all programs at a glance ------------------------------------------ */
+
+/* A part of what a program shows, as it is: a picture made smaller could not be
+ * read. The cursor is in it, or else it is the beginning. */
+static void draw_part(const Pane *p, Area a)
+{
+    const Vt *v = p->vt;
+    int last = v->show_cursor || !v->on_alt ? v->y : 0;
+    for (int y = v->y + 1; y < v->rows && !v->on_alt; y++) /* text below it */
+        for (int x = 0; x < vt_line(v, y)->n; x++)
+            if (vt_line(v, y)->c[x].ch > ' ')
+                last = y;
+    int first = imax(last - a.h + 1, 0);
+    for (int y = 0; y < a.h && first + y < v->rows; y++) {
+        const VLine *l = vt_line(v, first + y);
+        for (int x = 0; x < a.w && x < l->n; x++)
+            scr_cell(a.x + x, a.y + y, &l->c[x]);
+    }
+}
+
+/* The columns that make the pictures the largest. */
+static int glance_cols(void)
+{
+    int best = 1;
+    double most = -1;
+    for (int c = 1; c <= npanes; c++) {
+        int r = (npanes + c - 1) / c;
+        double w = (double)(W / c - 2) / W, h = (double)((H - 1) / r - 2) / H, size = w < h ? w : h;
+        if (size > most)
+            most = size, best = c;
+    }
+    return best;
+}
+
+static Area tile(int i)
+{
+    int c = glance_cols(), r = (npanes + c - 1) / c, x = i % c, y = i / c;
+    int left = W * x / c, top = (H - 1) * y / r;
+    return (Area){left, top, W * (x + 1) / c - left, (H - 1) * (y + 1) / r - top};
+}
+
+static void draw_glance(void)
+{
+    for (int i = 0; i < npanes; i++) {
+        Pane *p = panes[i];
+        Area a = tile(i);
+        bool chosen = i == glance;
+        Style line = scr_style(chosen ? DK_ACCENT : DK_LINE, DK_BG, chosen ? VA_BOLD : 0);
+        if (a.h >= 3)
+            draw_part(p, (Area){a.x + 1, a.y + 1, a.w - 2, a.h - 2});
+        if (dimmed && !chosen)
+            scr_dim(a.x + 1, a.y + 1, a.w - 2, a.h - 2);
+        scr_frame(a.x, a.y, a.w, a.h, line);
+        Style st = chosen ? scr_selected() : p->note ? scr_style(DK_WARN, DK_BG, VA_BOLD) : scr_style(DK_TEXT, DK_BG, 0);
+        int room = a.w - 2, x = a.x + 1 + draw_name(a.x + 1, a.y, room, p, st, chosen ? DK_SEL_BG : DK_BG, true);
+        /* What it is about: its command, or its file. */
+        const char *what = working(p) ? p->job_name : p->file ? path_base(p->file) : "";
+        if (*what && x + 6 < a.x + a.w - 1) {
+            scr_text(x, a.y, 1, line, " ");
+            x += 1 + scr_text(x + 1, a.y, a.x + a.w - 3 - x, scr_style(DK_DIM, DK_BG, 0), what);
+            scr_text(x, a.y, 1, line, " ");
+        }
+        p->changed = false;
+    }
+}
+
 static void draw(void)
 {
     scr_size(W, H);
@@ -1446,6 +1660,13 @@ static void draw(void)
         scr_flush();
         return;
     }
+    if (mode == M_GLANCE || (mode == M_CONFIRM && asked_in == M_GLANCE)) {
+        keys_box.n = 0;
+        draw_glance();
+        draw_status();
+        scr_flush();
+        return;
+    }
     if (!alone() || !in_program)
         draw_files();
     if (!alone() || in_program) {
@@ -1455,9 +1676,17 @@ static void draw(void)
         else
             draw_preview(s);
     }
-    if (!alone())
+    if (!alone()) {
         scr_vline(left_width(), 0, H - 1, scr_style(DK_LINE, DK_BG, 0));
+        if (in_program) { /* beside the one that has the keys */
+            Area a = area(pane());
+            if (dimmed)
+                scr_dim(0, 1, left_width(), rows());
+            scr_vline(left_width(), a.y - 1, a.h + 1, scr_style(DK_ACCENT, DK_BG, 0));
+        }
+    }
     draw_status();
+    draw_after_keys();
     switch (mode) {
     case M_BOOT: draw_apps(true); break;
     case M_NEWS: draw_news(); break;
@@ -1562,6 +1791,7 @@ static void confirm(void (*yes)(void), const char *f, ...)
     vsnprintf(prompt.label, sizeof prompt.label, f, ap);
     va_end(ap);
     confirmed = yes;
+    asked_in = mode == M_GLANCE ? M_GLANCE : M_MAIN;
     mode = M_CONFIRM;
 }
 
@@ -1741,15 +1971,27 @@ static void close_current(void)
         drop_pane(cur);
 }
 
-static void ask_close(void)
+static const Pane *closing;
+
+static void close_asked(void)
 {
-    if (!pane())
-        return;
-    if (pane()->told || strcmp(pane()->name, "dcsaver") == 0) /* it has nothing to lose */
-        close_current();
-    else
-        confirm(close_current, "Close %s? What is not saved may be lost", pane()->name);
+    if (index_of(closing) >= 0) /* it may have ended meanwhile */
+        drop_pane(index_of(closing));
 }
+
+static void ask_close_of(int i)
+{
+    if (i < 0 || i >= npanes)
+        return;
+    if (panes[i]->told || strcmp(panes[i]->name, "dcsaver") == 0) { /* it has nothing to lose */
+        drop_pane(i);
+        return;
+    }
+    closing = panes[i];
+    confirm(close_asked, "Close %s? What is not saved may be lost", closing->name);
+}
+
+static void ask_close(void) { ask_close_of(cur); }
 
 static void toggle_zoom(void)
 {
@@ -1851,11 +2093,72 @@ static void send_key(const Event *ev)
     }
     int n = vt_key(p->vt, ev->key, ev->mods, b);
     p->view = 0;
+    p->job_took = 0; /* how it did has been seen */
     pane_send(p, b, (size_t)n);
 }
 
 static void open_palette(void);
 static void detach(void);
+
+static void open_glance(void)
+{
+    if (!npanes) {
+        complain("Start a program first");
+        return;
+    }
+    message[0] = 0;
+    glance = cur;
+    mode = M_GLANCE;
+}
+
+static void glance_key(const Event *ev)
+{
+    int c = glance_cols();
+    message[0] = 0;
+    if (ev->key >= '1' && ev->key < '1' + npanes && !ev->mods) {
+        mode = M_MAIN;
+        show_pane(ev->key - '1');
+        return;
+    }
+    switch (ev->key) {
+    case K_LEFT: case 'h': glance = imax(glance - 1, 0); break;
+    case K_RIGHT: case 'l': glance = imin(glance + 1, npanes - 1); break;
+    case K_TAB: glance = (glance + 1) % npanes; break;
+    case K_UP: case 'k': glance -= glance >= c ? c : 0; break;
+    case K_DOWN: case 'j':
+        if (glance / c < (npanes - 1) / c)
+            glance = imin(glance + c, npanes - 1);
+        break;
+    case K_HOME: glance = 0; break;
+    case K_END: glance = npanes - 1; break;
+    case K_ENTER: mode = M_MAIN; show_pane(glance); break;
+    case 'x': case K_DEL: ask_close_of(glance); break;
+    case K_ESC: case 'q': case 'w': mode = M_MAIN; break;
+    default:
+        if (ev->key == prefix_key && ev->mods == prefix_mods)
+            mode = M_MAIN;
+    }
+}
+
+static void glance_mouse(const Event *ev)
+{
+    if (ev->act == MA_WHEEL)
+        glance = iclamp(glance + ev->wheel, 0, npanes - 1);
+    for (int i = 0; i < npanes && ev->act == MA_DOWN; i++) {
+        Area a = tile(i);
+        if (ev->x < a.x || ev->x >= a.x + a.w || ev->y < a.y || ev->y >= a.y + a.h)
+            continue;
+        int at = a.x + 1 + draw_name(0, 0, 0, panes[i], (Style){0}, 0, true) - 3;
+        if (ev->btn == 2 || (ev->btn == 1 && ev->y == a.y && ev->x >= at && ev->x < at + 3 && at + 3 < a.x + a.w)) {
+            glance = i;
+            ask_close_of(i);
+        } else if (ev->btn == 1) {
+            mode = M_MAIN;
+            show_pane(i);
+        }
+        return;
+    }
+}
 
 static void prefix_command(const Event *ev)
 {
@@ -1872,6 +2175,7 @@ static void prefix_command(const Event *ev)
     }
     switch (ev->key) {
     case K_TAB: focus(!in_program); break;
+    case 'w': open_glance(); break;
     case 'z': toggle_zoom(); break;
     case 'a': open_apps(NULL); break;
     case ':': open_palette(); break;
@@ -1895,6 +2199,7 @@ static void prefix_command(const Event *ev)
     case 'q': quit(); break;
     }
     prefixed = keep; /* these are pressed many times in a row */
+    hint_at = 0;
 }
 
 static void toggle_bookmark(void)
@@ -1983,6 +2288,7 @@ static void files_key(const Event *ev)
     case 'b': toggle_bookmark(); break;
     case ':': open_palette(); break;
     case '$': case '!': open_shell(); break;
+    case 'w': open_glance(); break;
     case 't': open_themes(); break;
     case '?': case K_F1: help_top = 0; mode = M_HELP; break;
     case 'q': quit(); break;
@@ -2436,13 +2742,14 @@ static void key(const Event *ev)
     case M_APPS: apps_key(ev); return;
     case M_THEMES: themes_key(ev); return;
     case M_PALETTE: palette_key(ev); return;
+    case M_GLANCE: glance_key(ev); return;
     case M_PROMPT: prompt_key(ev); return;
     case M_CONFIRM:
         if (ev->key == 'y' || ev->key == 'Y') {
-            mode = M_MAIN;
+            mode = asked_in;
             confirmed();
         } else if (ev->key == 'n' || ev->key == 'N' || ev->key == K_ESC || ev->mods & MOD_CTRL) {
-            mode = M_MAIN;
+            mode = asked_in;
         }
         return;
     case M_HELP:
@@ -2459,6 +2766,7 @@ static void key(const Event *ev)
         prefix_command(ev);
     } else if (ev->key == prefix_key && ev->mods == prefix_mods) {
         prefixed = true;
+        hint_at = now_ms() + 500;
         message[0] = 0;
     } else if (in_program) {
         message[0] = 0;
@@ -2529,9 +2837,24 @@ static void mouse(const Event *ev)
             key(&(Event){.type = EV_KEY, .key = x < 5 ? 'y' : 'n'});
         return;
     }
+    if (mode == M_GLANCE) {
+        glance_mouse(ev);
+        return;
+    }
     if (mode != M_MAIN) {
         box_mouse(ev);
         return;
+    }
+    if (ev->act == MA_DOWN && prefixed && keys_box.n) {
+        int x = ev->x - keys_box.x, y = ev->y - keys_box.y;
+        int i = x >= 0 && x < keys_box.cols * WIDTH && y >= 0 && y < keys_box.rows ? x / WIDTH * keys_box.rows + y : -1;
+        if (i >= 0 && i < keys_box.n) {
+            Event k = {.type = EV_KEY, .key = after_keys[keys_box.of[i]].press};
+            if (k.key)
+                prefix_command(&k);
+            return;
+        }
+        prefixed = false;
     }
     if (ev->act == MA_UP)
         dragging = NOT;
@@ -2884,6 +3207,8 @@ int main(int argc, char **argv)
         show_song = strcasecmp(value, "no") != 0;
     if (dk_get(own_config, "git", value, sizeof value))
         show_git = strcasecmp(value, "no") != 0;
+    if (dk_get(own_config, "dim", value, sizeof value))
+        dimmed = strcasecmp(value, "no") != 0;
     if (dk_get(own_config, "quiet", value, sizeof value))
         quiet_after = iclamp(atoi(value), 0, 86400);
     if (dk_get(own_config, "saver", value, sizeof value))
@@ -3001,7 +3326,7 @@ int main(int argc, char **argv)
     else if (settings_problem)
         complain("~/.config/dcos/config: %s has a value that is not understood", settings_problem);
 
-    uint64_t drawn = 0, load_at = 0, song_at = 0; /* when to read them next */
+    uint64_t drawn = 0, load_at = 0, song_at = 0, turn_at = 0; /* when to read them next */
     uint64_t born = now_ms();
     touched = born;
     if (term_attached())
@@ -3018,8 +3343,23 @@ int main(int argc, char **argv)
         uint64_t t = now_ms();
         if (stale && t - loaded_at >= 200)
             reload();
+        int soon = -1; /* pictures of all programs are drawn 10 times a second */
         for (int i = 0; i < npanes; i++)
-            dirty |= panes[i]->changed && seen(panes[i]);
+            if (mode == M_GLANCE && panes[i]->changed && t - drawn < 100)
+                soon = (int)(100 - (t - drawn));
+            else
+                dirty |= panes[i]->changed && (mode == M_GLANCE || seen(panes[i]));
+        if (turn_at && t >= turn_at) {
+            dirty = true;
+            turn_at = 0;
+        }
+        int turn = turn_wait(t);
+        if (turn < 0)
+            turn_at = 0;
+        else if (!turn_at || t + (uint64_t)turn < turn_at)
+            turn_at = t + (uint64_t)turn;
+        if (prefixed && hint_at && !keys_box.n && t >= hint_at && t < hint_at + 200)
+            dirty = true;
         if (load_shown() && t >= load_at) {
             Load l = load_read();
             load_at = t + (l.cpu < 0 ? 500 : 2000);
@@ -3059,6 +3399,12 @@ int main(int argc, char **argv)
             save_split();
         if (split_save_at && (wait < 0 || t + (uint64_t)wait > split_save_at))
             wait = (int)(split_save_at - t);
+        if (soon >= 0 && (wait < 0 || wait > soon))
+            wait = soon;
+        if (turn_at && (wait < 0 || t + (uint64_t)wait > turn_at))
+            wait = (int)(turn_at - t);
+        if (prefixed && hint_at > t && (wait < 0 || t + (uint64_t)wait > hint_at))
+            wait = (int)(hint_at - t);
         int look = panes_wait(t);
         if (look >= 0 && (wait < 0 || wait > look))
             wait = look;
