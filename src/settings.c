@@ -1,0 +1,187 @@
+#include "settings.h"
+
+#include <errno.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+/* The same as config.example, which a test sees to. */
+static const char *const text[] = {
+    "# Settings of dcos: ~/.config/dcos/config",
+    "#",
+    "# Open this file with Ctrl+Space and then the comma, or with the comma in the files.",
+    "# When you save it there, the new values are taken into use at once. Otherwise they",
+    "# are read when dcos starts or comes back.",
+    "#",
+    "# One setting on a line: name = value. What follows # is a comment. The values below",
+    "# are the default ones, and a line that is taken out means the default value too.",
+    "# \"dcos --config\" prints this text with the default values.",
+    "",
+    "# ---- Looks --------------------------------------------------------------------",
+    "",
+    "# Color theme: default, midnight, nord, gruvbox, dracula, solarized, ember, paper,",
+    "# snow, green, amber, contrast, colorblind, mono, terminal and more. The key t shows",
+    "# them all, and so does \"dcos --theme list\".",
+    "# Without this line dcos has the theme of all dc programs, from ~/.config/dc/config.",
+    "# Take away the first # to have another one here.",
+    "#theme = nord",
+    "",
+    "# Width of the files, per cent of the window: 15-80. dcos writes this line itself",
+    "# when you move the border with the mouse or with Ctrl+Space < and >.",
+    "split = 40",
+    "",
+    "# Draw the side that does not have the keys a little darker: yes or no.",
+    "dim = yes",
+    "",
+    "# Names of the dc programs in the colors of the theme on their tabs: yes or no.",
+    "shine = yes",
+    "",
+    "# ---- Keys ---------------------------------------------------------------------",
+    "",
+    "# The key that calls dcos from a program: ctrl-space, ctrl-a and so on, or f1 to f12.",
+    "# ctrl-h, ctrl-i, ctrl-j and ctrl-m cannot be used: to a terminal they are Backspace,",
+    "# Tab and Enter. Pressed twice, the key goes to the program.",
+    "prefix = ctrl-space",
+    "",
+    "# ---- Files --------------------------------------------------------------------",
+    "",
+    "# Show hidden files, whose names begin with a dot: yes or no. The key . switches",
+    "# until dcos is closed.",
+    "hidden = no",
+    "",
+    "# Ask git which files have changed, and on which branch you are: yes or no.",
+    "git = yes",
+    "",
+    "# Show the preview, tab 0, when you move in the files: yes or no. With no the program",
+    "# stays there, and the preview comes with the key 0.",
+    "follow = yes",
+    "",
+    "# Go to the same folder in the files when you use cd in a shell: yes or no. The other",
+    "# way round, the key g takes the shell to the folder of the files.",
+    "follow_shell = yes",
+    "",
+    "# ---- The last line ------------------------------------------------------------",
+    "",
+    "# Load of the processor and the memory, read every two seconds: yes or no.",
+    "load = yes",
+    "",
+    "# The song that dcamp plays: yes or no.",
+    "song = yes",
+    "",
+    "# ---- Programs -----------------------------------------------------------------",
+    "",
+    "# When a program that you do not see has written something and then been silent for",
+    "# this many seconds, its tab says \"quiet\". 0 is never.",
+    "quiet = 10",
+    "",
+    "# Start dcsaver when no key has been pressed for this many minutes, 1-1440. 0 is never.",
+    "saver = 0",
+    "",
+    "# ---- Elsewhere ----------------------------------------------------------------",
+    "#",
+    "# ~/.config/dc/config       settings of all dc programs: theme, background, color,",
+    "#                           mouse and ascii",
+    "# ~/.config/dcos/apps       your own programs, and which files they open",
+    "# ~/.config/dcos/run        files that are run without asking",
+    "# ~/.config/dcos/bookmarks  bookmarks",
+    "# ~/.config/dcos/layouts/   layouts",
+};
+
+enum { MOST = 200, LONG = 1000 };
+
+void settings_print(FILE *f)
+{
+    for (int i = 0; i < LEN(text); i++)
+        fprintf(f, "%s\n", text[i]);
+}
+
+/* The name of a setting in a line, also in one that is only an example, "#theme = nord". */
+static size_t name_of(const char *s, const char **name)
+{
+    s += *s == '#';
+    size_t n = strcspn(s, "= \t");
+    *name = s;
+    return *s && *s != ' ' && s[n + strspn(s + n, " \t")] == '=' ? n : 0;
+}
+
+/* The text, with the lines of the user in the places of the settings they set. */
+static void merge(FILE *f, char **own, int n)
+{
+    bool told = false, *used = xcalloc((size_t)n + 1, sizeof *used);
+    for (int i = 0; i < LEN(text); i++) {
+        const char *name, *its, *line = text[i];
+        size_t len = name_of(text[i], &name);
+        for (int k = 0; k < n && len; k++)
+            if (name_of(own[k], &its) == len && memcmp(its, name, len) == 0) {
+                used[k] = true;
+                line = own[k]; /* the last one counts */
+            }
+        fprintf(f, "%s\n", line);
+    }
+    for (int k = 0; k < n; k++)
+        if (!used[k]) {
+            fprintf(f, "%s%s\n", told ? "" : "\n# These were in the file, but dcos does not know them:\n", own[k]);
+            told = true;
+        }
+    free(used);
+}
+
+bool settings_document(const char *path)
+{
+    char real[PATH_SIZE], part[PATH_SIZE], line[LONG], *own[MOST];
+    int n = 0;
+    bool leave = false;
+    mode_t mode = 0644;
+    struct stat st;
+    char *to = realpath(path, NULL); /* a link stays one */
+    if (!to && errno != ENOENT)
+        return false;
+    bool fits = fmt(real, sizeof real, "%s", to ? to : path) && fmt(part, sizeof part, "%s.part", real);
+    free(to);
+    if (!fits) {
+        errno = ENAMETOOLONG;
+        return false;
+    }
+    if (stat(real, &st) == 0) {
+        FILE *f = S_ISREG(st.st_mode) ? fopen(real, "r") : NULL;
+        if (!f) {
+            errno = S_ISREG(st.st_mode) ? errno : EINVAL;
+            return false;
+        }
+        mode = st.st_mode & 0777;
+        while (!leave && fgets(line, sizeof line, f)) {
+            leave = strchr(line, '#') || strlen(line) == sizeof line - 1 || n == MOST;
+            char *s = trim(line);
+            if (!leave && *s)
+                own[n++] = xstrdup(s);
+        }
+        leave |= ferror(f) != 0;
+        fclose(f);
+    } else {
+        char dir[PATH_SIZE];
+        snprintf(dir, sizeof dir, "%.*s", (int)(strrchr(real, '/') - real), real);
+        if (!make_dirs(dir))
+            return false;
+    }
+    bool ok = true;
+    if (!leave) {
+        FILE *f = fopen(part, "w");
+        ok = f != NULL;
+        if (f) {
+            merge(f, own, n);
+            ok = fchmod(fileno(f), mode) == 0 && !ferror(f);
+            ok = fclose(f) == 0 && ok && rename(part, real) == 0;
+            if (!ok) {
+                int e = errno;
+                unlink(part);
+                errno = e;
+            }
+        }
+    }
+    int e = errno;
+    while (n)
+        free(own[--n]);
+    errno = e;
+    return ok;
+}

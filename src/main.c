@@ -30,10 +30,11 @@
 #include "reader.h"
 #include "screen.h"
 #include "session.h"
+#include "settings.h"
 #include "song.h"
 #include "term.h"
 
-#define VERSION "0.10.0"
+#define VERSION "0.11.0"
 
 static const char usage[] =
     "dcos " VERSION " - files and the dc programs side by side in a Linux terminal\n\n"
@@ -44,6 +45,7 @@ static const char usage[] =
     "      --new            do not go back to the session that is running\n"
     "      --check          show the start-up check even if nothing has changed\n"
     "      --list           print which programs there are, and exit\n"
+    "      --config         print the settings file with every setting explained, and exit\n"
     "      --colors N       0, 16, 256 or 24bit; normally detected\n"
     "      --ascii          draw lines with ASCII characters\n"
     "  -h, --help           show this help\n"
@@ -290,8 +292,12 @@ static bool parent(char *dir)
     return true;
 }
 
+static bool check_settings(void);
+static void unknown_setting(void);
+
 static void reload(void)
 {
+    check_settings();
     char dir[PATH_SIZE];
     stale = false;
     loaded_at = now_ms();
@@ -658,6 +664,8 @@ static void look_after_panes(void)
         Pane *p = panes[i];
         bool looked = seen(p);
         pane_flush(p);
+        if (p->file && strcmp(p->file, own_config) == 0 && check_settings())
+            unknown_setting();
         if (looked) {
             p->note = NOTE_NONE;
             if (p->wrote + 1000 < now_ms())
@@ -1443,6 +1451,7 @@ static const Hint help[] = {
     {"/  .  s", "filter, hidden files, order"},
     {"$", "a shell in this folder"},
     {"g", "take the shell to this folder"},
+    {",", "the settings; also Ctrl+Space ,"},
     {"b", "bookmark this folder, or take the bookmark away"},
     {":", "find an action, a folder, a program or a file; Ctrl+P"},
     {"a  t  q", "programs, theme, quit"},
@@ -1522,6 +1531,7 @@ static const struct {
     {"Go to the folder above", "Backspace", IN_FILES, K_BACKSPACE},
     {"Shell in this folder", "$", IN_FILES, '$'},
     {"Theme", "t", IN_FILES, 't'},
+    {"Settings: edit the file", ",", IN_FILES, ','},
     {"Bookmark this folder, or not", "b", IN_FILES, 'b'},
     {"Save the layout: this folder and its programs", "", OWN, OWN_SAVE},
     {"Show or hide the load", "", OWN, OWN_LOAD},
@@ -1668,7 +1678,7 @@ static const struct { const char *key, *text; int press; bool program; } after_k
     {"z", "whole window", 'z', true}, {"s", "two programs, or one", 's', true}, {"o", "the other of the two", 'o', true},
     {"< >", "width", 0, true}, {"+ -", "height of the two", 0, true}, {"PgUp", "read back", K_PGUP, true},
     {"a", "start a program", 'a', false}, {"$", "shell", '$', false}, {":", "find anything", ':', false},
-    {"x", "close", 'x', true}, {"d", "detach", 'd', false}, {"t", "theme", 't', false}, {"?", "help", '?', false},
+    {"x", "close", 'x', true}, {"d", "detach", 'd', false}, {"t", "theme", 't', false}, {",", "settings", ',', false}, {"?", "help", '?', false},
     {"q", "quit", 'q', false},
 };
 static struct { int x, y, cols, rows, n, of[LEN(after_keys)]; } keys_box;
@@ -2120,6 +2130,25 @@ static void open_apps(const char *file)
     mode = M_APPS;
 }
 
+/* The settings in the editor, with every one of them explained. */
+static void open_settings(void)
+{
+    if (!own_config[0]) {
+        complain("There is no home folder for the settings");
+        return;
+    }
+    if (!settings_document(own_config)) {
+        complain("The settings cannot be opened: %s", strerror(errno));
+        return;
+    }
+    for (int i = 0; i < npanes; i++)
+        if (!panes[i]->told && panes[i]->file && strcmp(panes[i]->file, own_config) == 0) {
+            show_pane(i);
+            return;
+        }
+    edit(own_config);
+}
+
 static void open_shell(void) { run("shell", login_shell(), NULL); }
 
 static void stop_running(void) { running = false; }
@@ -2380,6 +2409,7 @@ static void prefix_command(const Event *ev)
     case '-': move_lower_border(-5); keep = true; break;
     case 'd': detach(); break;
     case 't': open_themes(); break;
+    case ',': open_settings(); break;
     case '?': help_top = 0; mode = M_HELP; break;
     case 'q': quit(); break;
     }
@@ -2475,6 +2505,7 @@ static void files_key(const Event *ev)
             say(diffs ? "Changes are shown of files that git marks as changed" : "Files are shown as a whole");
         break;
     case 'g': shell_here(); break;
+    case ',': open_settings(); break;
     case K_UP: case 'k': files_move(&files, -1); break;
     case K_DOWN: case 'j': files_move(&files, 1); break;
     case K_PGUP: files_move(&files, 1 - rows()); break;
@@ -3445,11 +3476,125 @@ static void list(void)
         fprintf(stderr, "dcos: %s\n", apps_problem);
 }
 
+/* ---- settings ---------------------------------------------------------- */
+
+static int shared_theme = -1;
+
+static struct {
+    const char *key;
+    bool *yes;               /* a setting that is yes or no, */
+    int *number;             /* or a number */
+    int usual, least, most;
+    char was[64];            /* what the file said the last time */
+} settings[] = {
+    {.key = "theme"}, {.key = "prefix"}, {"split", NULL, &split, 40, 15, 80, ""},
+    {"hidden", &files.hidden, NULL, 0, 0, 1, ""}, {"load", &show_load, NULL, 1, 0, 1, ""},
+    {"song", &show_song, NULL, 1, 0, 1, ""}, {"git", &show_git, NULL, 1, 0, 1, ""},
+    {"follow", &follow, NULL, 1, 0, 1, ""}, {"follow_shell", &follow_shell, NULL, 1, 0, 1, ""},
+    {"shine", &shiny, NULL, 1, 0, 1, ""}, {"dim", &dimmed, NULL, 1, 0, 1, ""},
+    {"quiet", NULL, &quiet_after, 10, 0, 86400, ""}, {"saver", NULL, &saver_after, 0, 0, 1440, ""},
+};
+static int applied; /* how many settings got another value */
+
+/* Takes into use what has changed in the file, and nothing else: the user may have
+ * changed the others meanwhile. Returns a setting that is not understood, or NULL. */
+static const char *read_settings(bool first)
+{
+    const char *bad_one = NULL;
+    char v[sizeof settings[0].was];
+    applied = 0;
+    for (int i = 0; i < LEN(settings); i++) {
+        dk_get(own_config, settings[i].key, v, sizeof v);
+        if (!first && strcmp(v, settings[i].was) == 0)
+            continue;
+        snprintf(settings[i].was, sizeof settings[i].was, "%s", v);
+        bool good = true;
+        int to = settings[i].usual, old = 0;
+        if (i == 0) {
+            old = theme_no;
+            to = v[0] ? dk_theme_find(v) : shared_theme;
+            good = to >= 0 || !v[0];
+            theme_no = to = imax(good ? to : shared_theme, 0);
+        } else if (i == 1) {
+            old = prefix_key << 8 | prefix_mods;
+            good = !v[0] || set_prefix(v);
+            if (!v[0])
+                set_prefix("ctrl-space");
+            to = prefix_key << 8 | prefix_mods;
+        } else if (settings[i].yes) {
+            int is = v[0] ? dk_switch(v) : to;
+            good = is >= 0;
+            old = *settings[i].yes;
+            to = good ? is : to;
+            *settings[i].yes = to != 0;
+        } else {
+            char *end;
+            long is = v[0] ? strtol(v, &end, 10) : to;
+            good = !v[0] || (!*end && is >= settings[i].least && is <= settings[i].most);
+            old = *settings[i].number;
+            to = good ? (int)is : to;
+            *settings[i].number = to;
+        }
+        applied += to != old;
+        if (!good)
+            bad_one = settings[i].key;
+    }
+    return bad_one;
+}
+
+/* True if the file has changed. Then its new values are in use. */
+static bool check_settings(void)
+{
+    static struct stat was;
+    static bool known;
+    struct stat st = {0};
+    if (stat(own_config, &st) != 0)
+        st = (struct stat){0};
+    bool same = st.st_ino == was.st_ino && st.st_size == was.st_size && st.st_mtim.tv_sec == was.st_mtim.tv_sec
+                && st.st_mtim.tv_nsec == was.st_mtim.tv_nsec;
+    was = st;
+    if (!known || same) {
+        known = true;
+        return false;
+    }
+    bool git = show_git, hidden = files.hidden;
+    const char *problem = read_settings(false);
+    if (applied) {
+        use_theme(theme_no);
+        fit_panes();
+        if (!show_git)
+            git_forget();
+        stale |= git != show_git || hidden != files.hidden;
+        say("The new settings are in use");
+    }
+    if (problem)
+        complain("%s has a value that is not understood", problem);
+    dirty = true;
+    return true;
+}
+
+/* Tells about a name in the file that is not one of a setting, as it may be a slip. */
+static void unknown_setting(void)
+{
+    const char *k, *v;
+    size_t len, klen, vlen;
+    char *text = dk_read(own_config, &len, NULL);
+    for (const char *s = text; s;) {
+        s += dk_line(s, &k, &klen, &v, &vlen);
+        bool known = !klen;
+        for (int i = 0; i < LEN(settings) && !known; i++)
+            known = strlen(settings[i].key) == klen && memcmp(settings[i].key, k, klen) == 0;
+        if (!known && !(message_bad && message[0]))
+            complain("There is no setting %.*s", imin((int)klen, 40), k);
+        s = known && *s ? s + 1 : NULL;
+    }
+    free(text);
+}
+
 int main(int argc, char **argv)
 {
     struct dk_config shared;
     const char *folder = NULL, *layout = NULL, *theme = NULL, *prefix = NULL, *settings_problem = NULL;
-    char value[200];
     bool check = false, only_list = false, fresh = false;
     int bits = -1, ascii = -1;
 
@@ -3469,6 +3614,9 @@ int main(int argc, char **argv)
             fresh = true;
         } else if (!strcmp(a, "--list")) {
             only_list = true;
+        } else if (!strcmp(a, "--config")) {
+            settings_print(stdout);
+            return 0;
         } else if (!strcmp(a, "--ascii")) {
             ascii = 1;
         } else if (!strcmp(a, "-t") || !strcmp(a, "--theme") || !strcmp(a, "--prefix") || !strcmp(a, "--colors")) {
@@ -3504,44 +3652,13 @@ int main(int argc, char **argv)
     }
 
     /* The command line, our own settings, the shared ones, the default. */
+    shared_theme = shared.theme;
+    settings_problem = read_settings(true);
+    check_settings(); /* from now on, changes to it */
     if (theme && (theme_no = dk_theme_find(theme)) < 0)
         return bad("no such theme", theme);
-    if (!theme) {
-        theme_no = dk_get(own_config, "theme", value, sizeof value) ? dk_theme_find(value) : -1;
-        if (theme_no < 0)
-            theme_no = shared.theme;
-    }
     if (prefix && !set_prefix(prefix))
         return bad("not a key for --prefix", prefix);
-    if (!prefix && dk_get(own_config, "prefix", value, sizeof value) && !set_prefix(value))
-        settings_problem = "prefix";
-    if (dk_get(own_config, "split", value, sizeof value)) {
-        int n = atoi(value);
-        if (n >= 15 && n <= 80)
-            split = n;
-        else
-            settings_problem = "split";
-    }
-    if (dk_get(own_config, "hidden", value, sizeof value))
-        files.hidden = !strcasecmp(value, "yes");
-    if (dk_get(own_config, "load", value, sizeof value))
-        show_load = strcasecmp(value, "no") != 0;
-    if (dk_get(own_config, "song", value, sizeof value))
-        show_song = strcasecmp(value, "no") != 0;
-    if (dk_get(own_config, "git", value, sizeof value))
-        show_git = strcasecmp(value, "no") != 0;
-    if (dk_get(own_config, "follow_shell", value, sizeof value))
-        follow_shell = strcasecmp(value, "no") != 0;
-    if (dk_get(own_config, "follow", value, sizeof value))
-        follow = strcasecmp(value, "no") != 0;
-    if (dk_get(own_config, "shine", value, sizeof value))
-        shiny = strcasecmp(value, "no") != 0;
-    if (dk_get(own_config, "dim", value, sizeof value))
-        dimmed = strcasecmp(value, "no") != 0;
-    if (dk_get(own_config, "quiet", value, sizeof value))
-        quiet_after = iclamp(atoi(value), 0, 86400);
-    if (dk_get(own_config, "saver", value, sizeof value))
-        saver_after = iclamp(atoi(value), 0, 1440);
     color_bits = bits >= 0 ? bits : shared.color >= 0 ? shared.color : dk_color_bits();
     painted = shared.background != 0;
     scr_ascii(ascii_only = ascii == 1 || shared.ascii == 1);

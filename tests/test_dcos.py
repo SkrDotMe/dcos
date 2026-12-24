@@ -468,6 +468,96 @@ def test_shell_with_its_own_prompt_command(t):
     t.see("1 shell ready 1 s")
 
 
+# An "editor" that runs a sed command given to it on its file.
+SED = """#!/bin/sh
+echo "editing $1"
+while read a; do sed -i "$a" "$1"; echo "done $a"; done
+"""
+
+
+def test_settings_file(t):
+    t.program("dcedit", SED)
+    conf = t.home + "/.config/dcos/config"
+    t.file("a.txt")
+    t.file(".hid")
+    t.start()
+    t.keys("C-Space")
+    t.see(", settings")                 # in the panel of the keys
+    t.type(",")
+    t.see("1 dcedit")
+    t.see("editing " + conf)
+    with open(conf) as f, open(os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + "/config.example") as e:
+        assert f.read() == e.read()
+    assert ".hid" not in t.screen()
+    def do(s):
+        t.type(s)
+        t.keys("Enter")
+    do("s/^hidden = no/hidden = yes/")  # in use at once
+    t.see("The new settings are in use")
+    t.see(".hid")
+    do("s/^prefix = .*/prefix = f5/")
+    t.see("done s/^prefix")
+    time.sleep(0.2)
+    t.keys("BSpace")                    # the message goes away with a key
+    t.see("F5 dcos")
+    do("s/^split = 40/split = 60/")
+    t.wait(lambda: tab_row(t) and at(t, "1 dcedit")[0] > 70, "the width is the same")
+    do("s/^split = 60/split = wide/")
+    t.see("split has a value that is not understood")
+    t.wait(lambda: at(t, "1 dcedit")[0] < 60, "not the default width")
+    do("s/^split = wide/spilt = 40/")
+    t.see("There is no setting spilt")
+    t.keys("F5", "Tab")
+    t.see("Enter open")
+    t.type(",")                         # it is open already
+    t.see("F5 dcos")
+    assert "2 " not in tab_row(t)
+
+
+def test_settings_file_gets_its_comments(t):
+    t.program("dcedit", SED)
+    conf = t.home + "/.config/dcos/config"
+    settings(t, "split = 33\ntheme = nord\nnew_one = 1\nsaver = 7\n")
+    os.chmod(conf, 0o600)
+    t.start()
+    t.type(",")
+    t.see("editing " + conf)
+    with open(conf) as f:
+        got = f.read()
+    assert "\nsplit = 33\n" in got and "\ntheme = nord\n" in got and "\nsaver = 7\n" in got and "#theme" not in got
+    assert got.endswith("dcos does not know them:\nnew_one = 1\n") and "\nsplit = 40" not in got
+    assert os.stat(conf).st_mode & 0o777 == 0o600
+    t.close()
+
+
+def test_own_comments_in_the_settings_stay(t):
+    t.program("dcedit", SED)
+    mine = "# mine\nsplit = 33 # narrow\n"
+    settings(t, mine)
+    t.start()
+    t.type(",")
+    t.see("editing ")
+    with open(t.home + "/.config/dcos/config") as f:
+        assert f.read() == mine
+
+
+def test_every_setting_is_told(t):
+    top = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    said = subprocess.run([DCOS, "--config"], env=t.env, text=True, capture_output=True).stdout
+    with open(top + "/config.example") as f:
+        assert f.read() == said
+    with open(top + "/src/main.c") as f:
+        table = f.read().split("} settings[] = {")[1].split("};")[0]
+    names = re.findall(r'\{(?:\.key = )?"(\w+)"', table)
+    assert len(names) == 13
+    assert sorted(names) == sorted(re.findall(r"^#?(\w+) = ", said, re.M))
+    # The values that are told to be the default ones are.
+    usual = dict(re.findall(r'\{"(\w+)", \S+ \S+ (\d+)', table))
+    for k, v in re.findall(r"^(\w+) = (\S+)", said, re.M):
+        if k != "prefix":
+            assert {"yes": "1", "no": "0"}.get(v, v) == usual[k], k
+
+
 def test_keys_after_the_prefix(t):
     with_top(t)
     t.keys("C-Space")

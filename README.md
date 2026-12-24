@@ -121,7 +121,8 @@ dcos --list       # which programs there are
 | `:`, `Ctrl+P` | find an action, a folder, a layout, a program or a file |
 | `$` | a shell in this folder |
 | `g` | take the shell to this folder |
-| `a`, `t`, `?`, `q` | programs, theme, help, quit |
+| `a`, `t`, `,` | programs, theme, settings |
+| `?`, `q` | help, quit |
 | `0` | the preview, in the place of the program |
 | `J` `K` | scroll the preview; also `Shift` with `↑` `↓` `PgUp` `PgDn` `Home` `End` |
 | `m` | in the preview: what has changed, or the whole file |
@@ -182,6 +183,7 @@ it, a panel shows what can follow, and a click on it does the same. The keys are
 | `PgUp` `PgDn` | read what has scrolled away in a shell; also `Shift+PgUp` |
 | `x`, `q` | close the program, quit |
 | `d` | detach: leave everything running |
+| `,` | the settings |
 | `Ctrl+Space` | send `Ctrl+Space` to the program (dc96 opens its Start menu with it) |
 
 The mouse works too: click a file, double-click to open it, click a tab, drag the
@@ -328,7 +330,16 @@ not rely on that lock alone.
 
 ## Settings
 
-`~/.config/dcos/config`, every line optional:
+`Ctrl+Space` `,` opens the settings in the editor, and so does `,` in the files. The file
+explains every setting and has its default value. When you save it there, the new values are
+in use at once.
+
+If the file is not there, it is made then. One that has only values, as dcos writes it when
+you change something with the keys, gets the explanations and keeps its values. A file with
+comments of your own is left as it is; `dcos --config` prints the one with the explanations,
+which is also [config.example](config.example).
+
+In short, `~/.config/dcos/config`, every line optional:
 
 ```ini
 theme = nord          # only for dcos; leave it out to follow the shared theme
@@ -407,6 +418,7 @@ as its last argument.
 | `src/load.c` | the load of the machine |
 | `src/song.c` | what dcamp plays |
 | `src/syntax.c` | colors for the preview, from dcedit |
+| `src/settings.c` | the settings file with its explanations |
 | `src/places.c` | bookmarks, folders used last, layouts |
 | `src/jobs.c` | copying, moving, trash and undo, in a process of their own |
 | `src/pane.c` | a program on a pseudo-terminal |
