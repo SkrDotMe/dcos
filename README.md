@@ -178,6 +178,9 @@ The tab of a shell tells about a command that takes at least a second:
 | `✓ 12 s` | it went well, in 12 seconds |
 | `✗ 12 s` | it failed. If you did not see it, the last line tells the exit code |
 
+A program that is used with keys, such as `top`, `less` or `ssh`, is named instead:
+`shell: top`.
+
 The mark goes away with the next key in that shell. A command that you stop with `Ctrl+C`
 gets none.
 

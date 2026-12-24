@@ -438,6 +438,24 @@ def test_tabs_tell_how_commands_end(t):
     t.see("failed in shell with code 7, after 1 s")
 
 
+def test_tab_names_a_program_in_the_shell(t):
+    bash(t)
+    t.start()
+    t.type("$")
+    t.see("\u2502$")
+    for command, name in (("top", "top"), ("seq 200 | less", "less"), ("yes | less", "less")):
+        t.type(command)
+        t.keys("Enter")
+        t.wait(lambda: f"1 shell: {name} \u00d7" in tab_row(t), "no name")
+        time.sleep(1.3)
+        assert f"1 shell: {name} \u00d7" in tab_row(t), tab_row(t)
+        t.type("q")
+        t.wait(lambda: "1 shell \u00d7" in tab_row(t), "the name or a mark stays")
+    t.type("sleep 1.2")                 # and this is not one
+    t.keys("Enter")
+    t.see("1 shell \u2713 1 s")
+
+
 def test_shell_with_its_own_prompt_command(t):
     bash(t, "PS1='$ '\nPROMPT_COMMAND=true\n")  # it does not tell any more
     t.start()

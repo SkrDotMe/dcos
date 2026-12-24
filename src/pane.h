@@ -30,6 +30,7 @@ typedef struct {
     pid_t home, job;               /* the shell itself, and its command or 0 */
     uint64_t job_since;
     char job_name[32];
+    bool takes_keys;               /* it is used with keys, as top is: it does not get ready */
     bool tells;                    /* the shell tells how its commands end */
     int job_status;                /* how the last one did, or -1 */
     uint64_t job_took;             /* and how long it was, or 0 when it is not shown any more */

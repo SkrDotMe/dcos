@@ -32,7 +32,7 @@
 #include "syntax.h"
 #include "term.h"
 
-#define VERSION "0.7.0"
+#define VERSION "0.7.1"
 
 static const char usage[] =
     "dcos " VERSION " - files and the dc programs side by side in a Linux terminal\n\n"
@@ -527,12 +527,14 @@ static void look_after_panes(void)
             if (!looked && p->note != NOTE_BELL)
                 tell(p, NOTE_BELL, "%s rang the bell", p->name);
         }
-        if (pane_job_ended(p)) {
+        bool keys = p->job && p->takes_keys, ended = pane_job_ended(p);
+        dirty |= keys != (p->job && p->takes_keys);
+        if (ended) {
             stale = dirty = true;
             time_text(took, p->job_took);
             if (p->job_status == 128 + SIGINT || p->job_status == 128 + SIGTSTP)
                 p->job_took = 0; /* the user stopped it */
-            else if (p->job_took < 1000)
+            else if (p->job_took < 1000 || (looked && keys))
                 p->job_took = 0;
             else if (!looked && p->job_status > 0)
                 tell(p, NOTE_READY, "%s failed in %s with code %d, after %s", p->job_name, p->name, p->job_status, took);
@@ -585,7 +587,7 @@ static int panes_wait(uint64_t t)
 }
 
 /* Is a command running that a tab should tell about? */
-static bool working(const Pane *p) { return p->job && !p->told && !p->vt->on_alt; }
+static bool working(const Pane *p) { return p->job && !p->told && !p->takes_keys && !p->vt->on_alt; }
 
 /* The sign of a running command turns 8 times a second, and once a second when
  * nothing has happened for a while. Milliseconds to the next time, or -1. */
@@ -1140,9 +1142,11 @@ static int state_text(const Pane *p, char out[48])
  * Returns the columns, also when nothing is drawn because w is 0. */
 static int draw_name(int x, int y, int w, const Pane *p, Style st, int bg, bool crossed)
 {
-    char name[64], state[48];
+    char name[80], state[48];
     int role = state_text(p, state);
     snprintf(name, sizeof name, " %d %s", index_of(p) + 1, p->name);
+    if (p->job && p->takes_keys && !p->told) /* shell: top */
+        snprintf(name + strlen(name), sizeof name - strlen(name), ": %s", p->job_name);
     int n = scr_width(name), k = scr_width(state), all = n + k + (crossed ? 3 : 1);
     if (w <= 0)
         return all;

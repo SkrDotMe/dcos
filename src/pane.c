@@ -1,5 +1,6 @@
 #include "pane.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -199,6 +200,51 @@ bool pane_ended(Pane *p)
     return true;
 }
 
+/* Reads the name, parent and group of a process. */
+static bool process(int pid, char name[32], int *parent, int *group)
+{
+    char path[64], b[512];
+    snprintf(path, sizeof path, "/proc/%d/stat", pid);
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    ssize_t n = fd >= 0 ? read(fd, b, sizeof b - 1) : -1;
+    if (fd >= 0)
+        close(fd);
+    if (n <= 0)
+        return false;
+    b[n] = 0;
+    char *from = strchr(b, '('), *to = strrchr(b, ')'); /* the name may have them too */
+    if (!from || !to || sscanf(to + 1, " %*c %d %d", parent, group) != 2)
+        return false;
+    *to = 0;
+    snprintf(name, 32, "%s", from + 1);
+    return true;
+}
+
+/* The name of the command: the first one of a pipe, or the last one, which is what
+ * is seen of "ls | less". The first one may have ended already. */
+static void name_job(Pane *p, bool last)
+{
+    char name[32], up[32];
+    int parent, group, best = 0, g;
+    if (!last && process(p->job, p->job_name, &parent, &group))
+        return;
+    DIR *d = opendir("/proc");
+    for (struct dirent *e; d && (e = readdir(d));) {
+        int pid = atoi(e->d_name);
+        if (pid <= best || !process(pid, name, &parent, &group) || group != p->job)
+            continue;
+        int grand;
+        if (process(parent, up, &grand, &g) && g == p->job)
+            continue; /* started by the command and not by the shell */
+        best = pid;
+        snprintf(p->job_name, sizeof p->job_name, "%s", name);
+    }
+    if (d)
+        closedir(d);
+    if (!best && !last)
+        snprintf(p->job_name, sizeof p->job_name, "The command");
+}
+
 bool pane_job_ended(Pane *p)
 {
     uint64_t t = now_ms();
@@ -218,19 +264,19 @@ bool pane_job_ended(Pane *p)
         p->job_status = p->tells && p->vt->prompt_told ? p->vt->prompt_status : -1;
         return true;
     } else if (fg != p->job) {
-        char path[64];
         p->job = fg;
         p->job_since = t;
         p->job_took = 0;
         p->vt->prompt_told = false; /* that was about the one before */
-        snprintf(p->job_name, sizeof p->job_name, "The command");
-        snprintf(path, sizeof path, "/proc/%d/comm", (int)fg);
-        FILE *f = fopen(path, "r");
-        if (f) {
-            if (fgets(p->job_name, sizeof p->job_name, f))
-                p->job_name[strcspn(p->job_name, "\n")] = 0;
-            fclose(f);
-        }
+        p->takes_keys = false;
+        name_job(p, false);
+    }
+    if (p->job) { /* a program that reads keys and not lines has told the terminal so */
+        struct termios tio;
+        bool before = p->takes_keys;
+        p->takes_keys = p->vt->on_alt || (tcgetattr(p->fd, &tio) == 0 && !(tio.c_lflag & ICANON));
+        if (p->takes_keys && !before)
+            name_job(p, true);
     }
     return false;
 }
