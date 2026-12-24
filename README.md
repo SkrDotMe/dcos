@@ -155,6 +155,13 @@ the files brings it in the place of the program, which goes on running; `Tab`, i
 or a click on its tab brings the program back. Of two programs, the lower one stays. With
 `follow = no` the preview comes only with `0`, `Ctrl+Space` `0` or a click on its tab.
 
+### The dc programs
+
+The dc programs are told apart from others by their names: they have the accent colors of
+the theme, also in a shell (`shell: dctop`). A gleam goes over them when you choose a tab,
+and then every 10 seconds; it rests when you have not touched anything for a minute.
+`shine = no` leaves the names plain.
+
 ### All at a glance
 
 `w` in the files, or `Ctrl+Space` `w`, shows a part of every program, and it goes on
@@ -279,6 +286,7 @@ load = yes            # no hides the load of the machine
 song = yes            # no hides the song that dcamp plays
 git = yes             # no leaves git alone
 follow = yes          # no keeps the program there when you move in the files
+shine = yes           # no leaves the names of the dc programs plain
 dim = yes             # no draws the sides without the keys as bright as the other
 quiet = 10            # seconds of silence before a tab says so, 0 never
 saver = 0             # minutes without a key before dcsaver starts, 0 never

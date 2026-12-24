@@ -13,6 +13,7 @@ typedef struct {
     char files[768];    /* extensions, and "text" for any text file */
     char about[96];
     bool dc;            /* of the dc family, not one of the user's own */
+    bool ours;          /* a dc program, also when the user has given it options */
     char path[PATH_SIZE]; /* "" if it is not installed */
     char version[32];   /* "" if it does not tell */
     AppChange change;

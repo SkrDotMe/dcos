@@ -646,6 +646,70 @@ def test_glance_with_few_colors(t):
         t.tmux("kill-server")
 
 
+def test_dc_programs_shine(t):
+    def colors(name):
+        """Of every letter of a name on the row of the tabs."""
+        row, now, text, out = t.screen("-e").split("\n")[0], "", "", []
+        for m in re.finditer(r"\x1b\[([\d;]*)m|([^\x1b])", row):
+            if m[1] is not None:
+                c = re.search(r"38;2;(\d+;\d+;\d+)", m[1])
+                now = c[1] if c else now
+            else:
+                text += m[2]
+                out.append(now)
+        i = text.index(name)
+        return out[i:i + len(name)]
+    t.file(".config/dcos/apps", "[dctop]\ncommand = dctop $NOTHING\n[dcxyz]\ncommand = sleep 60\n", t.home)
+    t.start("--colors 24bit --theme midnight")
+    t.type("a")
+    t.see("Type to search")
+    t.type("dcxyz")
+    t.keys("Enter")
+    t.see("1 dcxyz")
+    time.sleep(0.2)
+    assert len(set(colors("dcxyz"))) == 1   # only a name like ours
+    t.keys("C-Space", "x")
+    t.see("Close dcxyz?")
+    t.type("y")
+    t.gone("dcxyz")
+    t.type("a")
+    t.see("Type to search")
+    t.type("dctop")
+    t.keys("Enter")
+    t.see("dctop <")
+    t.keys("C-Space", "$")
+    t.see("2 shell")
+    seen = set()
+    for i in range(20):
+        seen.add(tuple(colors("dctop")))
+        time.sleep(0.04)
+    assert len(seen) > 3, seen          # it moves
+    time.sleep(0.6)
+    rest = colors("dctop")
+    assert len(set(rest)) == 5 and len(set(colors("shell"))) == 1, rest
+    time.sleep(0.3)
+    assert colors("dctop") == rest      # and stops
+    t.see("\u2502$")
+    t.type("dctop")
+    t.keys("Enter")
+    t.see("2 shell: dctop")
+    row = t.screen("-e").split("\n")[0].split("shell: ")[1]
+    assert len(set(re.findall(r"38;2;(\d+;\d+;\d+)", row.split("p")[0]))) > 2, row
+    t.keys("C-Space", "d")
+    t.see("code 0 done")
+    t.close_sessions()
+    t.tmux("kill-server")
+    settings(t, "shine = no\n")
+    t.start("--colors 24bit --theme midnight", boot=False)
+    t.see("programs ready")
+    t.type("a")
+    t.see("Type to search")
+    t.type("dctop")
+    t.keys("Enter")
+    t.see("dctop <>")
+    assert len(set(colors("dctop"))) == 1
+
+
 def test_dimming(t):
     def color(text):
         line = next(l for l in t.screen("-e").split("\n") if text in l)

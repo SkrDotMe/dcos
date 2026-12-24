@@ -372,6 +372,10 @@ bool apps_load(void)
     open_dirs();
     for (int i = 0; i < napps; i++) {
         locate(&apps[i]);
+        size_t n = strcspn(apps[i].command, " \t");
+        const char *slash = memrchr(apps[i].command, '/', n), *word = slash ? slash + 1 : apps[i].command;
+        n -= (size_t)(word - apps[i].command);
+        apps[i].ours = apps[i].dc && n == strlen(apps[i].name) && strncmp(word, apps[i].name, n) == 0;
         /* With another command it is not our program, so it is not asked. */
         if (strcmp(apps[i].command, apps[i].name) != 0)
             apps[i].dc = false;

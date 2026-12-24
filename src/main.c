@@ -32,7 +32,7 @@
 #include "syntax.h"
 #include "term.h"
 
-#define VERSION "0.7.1"
+#define VERSION "0.8.0"
 
 static const char usage[] =
     "dcos " VERSION " - files and the dc programs side by side in a Linux terminal\n\n"
@@ -75,6 +75,7 @@ static int upper = 60;     /* height of the upper one, per cent */
 static Pane *saver;        /* dcsaver over everything, or NULL */
 static int saver_after;    /* minutes without a key, or 0 */
 static uint64_t touched;   /* the last key */
+static uint64_t gleam_at;  /* when a gleam began to go over the names of dc programs */
 static int prefix_key = ' ', prefix_mods = MOD_CTRL;
 static char prefix_name[24] = "Ctrl+Space";
 static Mode mode, asked_in; /* asked_in: the one a question goes back to */
@@ -85,7 +86,7 @@ static bool message_bad;
 
 static bool show_load = true;
 static Load load = {-1, -1};
-static bool show_song = true, show_git = true, dimmed = true, ascii_only;
+static bool show_song = true, show_git = true, dimmed = true, shiny = true, ascii_only;
 static int quiet_after = 10; /* seconds; 0: silence is not told */
 
 static int theme_no, color_bits;
@@ -310,6 +311,8 @@ static void show_pane(int i)
         slot[0] = p;
     else if (p != slot[0] && p != slot[1])
         slot[old == slot[1]] = p;
+    if (p != old || viewing)
+        gleam_at = now_ms();
     cur = i;
     p->changed = true;
     focus(true);
@@ -605,6 +608,44 @@ static int turn_wait(uint64_t t)
         least = least < 0 ? ms : imin(least, ms);
     }
     return least;
+}
+
+/* The names of the dc programs are in the colors of the theme, and a gleam goes over
+ * them when a program is chosen and then every 10 seconds. It rests when nobody has
+ * touched anything for a minute. */
+enum { GLEAM = 900, GLEAM_STEP = 60, GLEAM_EVERY = 10000 };
+
+static bool dc_named(const char *name)
+{
+    const App *a = app_named(name);
+    return a && a->ours;
+}
+
+/* A dc program of its own, or one that is used in a shell. */
+static bool dc_job(const Pane *p) { return p->job && p->takes_keys && !p->told && dc_named(p->job_name); }
+static bool shines(const Pane *p) { return !p->note && !p->told && (dc_named(p->name) || dc_job(p)); }
+
+/* Milliseconds until the gleam moves, or -1. */
+static int gleam_wait(uint64_t t)
+{
+    bool any = false;
+    if (!shiny || color_bits < 8 || !term_attached() || saver || t - touched > 60000
+        || (alone() && !in_program && mode != M_GLANCE))
+        return -1;
+    for (int i = 0; i < npanes; i++)
+        any |= shines(panes[i]);
+    if (!any)
+        return -1;
+    if (t >= gleam_at + GLEAM_EVERY)
+        gleam_at = t;
+    return t < gleam_at + GLEAM + GLEAM_STEP ? GLEAM_STEP : (int)(gleam_at + GLEAM_EVERY - t);
+}
+
+/* Where it is on a name of w columns, or -1. */
+static double gleam_place(int w)
+{
+    uint64_t age = now_ms() - gleam_at;
+    return shiny && age < GLEAM ? (double)age / GLEAM * (w + 3) : -1;
 }
 
 /* ---- the screensaver --------------------------------------------------- */
@@ -1151,6 +1192,11 @@ static int draw_name(int x, int y, int w, const Pane *p, Style st, int bg, bool 
     if (w <= 0)
         return all;
     scr_text(x, y, w, st, name);
+    if (shiny && shines(p)) {
+        int from = dc_named(p->name) ? 3 : n - scr_width(p->job_name);
+        int to = dc_named(p->name) && p->job && p->takes_keys ? 3 + scr_width(p->name) : n;
+        scr_shine(x + from, y, imin(to, w) - from, bg == DK_SEL_BG, gleam_place(to - from));
+    }
     /* The colors of states have not been chosen for the selected row. */
     scr_text(x + n, y, w - n, bg == DK_SEL_BG ? st : scr_style(role, bg, p->note || p->told ? VA_BOLD : 0), state);
     if (crossed) {
@@ -3287,6 +3333,8 @@ int main(int argc, char **argv)
         show_git = strcasecmp(value, "no") != 0;
     if (dk_get(own_config, "follow", value, sizeof value))
         follow = strcasecmp(value, "no") != 0;
+    if (dk_get(own_config, "shine", value, sizeof value))
+        shiny = strcasecmp(value, "no") != 0;
     if (dk_get(own_config, "dim", value, sizeof value))
         dimmed = strcasecmp(value, "no") != 0;
     if (dk_get(own_config, "quiet", value, sizeof value))
@@ -3433,7 +3481,9 @@ int main(int argc, char **argv)
             dirty = true;
             turn_at = 0;
         }
-        int turn = turn_wait(t);
+        int turn = turn_wait(t), gleam = gleam_wait(t);
+        if (gleam >= 0 && (turn < 0 || gleam < turn))
+            turn = gleam;
         if (turn < 0)
             turn_at = 0;
         else if (!turn_at || t + (uint64_t)turn < turn_at)

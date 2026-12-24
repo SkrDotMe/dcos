@@ -215,6 +215,25 @@ void scr_dim(int x, int y, int w, int h)
         }
 }
 
+void scr_shine(int x, int y, int w, bool selected, double at)
+{
+    for (int i = 0; i < w; i++) {
+        if (x + i < 0 || x + i >= W || y < 0 || y >= H)
+            continue;
+        VCell *c = &now[y * W + x + i];
+        if (depth < 8) { /* no shades: one color, where it can be read */
+            if (!selected)
+                c->fg = role(DK_ACCENT);
+            continue;
+        }
+        uint32_t own = rgb(c->fg, false), hue = dk_mix(theme->c[DK_ACCENT], theme->c[DK_ACCENT2], w > 1 ? (double)i / (w - 1) : 0);
+        double far = at < 0 ? 9 : i + 1 > at ? i + 1 - at : at - i - 1, light = far < 2 ? 1 - far / 2 : 0;
+        /* On the selected row the letters are bright, so there the gleam has more color. */
+        c->fg = selected ? dk_mix(own, hue, 0.5 + 0.4 * light)
+                         : dk_mix(dk_mix(own, hue, 0.65), theme->c[DK_BRIGHT], 0.85 * light);
+    }
+}
+
 void scr_cursor(int x, int y, bool on)
 {
     cur_x = x;
