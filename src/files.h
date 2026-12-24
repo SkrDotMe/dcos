@@ -8,11 +8,13 @@
 #include "util.h"
 
 typedef struct {
-    char *name;
+    char *name;      /* from the folder of the list: of a tree also "src/main.c" */
     uint64_t size;
     time_t mtime;
     mode_t mode;     /* of the target, when it is a link that works */
     bool dir, link, broken, marked;
+    bool opened;     /* a folder whose files are in the list */
+    int parent, depth; /* the folder it is in, as an index of all, or -1 */
 } Entry;
 
 typedef enum { SORT_NAME, SORT_SIZE, SORT_TIME, SORT_KIND, SORTS } Sort;
@@ -27,6 +29,8 @@ typedef struct {
     bool hidden;     /* names that begin with a dot are shown */
     Sort sort;
     char filter[128];
+    char **open;     /* the folders that are opened in place, as whole paths */
+    int nopen;
 } Files;
 
 /* Reads a folder. If that fails, the old list stays and errno tells why. The
@@ -36,6 +40,10 @@ void files_arrange(Files *f); /* after a change of sort, hidden or filter */
 Entry *files_at(const Files *f, int row); /* NULL outside the list */
 Entry *files_current(const Files *f);
 bool files_select(Files *f, const char *name);
+/* Opens a folder in its place, or closes it. */
+bool files_fold(Files *f, const Entry *e, bool open);
+/* Is it in a marked folder? What is done to that is done to it too. */
+bool files_marked_above(const Files *f, const Entry *e);
 void files_move(Files *f, int by);
 void files_scroll(Files *f, int rows); /* keeps the cursor in the window */
 int files_marked(const Files *f);

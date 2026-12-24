@@ -570,6 +570,229 @@ def test_view_that_does_not_follow(t):
     t.see("first words")
 
 
+def test_tree(t):
+    t.file("src/core/deep.c", "int deep;\n")
+    t.file("src/main.c", "int main;\n")
+    t.file("top.txt", "top\n")
+    t.start()
+    t.see("\u25b8 src/")
+    t.keys("Right")
+    t.see("\u25be src/")
+    t.see("\u2502 \u25b8 core/")
+    t.see("\u2502   main.c")
+    t.see("1 of 4")
+    t.keys("Right")                     # to the first one in it
+    t.see("2 of 4")
+    t.keys("Right")
+    t.see("\u2502 \u2502   deep.c")
+    t.keys("Down")
+    t.see("int deep;")
+    t.keys("Left")                      # to its folder
+    t.see("2 of 5")
+    t.keys("Left")                      # and that is closed
+    t.gone("\u2502 \u2502   deep.c")
+    t.keys("Down")
+    t.see("int main;")
+    t.type("R")                         # what is done happens in that folder
+    t.see("New name: main.c")
+    t.keys("C-u")
+    t.type("start.c")
+    t.keys("Enter")
+    t.see("\u2502   start.c")
+    t.see("3 of 4")
+    assert os.path.exists(t.dir + "/src/start.c")
+    t.type("n")
+    t.see("New folder in src:")
+    t.type("new")
+    t.keys("Enter")
+    t.see("\u2502 \u25b8 new/")
+    t.keys("End")
+    t.see("top.txt")
+    t.type("c")
+    t.see("1 item to copy")
+    t.keys("Home")
+    t.type("v")                         # an opened folder: into it
+    t.see("\u2502   top.txt")
+    assert t.read("src/top.txt") == "top\n"
+    t.file("src/late.txt")              # a change from elsewhere is seen too
+    t.see("\u2502   late.txt")
+    t.type("/")
+    t.see("Filter:")
+    t.type("late")
+    t.see("late.txt")
+    t.gone("start.c")
+    t.see("\u25be src/")
+    t.keys("Escape")
+    t.see("start.c")
+    t.keys("Home")
+    t.type(" ")                         # the folder and all in it: only once
+    t.type(" ")
+    t.see("2 marked")
+    t.type("d")
+    t.gone("src/")
+    assert t.names() == ["top.txt"]
+    t.type("u")
+    t.see("src/")
+    assert "start.c" in os.listdir(t.dir + "/src")
+
+
+def test_tree_of_a_large_folder(t):
+    for i in range(3000):
+        t.file(f"many/{i:04}")
+    t.file("many/sub/x")
+    t.start()
+    t.keys("Right")
+    t.see("1 of 3002")
+    t.keys("Right", "Right")
+    t.see("2 of 3003")
+    t.keys("End")
+    t.see("\u2502   2999")
+
+
+def test_tree_with_the_mouse(t):
+    t.file("src/main.c", "int main;\n")
+    t.file("other.txt")
+    t.start()
+    x, y = at(t, "\u25b8 src/")
+    click(t, x, y)
+    t.see("\u2502   main.c")
+    t.keys("Enter")                     # goes into the folder
+    t.see("~/work/src")
+    t.gone("other.txt")
+    t.keys("BSpace")
+    t.see("other.txt")
+    t.see("\u2502   main.c")            # which stays open
+    click(t, *at(t, "\u25be src/"))
+    t.gone("\u2502   main.c")
+
+
+def test_changes_in_the_preview(t):
+    lines = [f"int line{i};" for i in range(1, 81)]
+    t.file("src/a.c", "\n".join(lines) + "\n")
+    t.file("same.txt", "same\n")
+    git(t, "init", "-q", "-b", "main")
+    git(t, "add", ".")
+    git(t, "commit", "-qm", "x")
+    lines[39] = "int changed;"
+    del lines[59]
+    t.file("src/a.c", "\n".join(lines) + "\n")
+    t.file("src/new.txt", "fresh\n")
+    t.start()
+    t.see("src/")
+    t.keys("Right")
+    t.wait(lambda: re.search(r"a\.c +M", t.screen()), "no mark in the tree")
+    t.wait(lambda: re.search(r"new\.txt +\?", t.screen()), "no mark of a new file")
+    t.keys("Down")
+    t.see("40 - int line40;")
+    t.see("40 + int changed;")
+    t.see("60 - int line60;")
+    t.see("a.c  changes")
+    assert "line20;" not in t.screen()
+    t.type("m")
+    t.see("int line20;")
+    t.gone("- int line40;")
+    t.type("m")
+    t.see("40 - int line40;")
+    git(t, "commit", "-qam", "y")       # there are none any more
+    t.type("r")
+    t.see("int line20;")
+    t.gone("- int line40;")
+
+
+def test_scrolling_the_preview(t):
+    t.file("a.txt", "".join(f"line {i}\n" for i in range(1, 20001)))
+    t.file("b.txt", "short\n")
+    t.start()
+    t.see("line 27")
+    t.type("J")
+    t.see("line 40")
+    t.gone("line 9 ")
+    t.keys("S-PPage")
+    t.see("line 27")
+    t.type("\x1b[<65;80;9M")            # the wheel over it
+    t.see("line 31")
+    for i in range(4):                  # it is read further
+        t.keys("S-End")
+        time.sleep(0.1)
+    t.see("line 20000")
+    t.see("a.txt  100%")
+    t.keys("Down")
+    t.see("short")
+    assert "%" not in tab_row(t)
+    t.keys("Up")
+    t.see("line 27")
+
+
+def test_packages_in_the_preview(t):
+    import tarfile, zipfile, io
+    with zipfile.ZipFile(t.dir + "/a.zip", "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("docs/", "")
+        z.writestr("docs/plan.md", "x" * 5000)
+        z.writestr("k\u00e4y.txt", "y")
+        z.comment = b"a comment PK"
+    for name, how in (("b.tar", "w"), ("c: d.tar.gz", "w:gz")):
+        with tarfile.open(f"{t.dir}/{name}", how) as z:
+            for n in ("src/main.c", "two words.txt"):
+                i = tarfile.TarInfo(n)
+                i.size = 3000
+                z.addfile(i, io.BytesIO(b"z" * 3000))
+    t.file("d.tar.gz", "this is not one")
+    t.file("e.zip", "PK\3\4 broken \0")
+    t.start()
+    t.see("2 files, 4.9 K")
+    t.see("4.9 K  docs/plan.md")
+    t.see("k\u00e4y.txt")
+    for name in ("b.tar", "c: d.tar.gz"):
+        t.keys("Down")
+        t.wait(lambda: tab_row(t).endswith(name), "wrong file")
+        t.see("2 files, 5.9 K")
+        t.see("2.9 K  src/main.c")
+        t.see("  two words.txt")
+    t.keys("Down")
+    t.see("tar cannot read it")
+    t.keys("Down")
+    t.see("Mode ")
+
+
+def test_files_follow_the_shell(t):
+    os.makedirs(t.dir + "/in/it's here")
+    t.file("in/x.txt")
+    t.start()
+    t.type("$")
+    t.see("\u2502$")
+    t.type("cd in")
+    t.keys("Enter")
+    t.see("~/work/in")
+    t.see("x.txt")
+    t.type("cd ..")
+    t.keys("Enter")
+    t.gone("x.txt")
+    t.keys("C-Space", "Tab")
+    t.see("Enter open")
+    t.keys("Right", "Down")
+    t.see("it's here")
+    t.keys("Right")                     # open, so it is the folder of the cursor
+    t.type("g")
+    t.see("cd -- ")
+    t.see("~/work/in/it's here")
+    t.type("pwd")
+    t.keys("Enter")
+    t.wait(lambda: re.search(r"\u2502/\S+/work/in/it's here", t.screen()), "the shell is elsewhere")
+    t.type("cd ../..")
+    t.keys("Enter")
+    t.see("x.txt")
+    t.keys("C-Space", ":")
+    t.type("follow cd")
+    t.keys("Enter")
+    t.see("The files stay where they are")
+    t.type("cd /usr")
+    t.keys("Enter")
+    time.sleep(0.8)
+    assert "~/work" in tab_row(t)
+    with open(t.home + "/.config/dcos/config") as f:
+        assert "follow_shell = no" in f.read()
+
+
 def test_glance(t):
     t.program("dcmon", "#!/bin/sh\n[ \"$1\" ] && exit\nwhile :; do i=$((i+1)); echo tick $i; sleep 0.2; done\n")
     t.start()
@@ -805,8 +1028,8 @@ def test_git(t):
     t.start()
     t.see("trunk")
     def mark(name):
-        line = next(l for l in t.screen().split("\n") if l.startswith(" " + name))
-        return re.sub(r"^ " + re.escape(name) + r"[/ ]*", "", line.split("\u2502")[0])[:1]
+        line = next(l for l in t.screen().split("\n") if re.match(r" [ \u25b8] " + re.escape(name), l))
+        return re.sub(r"^ . " + re.escape(name) + r"[/ ]*", "", line.split("\u2502")[0])[:1]
     for name, want in (("changed", "M"), ("staged", "M"), ("added", "A"), ("new name", "A"), ("sub", "M"),
                        ("unknown", "?"), ("newdir", "?")):
         t.wait(lambda: mark(name) == want, f"{name}: {mark(name)}, not {want}")
@@ -829,9 +1052,15 @@ def test_git_does_not_run_what_the_repository_says(t):
     t.file("a", "a")
     git(t, "init", "-b", "trunk")
     t.program("evil", f"#!/bin/sh\ntouch {t.home}/ran\n")
-    git(t, "config", "core.fsmonitor", t.bin + "/evil")
+    git(t, "add", "a")
+    git(t, "commit", "-qm", "x")
+    t.file("a", "words\n")
+    t.file(".gitattributes", "a diff=bad\n")
+    for key in ("core.fsmonitor", "diff.external", "diff.bad.textconv", "diff.bad.command", "core.pager"):
+        git(t, "config", key, t.bin + "/evil")
     t.start()
     t.see("trunk")
+    t.see("1 + words")
     assert not os.path.exists(t.home + "/ran")
 
 

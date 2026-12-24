@@ -16,8 +16,11 @@ right, in one Linux terminal. Written in plain C with nothing but libc.
   went well, and coming back shows what was going on while you were away.
 - **Layouts:** `dcos @work` opens a folder with its programs.
 - **A preview in colors** of the file or folder under the cursor, for the same languages
-  as in dcedit. It is always there as tab 0.
-- **Git** marks in the list of files, and the branch above it.
+  as in dcedit. It is always there as tab 0. It shows what is in zip and tar packages too.
+- **Folders open in their place**, as a tree, and the list of files goes along when you
+  use `cd` in the shell.
+- **Git** marks in the list of files, the branch above it, and the changed lines of a
+  file in the preview.
 - **One search for everything:** `:` finds actions, programs, open tabs and the files
   in this folder and below it.
 - **The load of the machine** on the last line, whatever program is open.
@@ -42,6 +45,10 @@ opens in `$VISUAL`, `$EDITOR` or the editor that is found.
 The file under the cursor is shown on the right, in the colors of dcedit.
 
 ![A C file in the preview, with its words, strings and comments in colors](screenshots/preview.png)
+
+What has changed in a file since the last commit. The folder `src` is open in its place.
+
+![The changed lines of a C file, the old one red and the new one green](screenshots/changes.png)
 
 All programs at a glance. A command has run in the shell for 7 seconds.
 
@@ -99,8 +106,10 @@ dcos --list       # which programs there are
 
 | Key | Action |
 |---|---|
-| `Enter`, `→` | open the folder, or the file in its program |
-| `Backspace`, `←` | the folder above; `~` goes home |
+| `Enter` | go into the folder, or open the file in its program |
+| `Backspace` | the folder above; `~` goes home |
+| `→` | open the folder in its place, and then go to the first file in it |
+| `←` | close the folder, or go to the one the file is in |
 | `Space`, `*`, `Esc` | mark, turn the marks around, clear them |
 | `c` `x` `v` | copy, cut, paste into this folder |
 | `d` | move to the trash |
@@ -111,13 +120,33 @@ dcos --list       # which programs there are
 | `b` | bookmark this folder, or take the bookmark away |
 | `:`, `Ctrl+P` | find an action, a folder, a layout, a program or a file |
 | `$` | a shell in this folder |
+| `g` | take the shell to this folder |
 | `a`, `t`, `?`, `q` | programs, theme, help, quit |
 | `0` | the preview, in the place of the program |
+| `J` `K` | scroll the preview; also `Shift` with `↑` `↓` `PgUp` `PgDn` `Home` `End` |
+| `m` | in the preview: what has changed, or the whole file |
 | `w` | all programs at a glance |
 | `Tab` | to the program |
 
 What is done to files is done to the marked ones, or else to the one under the
 cursor.
+
+### Folders in their place
+
+`→` or a click on `▸` opens a folder below its name, and `←` or a click on `▾` closes it.
+"This folder" is then the one the cursor is in: `n` makes a new folder there, `v` pastes
+there and `g` takes the shell there. On an opened folder it is that folder itself. The filter
+finds files in the opened folders too. Folders stay open when you go elsewhere and
+come back.
+
+### The files and the shell
+
+When you use `cd` in a shell, the files go to the same folder. They stay where they are if
+some are marked, or if the shell is not the program in use. `follow_shell = no` turns this
+off, and so does `:` "Files follow cd in the shell, or not".
+
+The other way round, `g` takes a shell that waits for a command to the folder of the
+cursor, or starts one if there is none. What was typed there and not entered is wiped.
 
 ### In a program
 
@@ -154,6 +183,16 @@ Tab `0 view` shows the file or folder under the cursor, and cannot be closed. Mo
 the files brings it in the place of the program, which goes on running; `Tab`, its number
 or a click on its tab brings the program back. Of two programs, the lower one stays. With
 `follow = no` the preview comes only with `0`, `Ctrl+Space` `0` or a click on its tab.
+
+The wheel of the mouse scrolls it, and so do `J` and `K`; the right end of the line tells how
+far it is. At most the first 4 MB of a file are read.
+
+Of a file that git marks with `M`, the lines changed since the last commit are shown, with
+three lines around them. `m` changes to the whole file and back.
+
+Of a zip or tar package the files in it are listed, and nothing is unpacked. Many other
+files are zips inside, such as jar, docx and epub. tar packages are read with `tar`, which
+needs `gzip`, `xz` or `zstd` for the packed ones.
 
 ### The dc programs
 
@@ -286,6 +325,7 @@ load = yes            # no hides the load of the machine
 song = yes            # no hides the song that dcamp plays
 git = yes             # no leaves git alone
 follow = yes          # no keeps the program there when you move in the files
+follow_shell = yes    # no keeps the files where they are when you use cd in a shell
 shine = yes           # no leaves the names of the dc programs plain
 dim = yes             # no draws the sides without the keys as bright as the other
 quiet = 10            # seconds of silence before a tab says so, 0 never
@@ -346,6 +386,9 @@ as its last argument.
 | `src/files.c` | the list of files |
 | `src/find.c` | the files below a folder, and matching |
 | `src/git.c` | what git says about the files |
+| `src/preview.c` | the file or folder under the cursor |
+| `src/archive.c` | the names in zip and tar packages |
+| `src/reader.c` | what git and tar say to the preview, read in the background |
 | `src/load.c` | the load of the machine |
 | `src/song.c` | what dcamp plays |
 | `src/syntax.c` | colors for the preview, from dcedit |

@@ -34,6 +34,9 @@ void scr_vline(int x, int y, int h, Style s);
 void scr_cell(int x, int y, const VCell *c);
 /* Moves what has been drawn towards the background. */
 void scr_dim(int x, int y, int w, int h);
+/* Moves the background towards a color. */
+void scr_tint(int x, int y, int w, int to);
+bool scr_plain(void); /* there are no colors */
 /* Gives text that has been drawn the accent colors of the theme, from one to the
  * other. at: the column under a gleam that moves over it, or a negative number. */
 void scr_shine(int x, int y, int w, bool selected, double at);

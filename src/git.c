@@ -15,10 +15,12 @@
 
 enum { ANSWER_MAX = 16 << 20 };
 
-typedef struct { char *name; char mark; bool staged; } Mark;
+/* whole: a folder that is unknown to git with everything in it */
+typedef struct { char *name; char mark; bool staged, whole; } Mark;
 
 static Mark *marks;
 static int nmarks;
+static uint32_t state;
 static char branch[160], about[PATH_SIZE]; /* the folder of the answer */
 
 static int fd = -1;             /* a question on its way */
@@ -67,33 +69,40 @@ void git_forget(void)
 
 static int rank(char m) { return m == 'U' ? 4 : m == 'M' ? 3 : m == 'A' ? 2 : 1; }
 
+/* The mark of a file, and of the folders on the way to it. */
 static void add(const char *path, char mark, bool staged)
 {
-    size_t n = strlen(inside);
-    if (strncmp(path, inside, n) != 0)
+    enum { DEEP = 64 };
+    static int last[DEEP]; /* the marks of the path before this one, one for each folder */
+    size_t skip = strlen(inside);
+    if (strncmp(path, inside, skip) != 0)
         return; /* a folder that is unknown as a whole, and we are in it */
-    path += n;
-    n = strcspn(path, "/");
-    if (!n)
-        return;
-    bool below = path[n] && path[n + 1];
-    if (below && mark == 'A')
-        mark = 'M'; /* the folder is not new */
-    /* git lists the files of a folder one after another. */
-    Mark *m = nmarks && strlen(marks[nmarks - 1].name) == n && !strncmp(marks[nmarks - 1].name, path, n)
-                  ? &marks[nmarks - 1] : NULL;
-    if (m) {
-        m->staged &= staged;
-        if (rank(mark) > rank(m->mark))
-            m->mark = mark;
-        return;
+    path += skip;
+    for (size_t n = 0, deep = 0; path[n] && deep < DEEP; deep++) {
+        n += deep ? 1 : 0;
+        n += strcspn(path + n, "/");
+        if (!n)
+            return;
+        bool below = path[n] && path[n + 1];
+        char its = below && mark == 'A' ? 'M' : mark; /* that folder is not new */
+        /* git lists the files of a folder one after another. */
+        Mark *m = nmarks && last[deep] < nmarks ? &marks[last[deep]] : NULL;
+        if (m && strlen(m->name) == n && !strncmp(m->name, path, n)) {
+            m->staged &= staged;
+            if (rank(its) > rank(m->mark))
+                m->mark = its;
+        } else {
+            if (nmarks % 64 == 0)
+                marks = xrealloc(marks, (size_t)(nmarks + 64) * sizeof *marks);
+            char *name = xmalloc(n + 1);
+            memcpy(name, path, n);
+            name[n] = 0;
+            last[deep] = nmarks;
+            marks[nmarks++] = (Mark){name, its, staged, !below && path[n] == '/'};
+        }
+        if (!below)
+            return;
     }
-    if (nmarks % 64 == 0)
-        marks = xrealloc(marks, (size_t)(nmarks + 64) * sizeof *marks);
-    char *name = xmalloc(n + 1);
-    memcpy(name, path, n);
-    name[n] = 0;
-    marks[nmarks++] = (Mark){name, mark, staged};
 }
 
 static int by_name(const void *a, const void *b) { return strcmp(((const Mark *)a)->name, ((const Mark *)b)->name); }
@@ -111,6 +120,9 @@ static void read_answer(void)
     char head[120] = "";
     int ahead = 0, behind = 0;
     clear();
+    state = 2166136261u;
+    for (size_t i = 0; i < len; i++)
+        state = (state ^ (uint8_t)answer[i]) * 16777619u;
     for (size_t i = 0; i < len; i += strlen(answer + i) + 1) {
         const char *s = answer + i, *path = NULL;
         if (!strncmp(s, "# branch.head ", 14)) {
@@ -151,6 +163,7 @@ static void read_answer(void)
             if (rank(marks[i].mark) > rank(marks[k - 1].mark))
                 marks[k - 1].mark = marks[i].mark;
             marks[k - 1].staged &= marks[i].staged;
+            marks[k - 1].whole |= marks[i].whole;
             free(marks[i].name);
         } else {
             marks[k++] = marks[i];
@@ -261,12 +274,27 @@ void git_ask(const char *dir, void (*changed)(void))
     }
 }
 
-char git_mark(const char *name, bool *staged)
+static const Mark *find(const char *name)
 {
     Mark key = {.name = (char *)(uintptr_t)name};
-    const Mark *m = nmarks ? bsearch(&key, marks, (size_t)nmarks, sizeof *marks, by_name) : NULL;
+    return nmarks ? bsearch(&key, marks, (size_t)nmarks, sizeof *marks, by_name) : NULL;
+}
+
+char git_mark(const char *name, bool *staged)
+{
+    char up[PATH_SIZE], *s;
+    const Mark *m = find(name);
+    snprintf(up, sizeof up, "%s", name);
+    while (!m && (s = strrchr(up, '/'))) { /* git does not list what is in an unknown folder */
+        *s = 0;
+        m = find(up);
+        if (m && !m->whole)
+            m = NULL;
+    }
     *staged = m && m->staged;
     return m ? m->mark : 0;
 }
+
+uint32_t git_state(void) { return state; }
 
 const char *git_branch(void) { return branch; }

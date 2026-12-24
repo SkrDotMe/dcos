@@ -37,6 +37,10 @@ void pane_send(Pane *p, const char *s, size_t n)
     p->out = xrealloc(p->out, p->on + n);
     memcpy(p->out + p->on, s, n);
     p->on += n;
+    if (p->home && !p->job && s[n - 1] == '\r') { /* the command may be over before it is seen */
+        p->entered = true;
+        p->look_at = now_ms() + 300;
+    }
     pane_flush(p);
 }
 
@@ -281,6 +285,11 @@ bool pane_job_ended(Pane *p)
     return false;
 }
 
+bool pane_idle(const Pane *p)
+{
+    return p->fd >= 0 && p->home && !p->vt->on_alt && tcgetpgrp(p->fd) == p->home;
+}
+
 void pane_dir(const Pane *p, char *out, size_t size)
 {
     char path[64];
@@ -308,6 +317,7 @@ void pane_close(Pane *p)
     free(p->out);
     free(p->file);
     free(p->dir);
+    free(p->was_in);
     free(p);
 }
 

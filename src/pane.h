@@ -25,8 +25,10 @@ typedef struct {
     uint64_t seen;   /* vt->pushed when it was drawn */
     bool changed;    /* since it was drawn */
     Note note;
+    char *was_in;    /* the folder of a shell when it was looked at */
     uint64_t wrote, writing_since; /* when it wrote the last time, and without a long pause */
     uint64_t look_at;              /* when to see which command has the terminal */
+    bool entered;                  /* a line has been given to it, and it was not looked at yet */
     pid_t home, job;               /* the shell itself, and its command or 0 */
     uint64_t job_since;
     char job_name[32];
@@ -49,6 +51,8 @@ void pane_close(Pane *p);
 /* Follows what a shell runs. True when a command has ended: job_name tells which
  * one, job_took how long it took and job_status its exit code. */
 bool pane_job_ended(Pane *p);
+/* Is it a shell that waits for a command? */
+bool pane_idle(const Pane *p);
 /* The folder the program is in now. */
 void pane_dir(const Pane *p, char *out, size_t size);
 void panes_reap(void); /* waits for the programs of closed panes */

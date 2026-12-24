@@ -215,6 +215,16 @@ void scr_dim(int x, int y, int w, int h)
         }
 }
 
+bool scr_plain(void) { return depth == 0; }
+
+void scr_tint(int x, int y, int w, int to)
+{
+    for (int i = imax(x, 0); depth >= 8 && y >= 0 && y < H && i < imin(x + w, W); i++) {
+        VCell *c = &now[y * W + i];
+        c->bg = dk_mix(rgb(c->bg, true), theme->c[to], 0.16);
+    }
+}
+
 void scr_shine(int x, int y, int w, bool selected, double at)
 {
     for (int i = 0; i < w; i++) {

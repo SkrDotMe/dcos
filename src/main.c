@@ -26,13 +26,14 @@
 #include "load.h"
 #include "pane.h"
 #include "places.h"
+#include "preview.h"
+#include "reader.h"
 #include "screen.h"
 #include "session.h"
 #include "song.h"
-#include "syntax.h"
 #include "term.h"
 
-#define VERSION "0.8.0"
+#define VERSION "0.9.0"
 
 static const char usage[] =
     "dcos " VERSION " - files and the dc programs side by side in a Linux terminal\n\n"
@@ -63,6 +64,8 @@ static int npanes, cur;
 static bool in_program;    /* the keys go to the program */
 static bool viewing;       /* tab 0, the preview, is in the place of the (upper) program */
 static bool follow = true; /* moving in the files chooses it */
+static bool diffs = true; /* it shows what git says has changed, when something has */
+static bool follow_shell = true; /* cd in a shell takes the files there */
 static uint64_t hint_at;   /* when to show what can follow the prefix, or 0 */
 static bool zoom, prefixed, running = true, dirty = true;
 static int split = 40;     /* width of the files, per cent */
@@ -200,7 +203,7 @@ static void focus(bool program)
 
 /* ---- the folder -------------------------------------------------------- */
 
-static int notify_fd = -1, notify_dir = -1;
+static int notify_fd = -1;
 static bool stale;
 static uint64_t loaded_at;
 
@@ -208,19 +211,43 @@ static void notified(void *ctx)
 {
     char buf[8192] __attribute__((aligned(8)));
     (void)ctx;
-    while (read(notify_fd, buf, sizeof buf) > 0)
-        stale = true;
+    for (ssize_t n; (n = read(notify_fd, buf, sizeof buf)) > 0;)
+        for (ssize_t i = 0; i < n;) {
+            const struct inotify_event *e = (const void *)(buf + i);
+            stale |= e->mask != IN_IGNORED; /* that is the end of a watch of ours */
+            i += (ssize_t)(sizeof *e + e->len);
+        }
 }
 
+/* Watches the folder, and those that are opened in it. */
 static void watch_dir(void)
 {
+    enum { MOST = 200 };
+    static int had[MOST], nhad;
+    int now[MOST], n = 0;
+    char path[PATH_SIZE];
     if (notify_fd < 0)
         return;
-    if (notify_dir >= 0)
-        inotify_rm_watch(notify_fd, notify_dir);
-    notify_dir = inotify_add_watch(notify_fd, files.dir,
-                                   IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO | IN_CLOSE_WRITE | IN_ATTRIB
-                                       | IN_DELETE_SELF | IN_MOVE_SELF | IN_ONLYDIR);
+    for (int i = -1; i < files.n && n < MOST; i++) {
+        if (i >= 0 && !files.all[i].opened)
+            continue;
+        if (i >= 0 && !path_join(path, sizeof path, files.dir, files.all[i].name))
+            continue;
+        int w = inotify_add_watch(notify_fd, i < 0 ? files.dir : path,
+                                  IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO | IN_CLOSE_WRITE | IN_ATTRIB
+                                      | IN_DELETE_SELF | IN_MOVE_SELF | IN_ONLYDIR);
+        if (w >= 0)
+            now[n++] = w;
+    }
+    for (int i = 0; i < nhad; i++) {
+        bool still = false;
+        for (int k = 0; k < n; k++)
+            still |= now[k] == had[i];
+        if (!still)
+            inotify_rm_watch(notify_fd, had[i]);
+    }
+    memcpy(had, now, (size_t)n * sizeof *now);
+    nhad = n;
 }
 
 static void redraw(void) { dirty = true; }
@@ -270,6 +297,7 @@ static void reload(void)
     loaded_at = now_ms();
     dirty = true;
     if (files_load(&files, files.dir)) {
+        watch_dir();
         ask_git();
         return;
     }
@@ -296,6 +324,68 @@ static bool current_path(char *out, size_t size)
 {
     Entry *e = files_current(&files);
     return e && path_join(out, size, files.dir, e->name);
+}
+
+/* The folder where new files go: the one of the file under the cursor, or that
+ * folder itself if it is opened. */
+static void here(char *out, size_t size)
+{
+    Entry *e = files_current(&files);
+    snprintf(out, size, "%s", files.dir);
+    if (e && (e->opened || e->parent >= 0) && path_join(out, size, files.dir, e->name) && !e->opened)
+        parent(out);
+}
+
+/* Puts the cursor on a file by its whole path. */
+static void select_path(const char *path)
+{
+    size_t n = strcmp(files.dir, "/") ? strlen(files.dir) : 0;
+    if (strncmp(path, files.dir, n) == 0 && path[n] == '/')
+        files_select(&files, path + n + 1);
+}
+
+static void fold(bool open)
+{
+    Entry *e = files_current(&files);
+    if (e && !files_fold(&files, e, open))
+        complain("%s: %s", path_base(files.dir), strerror(errno));
+    watch_dir();
+    dirty = true;
+}
+
+/* Right: opens a folder in its place, and then goes into it. */
+static bool unfold(void)
+{
+    Entry *e = files_current(&files);
+    if (!e || !e->dir)
+        return false;
+    if (!e->opened) {
+        fold(true);
+        e = files_current(&files);
+        if (e && !e->opened)
+            complain("%s cannot be read", path_base(e->name));
+    } else {
+        Entry *first = files_at(&files, files.cur + 1);
+        if (first && first->parent == (int)(e - files.all))
+            files_move(&files, 1);
+    }
+    return true;
+}
+
+/* Left: closes the folder, or goes to the one that the file is in. */
+static bool fold_up(void)
+{
+    Entry *e = files_current(&files);
+    if (e && e->opened) {
+        fold(false);
+        return true;
+    }
+    if (!e || e->parent < 0)
+        return false;
+    char *name = xstrdup(files.all[e->parent].name);
+    files_select(&files, name);
+    free(name);
+    return true;
 }
 
 /* ---- programs ---------------------------------------------------------- */
@@ -512,6 +602,28 @@ static uint64_t quiet_at(const Pane *p)
     return p->wrote + ms;
 }
 
+/* When cd has been used in the shell that has the keys, the files go there too. */
+static void follow_cd(Pane *p)
+{
+    char dir[PATH_SIZE], from[PATH_SIZE];
+    struct stat a, b;
+    if (strcmp(p->name, "shell") != 0 || !p->pid)
+        return;
+    pane_dir(p, dir, sizeof dir);
+    bool moved = p->was_in && strcmp(p->was_in, dir) != 0;
+    if (moved || !p->was_in) {
+        free(p->was_in);
+        p->was_in = xstrdup(dir);
+    }
+    if (!moved || !follow_shell || p != pane() || viewing || (!in_program && mode != M_MAIN) || files_marked(&files)
+        || stat(dir, &a) != 0 || (stat(files.dir, &b) == 0 && a.st_dev == b.st_dev && a.st_ino == b.st_ino))
+        return;
+    snprintf(from, sizeof from, "%s", files.dir);
+    char *name = xstrdup(path_base(from));
+    go(dir, parent(from) && strcmp(from, dir) == 0 ? name : NULL); /* after cd .. on the one it came from */
+    free(name);
+}
+
 static void look_after_panes(void)
 {
     char took[32];
@@ -530,7 +642,14 @@ static void look_after_panes(void)
             if (!looked && p->note != NOTE_BELL)
                 tell(p, NOTE_BELL, "%s rang the bell", p->name);
         }
+        bool look = p->look_at && now_ms() >= p->look_at;
         bool keys = p->job && p->takes_keys, ended = pane_job_ended(p);
+        if (look && !p->job) {
+            stale |= p->entered && strcmp(p->name, "shell") == 0;
+            follow_cd(p);
+        }
+        if (look)
+            p->entered = false;
         dirty |= keys != (p->job && p->takes_keys);
         if (ended) {
             stale = dirty = true;
@@ -573,6 +692,7 @@ static void look_after_panes(void)
     }
     panes_reap();
     git_reap();
+    reader_reap();
 }
 
 /* Milliseconds until a program has to be looked at, or -1. */
@@ -791,7 +911,7 @@ static char **chosen(int *n)
     *n = 0;
     for (int i = 0; i < files.nv; i++) {
         Entry *e = files_at(&files, i);
-        if ((m ? e->marked : i == files.cur) && path_join(path, sizeof path, files.dir, e->name))
+        if ((m ? e->marked && !files_marked_above(&files, e) : i == files.cur) && path_join(path, sizeof path, files.dir, e->name))
             out[(*n)++] = xstrdup(path);
     }
     return out;
@@ -849,14 +969,16 @@ static void paste(void)
     }
     if (busy())
         return;
+    char to[PATH_SIZE];
+    here(to, sizeof to);
     if (cut) {
         char from[PATH_SIZE];
         snprintf(from, sizeof from, "%s", clip[0]);
-        if (parent(from) && strcmp(from, files.dir) == 0) {
+        if (parent(from) && strcmp(from, to) == 0) {
             say("They are in this folder already");
             return;
         }
-        start(J_MOVE, files.dir, clip, nclip);
+        start(J_MOVE, to, clip, nclip);
         free(clip);
         clip = NULL;
         nclip = 0;
@@ -864,7 +986,7 @@ static void paste(void)
         char **again = xcalloc((size_t)nclip, sizeof *again);
         for (int i = 0; i < nclip; i++)
             again[i] = xstrdup(clip[i]);
-        start(J_COPY, files.dir, again, nclip);
+        start(J_COPY, to, again, nclip);
         free(again);
     }
 }
@@ -897,133 +1019,6 @@ static void undo(void)
     }
 }
 
-/* ---- the preview ------------------------------------------------------- */
-
-static struct {
-    char path[PATH_SIZE];
-    uint64_t size;
-    time_t mtime;
-    struct { char *text; uint8_t *color; } *line; /* color: a role for every byte */
-    int n;
-} preview;
-
-/* A line whose bytes have the colors in roles, or all the same one if it is NULL. */
-static void preview_add(const char *s, size_t n, const uint8_t *roles, int role)
-{
-    char *out = xmalloc(n * 4 + 1);
-    uint8_t *color = xmalloc(n * 4 + 1);
-    size_t k = 0, col = 0;
-    for (size_t i = 0; i < n && col < 400; i++) {
-        size_t from = k;
-        if (s[i] == '\t') {
-            do
-                out[k++] = ' ';
-            while (++col % 4);
-        } else {
-            out[k++] = s[i];
-            col++;
-        }
-        memset(color + from, roles ? roles[i] : role, k - from);
-    }
-    out[k] = 0;
-    preview.line = xrealloc(preview.line, (size_t)(preview.n + 1) * sizeof *preview.line);
-    preview.line[preview.n].text = out;
-    preview.line[preview.n++].color = color;
-}
-
-static void preview_addf(int role, const char *f, ...) __attribute__((format(printf, 2, 3)));
-static void preview_addf(int role, const char *f, ...)
-{
-    char b[PATH_SIZE];
-    va_list ap;
-    va_start(ap, f);
-    vsnprintf(b, sizeof b, f, ap);
-    va_end(ap);
-    preview_add(b, strlen(b), NULL, role);
-}
-
-/* "Size      31 M", with the name of the thing in another color. */
-static void preview_fact(const char *what, const char *value)
-{
-    char b[200];
-    uint8_t roles[200];
-    int n = snprintf(b, sizeof b, "%-10s%.150s", what, value);
-    memset(roles, DK_TEXT, sizeof roles);
-    memset(roles, DK_DIM, 10);
-    preview_add(b, (size_t)n, roles, 0);
-}
-
-static int entry_color(const Entry *e)
-{
-    return e->broken ? DK_BAD : e->dir ? DK_ACCENT : e->link ? DK_S8 : S_ISREG(e->mode) && e->mode & 0111 ? DK_GOOD
-           : e->name[0] == '.' ? DK_DIM : DK_TEXT;
-}
-
-static void preview_load(void)
-{
-    char path[PATH_SIZE], size[16], when[40];
-    Entry *e = files_current(&files);
-    if (!e || !current_path(path, sizeof path))
-        path[0] = 0;
-    if (strcmp(path, preview.path) == 0 && (!e || (e->size == preview.size && e->mtime == preview.mtime)))
-        return;
-    for (int i = 0; i < preview.n; i++) {
-        free(preview.line[i].text);
-        free(preview.line[i].color);
-    }
-    preview.n = 0;
-    snprintf(preview.path, sizeof preview.path, "%s", path);
-    if (!path[0])
-        return;
-    preview.size = e->size;
-    preview.mtime = e->mtime;
-    if (e->dir) {
-        Files in = {.hidden = files.hidden};
-        if (!files_load(&in, path))
-            preview_addf(DK_BAD, "%s", strerror(errno));
-        else if (!in.nv)
-            preview_addf(DK_DIM, "(empty)");
-        for (int i = 0; i < imin(in.nv, 300); i++)
-            preview_addf(entry_color(files_at(&in, i)), "%s%s", files_at(&in, i)->name, files_at(&in, i)->dir ? "/" : "");
-        files_free(&in);
-        return;
-    }
-    int fd = S_ISREG(e->mode) && !e->broken ? open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC) : -1;
-    static char buf[65536];
-    ssize_t n = fd >= 0 ? read(fd, buf, sizeof buf) : -1;
-    if (fd >= 0)
-        close(fd);
-    if (n > 0 && !memchr(buf, 0, (size_t)n)) {
-        static uint8_t roles[sizeof buf];
-        const Lang *lang = syntax_of(path, buf, (size_t)n);
-        int state = 0;
-        for (ssize_t at = 0; at < n && preview.n < 300;) {
-            char *end = memchr(buf + at, '\n', (size_t)(n - at));
-            size_t len = end ? (size_t)(end - buf - at) : (size_t)(n - at);
-            size_t shown = len && buf[at + (ssize_t)len - 1] == '\r' ? len - 1 : len;
-            if (lang)
-                state = syntax_line(lang, buf + at, (int)shown, state, roles);
-            preview_add(buf + at, shown, lang ? roles : NULL, DK_TEXT);
-            at += (ssize_t)len + 1;
-        }
-        return;
-    }
-    App *a = e->broken ? NULL : app_for(path);
-    struct tm tm;
-    strftime(when, sizeof when, "%e %b %Y %H:%M", localtime_r(&e->mtime, &tm));
-    size_text(size, e->size);
-    preview_addf(entry_color(e), "%s", e->name);
-    preview_addf(DK_TEXT, " ");
-    preview_fact("Size", size);
-    preview_fact("Changed", when);
-    snprintf(when, sizeof when, "%03o", (unsigned)(e->mode & 0777));
-    preview_fact("Mode", when);
-    if (e->broken)
-        preview_addf(DK_BAD, "A link to something that is not there");
-    else if (a)
-        preview_fact("Opens in", a->name);
-}
-
 /* ---- drawing ----------------------------------------------------------- */
 
 typedef struct { const char *key, *text; } Hint;
@@ -1040,6 +1035,11 @@ static int draw_hints(int x, int y, int w, const Hint *h, int n)
     }
     return at - x;
 }
+
+/* Columns before a name: lines of the folders above it, and the sign of a folder. */
+static int indent(const Entry *e, int w) { return imin(2 * e->depth + 2, imax(w / 2, 2)); }
+
+static int name_width(int w) { return w - 3 - 7 - (w >= 48 ? 13 : 0); }
 
 static void draw_files(void)
 {
@@ -1065,7 +1065,7 @@ static void draw_files(void)
         scr_text(s.x + 2, 2, s.w - 3, scr_style(DK_DIM, DK_BG, 0),
                  files.filter[0] ? "Nothing matches" : files.n ? "Only hidden files. Press ." : "An empty folder");
     bool dates = s.w >= 48;
-    int name_w = s.w - 3 - 7 - (dates ? 13 : 0);
+    int name_w = name_width(s.w);
     time_t t = time(NULL);
     for (int i = 0; i < rows() && files.top + i < files.nv; i++) {
         int row = files.top + i, y = 1 + i;
@@ -1084,11 +1084,18 @@ static void draw_files(void)
                 m = name = scr_style(DK_WARN, bg, VA_BOLD);
             scr_text(s.x, y, 1, m, "*");
         }
-        int k = scr_text(s.x + 1, y, name_w, name, e->name);
-        if (scr_width(e->name) > name_w)
-            scr_text(s.x + name_w, y, 1, side, "~");
-        else if (k < name_w && (e->dir || e->link))
-            scr_text(s.x + 1 + k, y, 1, side, e->dir ? "/" : "@");
+        int in = indent(e, name_w), x = s.x + 1 + in, w = name_w - in;
+        for (int d = 0; d + 2 <= in; d += 2)
+            if (d / 2 < e->depth)
+                scr_text(s.x + 1 + d, y, 1, row == files.cur ? side : scr_style(DK_LINE, bg, 0), ascii_only ? "|" : "\u2502");
+        if (e->dir)
+            scr_text(x - 2, y, 1, side, ascii_only ? e->opened ? "-" : "+" : e->opened ? "\u25be" : "\u25b8");
+        const char *label = path_base(e->name);
+        int k = scr_text(x, y, w, name, label);
+        if (scr_width(label) > w)
+            scr_text(x + w - 1, y, 1, side, "~");
+        else if (k < w && (e->dir || e->link))
+            scr_text(x + k, y, 1, side, e->dir ? "/" : "@");
         bool staged;
         char mark[2] = {git_mark(e->name, &staged), 0};
         if (mark[0])
@@ -1109,27 +1116,17 @@ static void draw_files(void)
     }
 }
 
-static void draw_colored(int x, int y, int w, const char *text, const uint8_t *color)
-{
-    char part[1700];
-    for (size_t i = 0, n; text[i] && w > 0; i += n) {
-        for (n = 1; text[i + n] && color[i + n] == color[i] && n < sizeof part - 1; n++)
-            ;
-        memcpy(part, text + i, n);
-        part[n] = 0;
-        /* Without colors the words of the language are told apart by weight. */
-        int k = scr_text(x, y, w, scr_style(color[i], DK_BG, !color_bits && color[i] == DK_S3 ? VA_BOLD : 0), part);
-        x += k;
-        w -= k;
-    }
-}
-
 static void draw_preview(Span s, int high)
 {
+    char path[PATH_SIZE];
+    Entry *e = files_current(&files);
+    bool staged;
+    if (!e || !current_path(path, sizeof path))
+        path[0] = 0;
+    char mark = e && !e->dir ? git_mark(e->name, &staged) : 0;
     scr_fill(s.x, 0, s.w, 1, scr_style(DK_TEXT, DK_PANEL, 0));
-    preview_load();
-    for (int i = 0; i < imin(preview.n, high); i++)
-        draw_colored(s.x + 1, 1 + i, s.w - 1, preview.line[i].text, preview.line[i].color);
+    preview_load(path, e, files.hidden, diffs && (mark == 'M' || mark == 'U'), redraw);
+    preview_draw(s.x + 1, 1, s.w - 1, high);
 }
 
 static const char *cross(void) { return ascii_only ? "x" : "\u00d7"; }
@@ -1237,8 +1234,9 @@ static int tabs(Span s, int find_x, bool *on_cross)
         }
         x += w;
     }
-    if (find_x < 0 && shown && preview.path[0]) { /* at the right end, so that it is not like a tab */
-        const char *name = path_base(preview.path);
+    if (find_x < 0 && shown && files.nv) { /* at the right end, so that it is not like a tab */
+        char name[NAME_MAX + 40];
+        preview_title(name, sizeof name);
         int room = s.x + s.w - x - 3, w = imin(scr_width(name), room);
         if (room > 4)
             scr_text(s.x + s.w - 1 - w, 0, w, scr_style(DK_DIM, DK_PANEL, 0), name);
@@ -1409,6 +1407,7 @@ static const Hint help[] = {
     {"", "Files"},
     {"Enter", "open the folder, or the file in its program"},
     {"Backspace", "the folder above; ~ goes home"},
+    {"\u2192  \u2190", "open a folder in its place, close it"},
     {"Space", "mark; * turns the marks around, Esc clears them"},
     {"c  x  v", "copy, cut, paste into this folder"},
     {"d", "move to the trash; u undoes the last change"},
@@ -1416,11 +1415,14 @@ static const Hint help[] = {
     {"e  o", "edit as text, open with another program"},
     {"/  .  s", "filter, hidden files, order"},
     {"$", "a shell in this folder"},
+    {"g", "take the shell to this folder"},
     {"b", "bookmark this folder, or take the bookmark away"},
     {":", "find an action, a folder, a program or a file; Ctrl+P"},
     {"a  t  q", "programs, theme, quit"},
     {"w", "all programs at a glance"},
     {"0", "the preview, in the place of the program"},
+    {"J  K", "scroll the preview; Shift+PgDn, Shift+PgUp"},
+    {"m", "in the preview: what git says has changed, or the whole file"},
     {"Tab", "to the program"},
     {"", ""},
     {"", "PREFIX, and then"},
@@ -1464,7 +1466,7 @@ static void draw_help(void)
 typedef enum { P_TAB, P_LAYOUT, P_FOLDER, P_ACTION, P_APP, P_FILE } PickKind;
 typedef struct { PickKind kind; int ref, score; } Pick;
 
-enum { OWN_LOAD = 1, OWN_SAVE, OWN_SAVER, OWN_IDLE };
+enum { OWN_LOAD = 1, OWN_SAVE, OWN_SAVER, OWN_IDLE, OWN_SHELL };
 
 static const struct {
     const char *name, *key;
@@ -1485,6 +1487,8 @@ static const struct {
     {"Filter the list", "/", IN_FILES, '/'},
     {"Show or hide hidden files", ".", IN_FILES, '.'},
     {"Change the order", "s", IN_FILES, 's'},
+    {"Shell to the folder of the cursor", "g", IN_FILES, 'g'},
+    {"Changes or the whole file in the preview", "m", IN_FILES, 'm'},
     {"Turn the marks around", "*", IN_FILES, '*'},
     {"Read the folder again", "r", IN_FILES, 'r'},
     {"Go home", "~", IN_FILES, '~'},
@@ -1494,6 +1498,7 @@ static const struct {
     {"Bookmark this folder, or not", "b", IN_FILES, 'b'},
     {"Save the layout: this folder and its programs", "", OWN, OWN_SAVE},
     {"Show or hide the load", "", OWN, OWN_LOAD},
+    {"Files follow cd in the shell, or not", "", OWN, OWN_SHELL},
     {"Screensaver now", "", OWN, OWN_SAVER},
     {"Screensaver after 10 minutes, or never", "", OWN, OWN_IDLE},
     {"Help", "?", IN_FILES, '?'},
@@ -1972,8 +1977,9 @@ static void remember_one(JobKind kind, const char *from, const char *to)
 
 static void folder_done(const char *name)
 {
-    char path[PATH_SIZE];
-    if (!good_name(name) || !path_join(path, sizeof path, files.dir, name))
+    char path[PATH_SIZE], in[PATH_SIZE];
+    here(in, sizeof in);
+    if (!good_name(name) || !path_join(path, sizeof path, in, name))
         return;
     if (mkdir(path, 0777) != 0) {
         complain("%s: %s", name, strerror(errno));
@@ -1981,15 +1987,17 @@ static void folder_done(const char *name)
     }
     remember_one(J_RMDIR, path, NULL);
     reload();
-    files_select(&files, name);
+    select_path(path);
 }
 
 static char renaming[PATH_SIZE];
 
 static void rename_done(const char *name)
 {
-    char to[PATH_SIZE];
-    if (!good_name(name) || strcmp(name, path_base(renaming)) == 0 || !path_join(to, sizeof to, files.dir, name))
+    char to[PATH_SIZE], in[PATH_SIZE];
+    snprintf(in, sizeof in, "%s", renaming);
+    parent(in);
+    if (!good_name(name) || strcmp(name, path_base(renaming)) == 0 || !path_join(to, sizeof to, in, name))
         return;
     if (rename_new(renaming, to) != 0) {
         complain("%s: %s", name, errno == EEXIST ? "there is one with that name already" : strerror(errno));
@@ -1997,7 +2005,7 @@ static void rename_done(const char *name)
     }
     remember_one(J_BACK, to, renaming);
     reload();
-    files_select(&files, name);
+    select_path(to);
 }
 
 /* ---- keys -------------------------------------------------------------- */
@@ -2302,6 +2310,48 @@ static void toggle_bookmark(void)
         say(r ? "Bookmarked. : finds it" : "The bookmark is taken away");
 }
 
+static void scroll_view(int by)
+{
+    if (npanes && !viewing)
+        show_view();
+    preview_scroll(by);
+}
+
+/* Takes a shell that waits for a command to the folder of the cursor. */
+static void shell_here(void)
+{
+    char dir[PATH_SIZE], line[2 * PATH_SIZE];
+    Pane *p = NULL;
+    here(dir, sizeof dir);
+    if (pane() && strcmp(pane()->name, "shell") == 0 && pane_idle(pane()))
+        p = pane();
+    for (int i = 0; i < npanes && !p; i++)
+        if (strcmp(panes[i]->name, "shell") == 0 && pane_idle(panes[i]))
+            p = panes[i];
+    for (const char *c = dir; *c; c++)
+        if ((unsigned char)*c < ' ' || *c == 0x7f) {
+            complain("The name of that folder cannot be typed to a shell");
+            return;
+        }
+    if (!p) {
+        run_in("shell", login_shell(), NULL, dir);
+        return;
+    }
+    size_t n = 0;
+    n += (size_t)snprintf(line, sizeof line, "\x15 cd -- '"); /* Ctrl+U: what was typed there is not a part of it */
+    for (const char *c = dir; *c && n + 8 < sizeof line; c++) {
+        if (*c == '\'') {
+            memcpy(line + n, "'\\''", 4);
+            n += 4;
+        } else {
+            line[n++] = *c;
+        }
+    }
+    memcpy(line + n, "'\r", 2);
+    pane_send(p, line, n + 2);
+    show_pane(index_of(p));
+}
+
 static void files_key(const Event *ev)
 {
     static const char *const order[] = {"name", "size", "time", "kind"};
@@ -2321,15 +2371,42 @@ static void files_key(const Event *ev)
     if (ev->mods & MOD_ALT)
         return;
     message[0] = 0;
+    if (ev->mods & MOD_SHIFT) {
+        int by = ev->key == K_UP ? -1 : ev->key == K_DOWN ? 1 : ev->key == K_PGUP ? 1 - preview_page()
+                 : ev->key == K_PGDN ? preview_page() - 1 : ev->key == K_HOME ? -1000000 : ev->key == K_END ? 1000000 : 0;
+        if (by) {
+            scroll_view(by);
+            return;
+        }
+    }
     switch (ev->key) {
+    case 'J': scroll_view(preview_page() / 2); break;
+    case 'K': scroll_view(-preview_page() / 2); break;
+    case 'm':
+        diffs = !diffs;
+        show_view();
+        if (!message_bad || !message[0])
+            say(diffs ? "Changes are shown of files that git marks as changed" : "Files are shown as a whole");
+        break;
+    case 'g': shell_here(); break;
     case K_UP: case 'k': files_move(&files, -1); break;
     case K_DOWN: case 'j': files_move(&files, 1); break;
     case K_PGUP: files_move(&files, 1 - rows()); break;
     case K_PGDN: files_move(&files, rows() - 1); break;
     case K_HOME: files_move(&files, -files.nv); break;
     case K_END: files_move(&files, files.nv); break;
-    case K_ENTER: case K_RIGHT: case 'l': open_current(); break;
-    case K_BACKSPACE: case K_LEFT: case 'h': go_up(); break;
+    case K_RIGHT: case 'l':
+        if (unfold())
+            break;
+        open_current();
+        break;
+    case K_ENTER: open_current(); break;
+    case K_LEFT: case 'h':
+        if (fold_up())
+            break;
+        go_up();
+        break;
+    case K_BACKSPACE: go_up(); break;
     case '~': if (getenv("HOME")) go(getenv("HOME"), NULL); break;
     case K_TAB: focus(true); break;
     case ' ':
@@ -2362,10 +2439,16 @@ static void files_key(const Event *ev)
     case 'v': paste(); break;
     case 'd': case K_DEL: trash(); break;
     case 'u': undo(); break;
-    case 'n': ask("New folder:", "", folder_done, NULL); break;
+    case 'n': {
+        char label[60];
+        here(path, sizeof path);
+        snprintf(label, sizeof label, strcmp(path, files.dir) ? "New folder in %.30s:" : "New folder:", path_base(path));
+        ask(label, "", folder_done, NULL);
+        break;
+    }
     case 'R': case K_F2:
         if (e && current_path(renaming, sizeof renaming))
-            ask("New name:", e->name, rename_done, NULL);
+            ask("New name:", path_base(e->name), rename_done, NULL);
         break;
     case 'e':
         if (e && S_ISREG(e->mode) && current_path(path, sizeof path))
@@ -2671,6 +2754,15 @@ static void remove_layout(void)
         complain("%s: %s", removing, strerror(errno));
 }
 
+static void toggle_follow_shell(void)
+{
+    follow_shell = !follow_shell;
+    if (dk_set(own_config, "follow_shell", follow_shell ? "yes" : "no") == 0)
+        say(follow_shell ? "The files follow cd in the shell" : "The files stay where they are");
+    else
+        complain("Not saved: %s", strerror(errno));
+}
+
 static void set_idle(void)
 {
     char v[16];
@@ -2693,6 +2785,7 @@ static void do_own(int what)
     case OWN_SAVE: ask("Name of the layout:", layout_name, layout_named, NULL); break;
     case OWN_SAVER: start_saver(); break;
     case OWN_IDLE: set_idle(); break;
+    case OWN_SHELL: toggle_follow_shell(); break;
     }
 }
 
@@ -3008,7 +3101,11 @@ static void mouse(const Event *ev)
             } else if (ev->y <= rows() && row < files.nv) {
                 message[0] = 0;
                 files.cur = row;
-                if (ev->btn == 1 && ev->clicks == 2)
+                Entry *e = files_at(&files, row);
+                int sign = files_span().x + 1 + indent(e, name_width(files_span().w)) - 2;
+                if (ev->btn == 1 && e->dir && (ev->x == sign || ev->x == sign + 1))
+                    fold(!e->opened);
+                else if (ev->btn == 1 && ev->clicks == 2)
                     open_current();
                 else if (ev->btn == 3)
                     files_at(&files, row)->marked ^= true;
@@ -3019,6 +3116,10 @@ static void mouse(const Event *ev)
     }
     Span s = program_span();
     Pane *p = pane();
+    if (ev->act == MA_WHEEL && ev->y > 0 && (!p || (viewing && !(both() && ev->y >= area(slot[1]).y)))) {
+        preview_scroll(ev->wheel * 3);
+        return;
+    }
     if (!p || ev->y > rows())
         return;
     if (ev->y == 0) {
@@ -3331,6 +3432,8 @@ int main(int argc, char **argv)
         show_song = strcasecmp(value, "no") != 0;
     if (dk_get(own_config, "git", value, sizeof value))
         show_git = strcasecmp(value, "no") != 0;
+    if (dk_get(own_config, "follow_shell", value, sizeof value))
+        follow_shell = strcasecmp(value, "no") != 0;
     if (dk_get(own_config, "follow", value, sizeof value))
         follow = strcasecmp(value, "no") != 0;
     if (dk_get(own_config, "shine", value, sizeof value))
