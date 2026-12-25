@@ -231,6 +231,17 @@ void scr_cell(int x, int y, const VCell *c)
     put(x, y, (VCell){c->ch, program_color(c->fg, false), program_color(c->bg, true), c->attr});
 }
 
+void scr_ends(int x, int y, int w, uint32_t left, uint32_t right, int outside)
+{
+    if (!left || w < 2 || x < 0 || x + w > W || y < 0 || y >= H)
+        return;
+    uint32_t body = now[y * W + x].bg;
+    if (depth == 0 || body == VC_DEFAULT) /* it cannot be the color of a letter */
+        return;
+    put(x, y, (VCell){left, body, role(outside), 0});
+    put(x + w - 1, y, (VCell){right, body, role(outside), 0});
+}
+
 void scr_dim(int x, int y, int w, int h)
 {
     if (depth < 8)

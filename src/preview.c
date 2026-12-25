@@ -2,6 +2,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -12,6 +13,7 @@
 #include "apps.h"
 #include "archive.h"
 #include "git.h"
+#include "icons.h"
 #include "reader.h"
 #include "screen.h"
 #include "syntax.h"
@@ -29,7 +31,7 @@ static int n, room, top, page = 1;
 static char shown[PATH_SIZE];
 static uint64_t size;
 static time_t mtime;
-static bool hidden_too, diff, cut; /* cut: there is more than has been read */
+static bool with_icons, hidden_too, diff, cut; /* cut: there is more than has been read */
 static uint32_t state;
 static size_t want;                /* bytes to read */
 /* What a command says is shown when it comes. */
@@ -108,6 +110,23 @@ int entry_color(const Entry *e)
            : path_base(e->name)[0] == '.' ? DK_DIM : DK_TEXT;
 }
 
+/* An icon and the name of a file or a folder, after the first bytes of a line. */
+static void add_name(const char *before, const Entry *e, const char *name)
+{
+    char b[PATH_SIZE];
+    uint8_t roles[PATH_SIZE];
+    int hue, at = snprintf(b, sizeof b, "%.40s", before), k = 0;
+    const char *icon = icon_for(e, &hue);
+    memset(roles, DK_DIM, (size_t)at);
+    if (icons_on()) {
+        k = snprintf(b + at, sizeof b - (size_t)at, "%s ", icon);
+        memset(roles + at, hue, (size_t)k);
+    }
+    int end = imin(at + k + snprintf(b + at + k, sizeof b - (size_t)(at + k), "%s", name), (int)sizeof b - 1);
+    memset(roles + at + k, entry_color(e), (size_t)(end - at - k));
+    add(b, (size_t)end, roles, 0);
+}
+
 /* ---- packages ---------------------------------------------------------- */
 
 typedef struct { int files, names; uint64_t bytes; } Count;
@@ -115,17 +134,19 @@ typedef struct { int files, names; uint64_t bytes; } Count;
 static bool add_packed(void *ctx, const Packed *p)
 {
     Count *c = ctx;
-    char b[PATH_SIZE], bytes[16];
-    uint8_t roles[PATH_SIZE];
+    char name[PATH_SIZE], bytes[16], before[24];
     c->files += !p->dir;
     c->bytes += p->size;
     if (c->names++ >= NAMES)
         return true; /* only counted */
     size_text(bytes, p->size);
-    int len = snprintf(b, sizeof b, "%6s  %.*s", p->dir ? "" : bytes, imin((int)p->len, 4000), p->name);
-    memset(roles, p->dir ? DK_ACCENT : DK_TEXT, (size_t)len);
-    memset(roles, DK_DIM, 8);
-    add(b, (size_t)len, roles, 0);
+    snprintf(before, sizeof before, "%6s  ", p->dir ? "" : bytes);
+    int len = snprintf(name, sizeof name, "%.*s", imin((int)p->len, 4000), p->name);
+    char *whole = xstrdup(name);
+    if (len && whole[len - 1] == '/')
+        whole[len - 1] = 0;
+    add_name(before, &(Entry){.name = whole, .dir = p->dir}, name);
+    free(whole);
     return true;
 }
 
@@ -243,8 +264,12 @@ static void show_folder(const char *path)
         addf(DK_BAD, "%s", strerror(errno));
     else if (!in.nv)
         addf(DK_DIM, "(empty)");
-    for (int i = 0; i < imin(in.nv, NAMES); i++)
-        addf(entry_color(files_at(&in, i)), "%s%s", files_at(&in, i)->name, files_at(&in, i)->dir ? "/" : "");
+    for (int i = 0; i < imin(in.nv, NAMES); i++) {
+        const Entry *e = files_at(&in, i);
+        char name[NAME_MAX + 2];
+        snprintf(name, sizeof name, "%s%s", e->name, e->dir ? "/" : "");
+        add_name("", e, name);
+    }
     files_free(&in);
 }
 
@@ -255,7 +280,7 @@ static void show_facts(const char *path, const Entry *e)
     struct tm tm;
     strftime(when, sizeof when, "%e %b %Y %H:%M", localtime_r(&e->mtime, &tm));
     size_text(bytes, e->size);
-    addf(entry_color(e), "%s", path_base(e->name));
+    add_name("", e, path_base(e->name));
     addf(DK_TEXT, " ");
     fact("Size", bytes);
     fact("Changed", when);
@@ -335,7 +360,7 @@ void preview_load(const char *path, const Entry *e, bool hidden, bool changes, v
 {
     bool same = strcmp(path, shown) == 0;
     tell = changed;
-    if (same && (!e || (e->size == size && e->mtime == mtime)) && hidden == hidden_too && changes == diff
+    if (same && (!e || (e->size == size && e->mtime == mtime)) && hidden == hidden_too && with_icons == icons_on() && changes == diff
         && (!changes || state == git_state())) {
         if (news && waiting == TAR) {
             show_tar();
@@ -358,6 +383,7 @@ void preview_load(const char *path, const Entry *e, bool hidden, bool changes, v
     }
     snprintf(shown, sizeof shown, "%s", path);
     hidden_too = hidden;
+    with_icons = icons_on();
     diff = changes;
     state = git_state();
     if (!path[0] || !e) {

@@ -552,23 +552,152 @@ def test_commands_without_marks(t):
     t.see("Copied 1 line")
 
 
+PRIVATE = "[\ue000-\uf8ff\U000f0000-\U000fffff]"
+
+
+def icons_on(t, more=""):
+    t.file(".config/dcos/config", "icons = yes\n" + more, base=t.home)
+
+
 def test_icons(t):
     t.file("a.c")
     t.file("b/c.py")
     t.start()
     t.see("a.c")
-    assert not re.search("[\ue000-\uf8ff]", t.screen())
-    t.type(":")
-    t.type("file icons")
-    t.keys("Enter")
-    t.see("the terminal needs a Nerd Font")
+    assert not re.search(PRIVATE, t.screen())
+    for answer, said in (("n", "The terminal needs a Nerd Font"), ("y", "Icons are shown")):
+        t.type(":")
+        t.type("icons")
+        t.keys("Enter")
+        t.see("Do you see a folder and a memory chip?  \uf07b  \uefc5")
+        assert not os.path.exists(t.home + "/.config/dcos/config")
+        t.type(answer)
+        t.see(said)
     t.see("\u25b8 \uf07b b/")
     t.see("\ue61e a.c")
     t.keys("Home", "Right")
     t.see("\u25be \uf07c b/")
     t.see("\ue73c c.py")
+    t.see("\ue0b6" "0 \uf06e view\ue0b4")
     with open(t.home + "/.config/dcos/config") as f:
         assert "icons = yes" in f.read()
+    t.type(":")                         # and away without a question
+    t.type("icons")
+    t.keys("Enter")
+    t.see("Icons are not shown")
+    assert not re.search(PRIVATE, t.screen())
+
+
+def test_icons_tabs(t):
+    icons_on(t)
+    with_top(t)
+    t.see("\ue0b6" "1 \uf080 dctop \uf00d\ue0b4")
+    click(t, *at(t, "\uf00d"))
+    t.see("\uf059 Close dctop?")
+    t.type("n")
+    t.keys("C-Space", "$")
+    t.see("\ue0b6" "2 \uf120 shell")
+    t.type("false; true\n")
+    t.keys("C-Space", "Tab")
+    t.type("$")
+    t.see("3 \uf120 shell")
+    names = lambda: tab_row(t).count("shell") + tab_row(t).count("dctop")
+    assert names() == 3
+    for i in range(4):                  # too many: the others have icons alone
+        t.keys("C-Space", "$")
+        t.see(f"{4 + i} \uf120 shell")
+    assert names() == 1 and " 1 \uf080 " in tab_row(t) and " 2 \uf120" in tab_row(t), tab_row(t)
+    click(t, *at(t, "1 \uf080"))
+    t.see("\ue0b6" "1 \uf080 dctop \uf00d")
+    click(t, *at(t, "\uf06e"))          # the preview
+    t.see("\ue0b6" "0 \uf06e view\ue0b4")
+
+
+def test_icons_tab_ends(t):
+    icons_on(t, "tabs = slant\n")
+    with_top(t)
+    t.see("\ue0ba" "1 \uf080 dctop")
+    t.keys("C-Space", "Tab")
+    t.see("Enter open")
+    for name, left in (("arrow", "\ue0b2"), ("plain", " "), ("round", "\ue0b6")):
+        icons_on(t, f"tabs = {name}\n")
+        t.type("r")
+        t.see("The new settings are in use")
+        t.see(left + "1 \uf080 dctop")
+    icons_on(t, "tabs = square\n")
+    t.type("r")
+    t.see("tabs has a value that is not understood")
+
+
+def test_icons_last_line(t):
+    icons_on(t)
+    power = t.home + "/power"
+    t.env["DCOS_POWER"] = power
+    for name, kind, left in (("AC", "Mains", ""), ("BAT0", "Battery", "15")):
+        t.file(name + "/type", kind + "\n", base=power)
+        t.file(name + "/capacity", left, base=power)
+        t.file(name + "/status", "Discharging\n", base=power)
+    t.start(w=160)
+    last = lambda: t.screen().rstrip("\n").split("\n")[-1]
+    t.wait(lambda: re.search("\uf0a0 \\d+%  \uf2db .* +\\d+%  \uefc5 .* +\\d+%  \uf243 15%  \uf017 \\d\\d:\\d\\d", last()), "no meters")
+    t.type("u")
+    t.see("\uf05a Nothing to undo")
+    assert "15%" not in last() and "\uf2db" in last()
+
+
+def test_icons_git(t):
+    git(t, "init", "-q", "-b", "main")
+    t.file("a.c")
+    git(t, "add", ".")
+    git(t, "commit", "-qm", "x")
+    t.file("a.c", "longer")
+    t.file("b.c")
+    os.symlink("a.c", t.dir + "/link")
+    icons_on(t)
+    t.start()
+    t.see("\ue0a0 main")
+    t.wait(lambda: re.search("a\\.c +\uf040", t.screen()) and re.search("b\\.c +\uf128", t.screen()), "no marks")
+    t.see("link\uf0c1")
+    t.keys("Space")
+    t.see("\uf00c")
+
+
+def test_icons_lists(t):
+    t.file("docs/plan.md")
+    t.file("docs/a.zip", "")
+    t.file("node_modules/x")
+    icons_on(t)
+    t.start()
+    t.see("\uf02d docs/")
+    t.see("\ue71e node_modules/")
+    t.see("\ue73e plan.md")             # in the preview
+    t.type("a")
+    t.see("\uf135 Programs")
+    t.see("\uf080 dctop")
+    t.keys("Escape")
+    t.gone("\uf135 Programs")
+    t.type(":")
+    t.see("\uf002 Find")
+    t.see("\uf0c5 Copy")
+    t.type("plan")
+    t.see("\ue73e docs/plan.md")
+    t.keys("Escape")
+    t.gone("\uf002 Find")
+    t.type("?")
+    t.see("\uf059 Help")
+    t.keys("Escape")
+    t.gone("\uf059 Help")
+    t.keys("C-Space")
+    t.see("\uf11c Ctrl+Space")
+    t.see("\uf08b detach")
+
+
+def test_icons_ascii(t):
+    icons_on(t)
+    t.file("a.c")
+    t.start("--ascii")
+    t.see("a.c")
+    assert not re.search(PRIVATE, t.screen())
 
 
 def test_scroll_bars(t):
@@ -662,12 +791,12 @@ def test_every_setting_is_told(t):
     with open(top + "/src/main.c") as f:
         table = f.read().split("} settings[] = {")[1].split("};")[0]
     names = re.findall(r'\{(?:\.key = )?"(\w+)"', table)
-    assert len(names) == 15
+    assert len(names) == 16
     assert sorted(names) == sorted(re.findall(r"^#?(\w+) = ", said, re.M))
     # The values that are told to be the default ones are.
     usual = dict(re.findall(r'\{"(\w+)", \S+ \S+ (\d+)', table))
     for k, v in re.findall(r"^(\w+) = (\S+)", said, re.M):
-        if k != "prefix":
+        if k not in ("prefix", "tabs"):
             assert {"yes": "1", "no": "0"}.get(v, v) == usual[k], k
 
 

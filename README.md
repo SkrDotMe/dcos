@@ -73,6 +73,14 @@ An editor and a shell, with git marks in the list of files.
 
 ![dcedit above a shell that has compiled and run the file](screenshots/two.png)
 
+With a Nerd Font and `icons = yes`: icons on the tabs, the last line and the files.
+
+![Tabs with icons, the chosen one with round ends, above a shell](screenshots/icons.png)
+
+The search with icons. The theme is nord.
+
+![Actions in the search, each with an icon](screenshots/icons-find.png)
+
 Finding something by a part of its name.
 
 ![Actions, programs and files that match the letters la](screenshots/find.png)
@@ -375,7 +383,8 @@ load = yes            # no hides the load of the machine
 song = yes            # no hides the song that dcamp plays
 git = yes             # no leaves git alone
 follow = yes          # no keeps the program there when you move in the files
-icons = no            # yes shows icons before the names of the files
+icons = no            # yes shows the icons of a Nerd Font
+tabs = round          # ends of the chosen tab with icons: round, slant, arrow, plain
 marks = yes           # no leaves out how the commands in a shell ended
 follow_shell = yes    # no keeps the files where they are when you use cd in a shell
 shine = yes           # no leaves the names of the dc programs plain
@@ -391,9 +400,24 @@ Programs that are already running take the new theme when they are started again
 
 ### Icons
 
-With `icons = yes`, or `:` "File icons, or not", files have icons and colors by their kinds.
-They are characters of a [Nerd Font](https://www.nerdfonts.com), which has to be the font
-of your terminal; without one you see empty boxes. That is why they are off at first.
+With `icons = yes`, or `:` "Icons, or not", dcos has icons:
+
+- on the tabs, for some fifty programs, also for one that you use in a shell. If the tabs
+  do not fit, the others than the chosen one are icons alone;
+- on the last line, where a wide window also shows the disk of the folder, the battery
+  and the time. Less than 20 % of the battery is in a warning color;
+- before the names of files, by their kinds, and of folders such as `docs`, `tests` and
+  `node_modules`, in the list, the preview, packages and the search;
+- for git: the branch, and a pencil, a plus, a question mark or a warning beside a file
+  that is changed, added, unknown or in conflict;
+- in the search, the lists, the keys after `Ctrl+Space`, the questions and the messages.
+
+`tabs` tells what the ends of the chosen tab are like: `round`, `slant`, `arrow` or `plain`.
+
+They are characters of a [Nerd Font](https://www.nerdfonts.com), version 3.2 or newer,
+which has to be the font of your terminal; without one you see empty boxes. That is why
+they are off at first, and why dcos asks whether you see them. Without icons nothing is
+different.
 
 #### Installing a Nerd Font on Linux
 
@@ -461,16 +485,19 @@ In GNOME this changes it for all terminals that use the font of the system:
 gsettings set org.gnome.desktop.interface monospace-font-name 'JetBrainsMono Nerd Font Mono 11'
 ```
 
-The fonts come in three kinds. *Nerd Font Mono* has icons one character wide, the room
-dcos gives them. In *Nerd Font* they are bigger and may be cut or reach over the next
-character. *Nerd Font Propo* is not for terminals.
+The fonts come in three kinds. *Nerd Font Mono* has icons one character wide, and it
+works in every terminal. In *Nerd Font* they are bigger. dcos leaves an empty column after
+nearly all of its icons, so try that too if they look small: some terminals show them
+whole, some cut them. *Nerd Font Propo* is not for terminals.
 
 **5. Turn the icons on.** Run the `printf` of step 1 again. When it shows pictures, press
-`:` in the files, write `file icons` and press `Enter`. The choice is kept in the settings.
+`:` in the files, write `icons` and press `Enter`. dcos shows two icons: answer `y` if you see them. The
+choice is kept in the settings.
 
 If it does not work:
 
 - **Empty boxes or question marks**: the terminal uses another font. Check step 4.
+- **Some icons are there and some are not**: the font is older than 3.2. Install a new one.
 - **`printf` shows pictures, dcos shows none**: `ascii = yes` in the settings hides them.
 - **The text console** (without a desktop) cannot show them: keep `icons = no`.
 
@@ -533,7 +560,7 @@ as its last argument.
 | `src/apps.c` | the programs: finding, versions, which one opens a file |
 | `src/files.c` | the list of files |
 | `src/find.c` | the files below a folder, and matching |
-| `src/icons.c` | icons for kinds of files |
+| `src/icons.c` | icons for files, programs and actions |
 | `src/git.c` | what git says about the files |
 | `src/preview.c` | the file or folder under the cursor |
 | `src/archive.c` | the names in zip and tar packages |

@@ -1,6 +1,12 @@
 #include "load.h"
 
+#include <dirent.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/statvfs.h>
+
+#include "util.h"
 
 static int cpu(void)
 {
@@ -43,3 +49,51 @@ static int memory(void)
 }
 
 Load load_read(void) { return (Load){cpu(), memory()}; }
+
+/* The first line of a file about a battery, or "". */
+static void about(char out[32], const char *dir, const char *name, const char *what)
+{
+    char path[PATH_SIZE];
+    FILE *f = fmt(path, sizeof path, "%s/%s/%s", dir, name, what) ? fopen(path, "r") : NULL;
+    out[0] = 0;
+    if (!f)
+        return;
+    if (!fgets(out, 32, f))
+        out[0] = 0;
+    out[strcspn(out, "\n")] = 0;
+    fclose(f);
+}
+
+int battery_read(bool *charging)
+{
+    const char *dir = getenv("DCOS_POWER"); /* for the tests */
+    char v[32];
+    int left = -1;
+    dir = dir ? dir : "/sys/class/power_supply";
+    DIR *d = opendir(dir);
+    *charging = false;
+    for (struct dirent *e; d && left < 0 && (e = readdir(d));) {
+        about(v, dir, e->d_name, "type");
+        if (e->d_name[0] == '.' || strcmp(v, "Battery") != 0)
+            continue;
+        about(v, dir, e->d_name, "scope"); /* a mouse has a battery too */
+        if (strcmp(v, "Device") == 0)
+            continue;
+        about(v, dir, e->d_name, "capacity");
+        left = v[0] ? iclamp(atoi(v), 0, 100) : -1;
+        about(v, dir, e->d_name, "status");
+        *charging = strcmp(v, "Charging") == 0 || strcmp(v, "Full") == 0 || strcmp(v, "Not charging") == 0;
+    }
+    if (d)
+        closedir(d);
+    return left;
+}
+
+int disk_read(const char *dir)
+{
+    struct statvfs s;
+    if (statvfs(dir, &s) != 0 || s.f_blocks <= s.f_bfree)
+        return -1;
+    double used = (double)(s.f_blocks - s.f_bfree), all = used + (double)s.f_bavail;
+    return (int)(used * 100 / all + 0.5);
+}

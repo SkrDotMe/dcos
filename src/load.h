@@ -9,4 +9,9 @@
 typedef struct { int cpu, mem; } Load;
 Load load_read(void);
 
+/* Per cent that is left, or -1 without a battery. charging: it is on mains power. */
+int battery_read(bool *charging);
+/* Per cent in use of the disk that a folder is on, or -1. */
+int disk_read(const char *dir);
+
 #endif

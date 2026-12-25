@@ -34,6 +34,9 @@ void scr_vline(int x, int y, int h, Style s);
 void scr_bar(int x, int y, int h, int total, int first, int page, Style s);
 /* A cell of a program, with its colours fitted to the theme. */
 void scr_cell(int x, int y, const VCell *c);
+/* Shapes the ends of something that has a background of its own, such as a tab.
+ * Its first and last cell become these characters. outside: the role beside it. */
+void scr_ends(int x, int y, int w, uint32_t left, uint32_t right, int outside);
 /* Moves what has been drawn towards the background. */
 void scr_dim(int x, int y, int w, int h);
 /* Moves the background towards a color. */

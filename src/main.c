@@ -35,7 +35,7 @@
 #include "song.h"
 #include "term.h"
 
-#define VERSION "0.12.0"
+#define VERSION "0.13.0"
 
 static const char usage[] =
     "dcos " VERSION " - files and the dc programs side by side in a Linux terminal\n\n"
@@ -68,7 +68,8 @@ static bool in_program;    /* the keys go to the program */
 static bool viewing;       /* tab 0, the preview, is in the place of the (upper) program */
 static bool follow = true; /* moving in the files chooses it */
 static bool diffs = true; /* it shows what git says has changed, when something has */
-static bool icons;         /* before the names of the files */
+static bool icons;         /* the font of the terminal has them: see icons.h */
+static int tab_ends = ENDS_ROUND; /* with icons */
 static bool marks = true;  /* beside the commands of a shell */
 static bool follow_shell = true; /* cd in a shell takes the files there */
 static uint64_t hint_at;   /* when to show what can follow the prefix, or 0 */
@@ -1079,6 +1080,31 @@ static int indent(const Entry *e, int w) { return imin(2 * e->depth + 2, imax(w 
 
 static int name_width(int w) { return w - 3 - 7 - (w >= 48 ? 13 : 0); }
 
+/* "main +1 -2", or with icons a sign for a branch and arrows. */
+static const char *branch_text(void)
+{
+    static char t[300];
+    const char *s = git_branch();
+    size_t n = 0;
+    if (!icons_on() || !*s)
+        return s;
+    n = (size_t)snprintf(t, sizeof t, I_BRANCH " ");
+    for (; *s && n + 4 < sizeof t; s++) {
+        bool sign = s[0] == ' ' && (s[1] == '+' || s[1] == '-') && s[2] >= '0' && s[2] <= '9';
+        n += (size_t)snprintf(t + n, sizeof t - n, "%.1s", s);
+        if (sign)
+            n += (size_t)snprintf(t + n, sizeof t - n, "%s", *++s == '+' ? "\u2191" : "\u2193");
+    }
+    return t;
+}
+
+static const char *git_sign(char mark)
+{
+    static char t[2];
+    t[0] = mark;
+    return icon_or(mark == 'M' ? I_EDIT : mark == 'A' ? I_PLUS : mark == 'U' ? I_WARN : I_UNKNOWN, t);
+}
+
 static void draw_files(void)
 {
     Span s = files_span();
@@ -1087,14 +1113,20 @@ static void draw_files(void)
     scr_fill(s.x, 0, s.w, 1, scr_style(DK_TEXT, DK_PANEL, 0));
     path_short(path, sizeof path, files.dir);
     Style title = scr_style(on ? DK_ACCENT : DK_DIM, DK_PANEL, on ? VA_BOLD : 0);
-    int bw = imin(scr_width(git_branch()), s.w / 3);
+    const char *branch = branch_text();
+    int bw = imin(scr_width(branch), s.w / 3);
     if (bw)
-        scr_text(s.x + s.w - bw - 1, 0, bw, scr_style(on ? DK_ACCENT2 : DK_DIM, DK_PANEL, 0), git_branch());
-    int room = s.w - (bw ? bw + 1 : 0);
-    int used = scr_tail(s.x + 1, 0, room - 2, title, path);
+        scr_text(s.x + s.w - bw - 1, 0, bw, scr_style(on ? DK_ACCENT2 : DK_DIM, DK_PANEL, 0), branch);
+    int room = s.w - (bw ? bw + 1 : 0), used = 0;
+    if (icons_on()) {
+        int hue = DK_ACCENT;
+        const char *icon = strcmp(path, "~") == 0 ? I_HOME : icon_for(&(Entry){.name = files.dir, .dir = true, .opened = true}, &hue);
+        used = scr_text(s.x + 1, 0, 1, scr_style(on ? hue : DK_DIM, DK_PANEL, 0), icon) + 1;
+    }
+    used += scr_tail(s.x + 1 + used, 0, room - 2 - used, title, path);
     if (files.filter[0]) {
         char f[140];
-        snprintf(f, sizeof f, "/%s", files.filter);
+        snprintf(f, sizeof f, "%s%s", icon_or(I_FILTER " ", "/"), files.filter);
         scr_text(s.x + 2 + used, 0, room - used - 3, scr_style(DK_WARN, DK_PANEL, 0), f);
     }
 
@@ -1120,7 +1152,7 @@ static void draw_files(void)
             Style m = name;
             if (row != files.cur)
                 m = name = scr_style(DK_WARN, bg, VA_BOLD);
-            scr_text(s.x, y, 1, m, "*");
+            scr_text(s.x, y, 1, m, icon_or(I_CHECK, "*"));
         }
         int in = indent(e, name_w), x = s.x + 1 + in, w = name_w - in;
         for (int d = 0; d + 2 <= in; d += 2)
@@ -1128,7 +1160,7 @@ static void draw_files(void)
                 scr_text(s.x + 1 + d, y, 1, row == files.cur ? side : scr_style(DK_LINE, bg, 0), ascii_only ? "|" : "\u2502");
         if (e->dir)
             scr_text(x - 2, y, 1, side, ascii_only ? e->opened ? "-" : "+" : e->opened ? "\u25be" : "\u25b8");
-        if (icons && !ascii_only && w > 6) {
+        if (icons_on() && w > 6) {
             int role;
             const char *icon = icon_for(e, &role);
             scr_text(x, y, 1, row == files.cur && on ? side : scr_style(role, row == files.cur ? DK_PANEL : bg, 0), icon);
@@ -1140,13 +1172,13 @@ static void draw_files(void)
         if (scr_width(label) > w)
             scr_text(x + w - 1, y, 1, side, "~");
         else if (k < w && (e->dir || e->link))
-            scr_text(x + k, y, 1, side, e->dir ? "/" : "@");
+            scr_text(x + k, y, 1, side, e->dir ? "/" : icon_or(I_LINK, "@"));
         bool staged;
-        char mark[2] = {git_mark(e->name, &staged), 0};
-        if (mark[0])
+        char mark = git_mark(e->name, &staged);
+        if (mark)
             scr_text(s.x + 1 + name_w, y, 1, row == files.cur && on ? side
-                     : scr_style(mark[0] == 'U' ? DK_BAD : mark[0] == '?' ? DK_DIM : staged ? DK_GOOD : DK_WARN,
-                                 row == files.cur ? DK_PANEL : bg, VA_BOLD), mark);
+                     : scr_style(mark == 'U' ? DK_BAD : mark == '?' ? DK_DIM : staged ? DK_GOOD : DK_WARN,
+                                 row == files.cur ? DK_PANEL : bg, VA_BOLD), git_sign(mark));
         if (!e->dir) {
             size_text(size, e->size);
             scr_text(s.x + 2 + name_w + 6 - (int)strlen(size), y, 6, side, size);
@@ -1174,7 +1206,9 @@ static void draw_preview(Span s, int high)
     preview_draw(s.x + 1, 1, s.w - 1, high);
 }
 
-static const char *cross(void) { return ascii_only ? "x" : "\u00d7"; }
+static const char *cross(void) { return ascii_only ? "x" : icon_or(I_CLOSE, "\u00d7"); }
+static const char *good_sign(void) { return ascii_only ? "ok" : icon_or(I_GOOD, "\u2713"); }
+static bool tight; /* there are many tabs: icons without their names */
 
 /* 12 s, 3:05 or 1:03:05 */
 static void clock_text(char out[24], uint64_t ms)
@@ -1195,15 +1229,16 @@ static int state_text(const Pane *p, char out[48])
     static const char *const turning[] = {"\u280b", "\u2819", "\u2839", "\u2838", "\u283c",
                                           "\u2834", "\u2826", "\u2827", "\u2807", "\u280f"};
     static const char *const notes[] = {"", " bell", " ready", " quiet", " ended"};
+    static const char *const signs_of[] = {"", " " I_BELL, " " I_GOOD, " " I_QUIET, " " I_ENDED};
     char took[24];
     uint64_t t = now_ms(), age = t - p->job_since;
     out[0] = 0;
     if (p->told) {
-        snprintf(out, 48, " ended");
+        snprintf(out, 48, "%s%s", icon_or(signs_of[NOTE_ENDED], ""), tight ? "" : notes[NOTE_ENDED]);
         return p->status ? DK_BAD : p->note ? DK_WARN : DK_DIM;
     }
     if (p->note == NOTE_BELL || p->note == NOTE_QUIET) {
-        snprintf(out, 48, "%s", notes[p->note]);
+        snprintf(out, 48, "%s%s", icon_or(signs_of[p->note], ""), tight ? "" : notes[p->note]);
         return DK_WARN;
     }
     if (working(p) && age >= 1000) {
@@ -1214,29 +1249,52 @@ static int state_text(const Pane *p, char out[48])
     }
     if (!p->job && p->job_took && (p->job_status >= 0 || p->note == NOTE_READY)) {
         clock_text(took, p->job_took);
-        const char *how = p->job_status < 0 ? "ready" : p->job_status ? ascii_only ? "failed" : "\u2717" : ascii_only ? "ok" : "\u2713";
+        const char *how = p->job_status < 0 ? "ready" : !p->job_status ? good_sign() : ascii_only ? "failed" : icon_or(I_BAD, "\u2717");
         snprintf(out, 48, " %s %s", how, took);
         return p->job_status < 0 ? DK_WARN : p->job_status ? DK_BAD : DK_GOOD;
     }
     return DK_DIM;
 }
 
+static void shape(int x, int y, int w, int outside)
+{
+    if (icons_on())
+        scr_ends(x, y, w, ends_icon[tab_ends][0], ends_icon[tab_ends][1], outside);
+}
+
+/* The icon of what a program is: of the command that uses the keys of a shell too. */
+static const char *pane_icon(const Pane *p, int *role)
+{
+    const char *icon = p->job && p->takes_keys && !p->told ? icon_app(p->job_name, role) : NULL;
+    if (!icon)
+        icon = icon_app(p->name, role);
+    return icon ? icon : I_WINDOW;
+}
+
 /* The number, name and state of a program, with a cross to close it if wanted.
  * Returns the columns, also when nothing is drawn because w is 0. */
 static int draw_name(int x, int y, int w, const Pane *p, Style st, int bg, bool crossed)
 {
-    char name[80], state[48];
-    int role = state_text(p, state);
-    snprintf(name, sizeof name, " %d %s", index_of(p) + 1, p->name);
-    if (p->job && p->takes_keys && !p->told) /* shell: top */
-        snprintf(name + strlen(name), sizeof name - strlen(name), ": %s", p->job_name);
-    int n = scr_width(name), k = scr_width(state), all = n + k + (crossed ? 3 : 1);
+    char number[16], name[80] = "", state[48];
+    int role = state_text(p, state), hue = DK_ACCENT;
+    bool busy_shell = p->job && p->takes_keys && !p->told; /* shell: top */
+    snprintf(number, sizeof number, " %d ", index_of(p) + 1);
+    if (!tight)
+        snprintf(name, sizeof name, "%s%s%s", p->name, busy_shell ? ": " : "", busy_shell ? p->job_name : "");
+    const char *icon = icons_on() ? pane_icon(p, &hue) : "";
+    int at = (int)strlen(number), begin = at + (*icon ? tight ? 1 : 2 : 0); /* of the icon and the name */
+    int n = begin + scr_width(name), k = scr_width(state), all = n + k + (crossed ? 3 : 1);
     if (w <= 0)
         return all;
-    scr_text(x, y, w, st, name);
+    scr_text(x, y, w, st, number);
+    scr_text(x + at, y, w - at, bg == DK_SEL_BG ? st : scr_style(p->note ? DK_WARN : hue, bg, 0), icon);
+    if (*icon && !tight)
+        scr_text(x + at + 1, y, w - at - 1, st, " ");
+    scr_text(x + begin, y, w - begin, st, name);
     if (shiny && shines(p)) {
-        int from = dc_named(p->name) ? 3 : n - scr_width(p->job_name);
-        int to = dc_named(p->name) && p->job && p->takes_keys ? 3 + scr_width(p->name) : n;
+        bool own = dc_named(p->name);
+        int from = own || tight ? at : n - scr_width(p->job_name);
+        int to = own && busy_shell && !tight ? begin + scr_width(p->name) : n;
         scr_shine(x + from, y, imin(to, w) - from, bg == DK_SEL_BG, gleam_place(to - from));
     }
     /* The colors of states have not been chosen for the selected row. */
@@ -1254,39 +1312,60 @@ static int draw_name(int x, int y, int w, const Pane *p, Style st, int bg, bool 
 enum { NO_TAB = -1, VIEW_TAB = -2 };
 
 /* Draws the tabs, or with find_x >= 0 tells which of them is there, and whether
- * it is the cross that closes it. The preview cannot be closed. */
+ * it is the cross that closes it. The preview cannot be closed. If there is no room
+ * for all, the icons do for the others than the chosen one. */
 static int tabs(Span s, int find_x, bool *on_cross)
 {
-    static const char view[] = " 0 view ";
-    bool shown = viewing || !npanes;
-    int x = s.x + (int)strlen(view);
+    bool shown = viewing || !npanes, crowded = false;
+    int need = 10, there = NO_TAB;
+    for (int i = 0; i < npanes; i++)
+        need += draw_name(0, 0, 0, panes[i], (Style){0}, 0, i == cur && !viewing);
+    crowded = icons_on() && need > s.w;
+    const char *view = !icons_on() ? " 0 view " : crowded && !shown ? " 0 " I_VIEW " " : " 0 " I_VIEW " view ";
+    int x = s.x + scr_width(view);
+    /* With icons the chosen tab goes on in what is below it. */
+    int body = icons_on() ? DK_BG : DK_PANEL;
     if (find_x >= s.x && find_x < x)
         return VIEW_TAB;
-    if (find_x < 0)
-        scr_text(s.x, 0, s.w, shown ? scr_style(DK_BRIGHT, DK_PANEL, VA_BOLD) : scr_style(DK_DIM, DK_PANEL, 0), view);
+    if (find_x < 0) {
+        scr_text(s.x, 0, s.w, shown ? scr_style(DK_BRIGHT, body, VA_BOLD) : scr_style(DK_DIM, DK_PANEL, 0), view);
+        if (shown)
+            shape(s.x, 0, x - s.x, DK_PANEL);
+    }
     for (int i = 0; i < npanes; i++) {
         bool chosen = i == cur && !viewing;
+        tight = crowded && !chosen;
         int w = draw_name(0, 0, 0, panes[i], (Style){0}, 0, chosen);
         if (find_x >= x && find_x < x + w) {
             *on_cross = chosen && find_x >= x + w - 3;
-            return i;
+            there = i;
+            break;
         }
         if (find_x < 0 && x < s.x + s.w) {
-            Style st = chosen ? in_program ? scr_selected() : scr_style(DK_BRIGHT, DK_PANEL, VA_BOLD)
+            Style st = chosen ? in_program ? scr_selected() : scr_style(DK_BRIGHT, body, VA_BOLD)
                        : panes[i]->note ? scr_style(DK_WARN, DK_PANEL, VA_BOLD)
                        : scr_style(both() && index_of(slot[slot[0] == pane()]) == i ? DK_TEXT : DK_DIM, DK_PANEL, 0);
-            draw_name(x, 0, s.x + s.w - x, panes[i], st, chosen && in_program ? DK_SEL_BG : DK_PANEL, chosen);
+            draw_name(x, 0, s.x + s.w - x, panes[i], st, !chosen ? DK_PANEL : in_program ? DK_SEL_BG : body, chosen);
+            if (chosen)
+                shape(x, 0, w, DK_PANEL);
         }
         x += w;
     }
+    tight = false;
     if (find_x < 0 && shown && files.nv) { /* at the right end, so that it is not like a tab */
         char name[NAME_MAX + 40];
+        int room = s.x + s.w - x - 3, hue = DK_DIM, sign = icons_on() ? 2 : 0;
         preview_title(name, sizeof name);
-        int room = s.x + s.w - x - 3, w = imin(scr_width(name), room);
-        if (room > 4)
+        int w = imin(scr_width(name), room - sign);
+        if (room > 4 + sign) {
             scr_text(s.x + s.w - 1 - w, 0, w, scr_style(DK_DIM, DK_PANEL, 0), name);
+            if (sign) {
+                const char *icon = icon_for(files_current(&files), &hue);
+                scr_text(s.x + s.w - 1 - w - sign, 0, 1, scr_style(hue, DK_PANEL, 0), icon);
+            }
+        }
     }
-    return NO_TAB;
+    return there;
 }
 
 static void draw_cells(const Pane *p, Area a)
@@ -1315,7 +1394,7 @@ static int sign_text(const VCommand *c, char out[48], bool only_sign)
         time_text(took, c->took + 500);
     if (c->status > 0 && !stopped)
         snprintf(code, sizeof code, " %d", c->status);
-    const char *sign = c->status == 0 ? ascii_only ? "ok" : "\u2713" : ascii_only ? "x" : "\u2717";
+    const char *sign = c->status == 0 ? good_sign() : ascii_only ? "x" : icon_or(I_BAD, "\u2717");
     snprintf(t, sizeof t, "%s%s%s", code, took[0] ? " " : "", took);
     snprintf(out, 48, "%s%.40s", sign, only_sign ? "" : t);
     return c->status == 0 ? DK_GOOD : stopped ? DK_DIM : DK_BAD;
@@ -1473,8 +1552,11 @@ static void draw_program(Pane *p)
     if (p == slot[1] && both()) {
         bool keys = p == pane() && in_program;
         scr_fill(a.x, a.y - 1, a.w, 1, scr_style(DK_TEXT, DK_PANEL, 0));
-        lower_cross = a.x - 3 + draw_name(a.x, a.y - 1, a.w, p, p != pane() ? scr_style(DK_DIM, DK_PANEL, 0)
+        int w = draw_name(a.x, a.y - 1, a.w, p, p != pane() ? scr_style(DK_DIM, DK_PANEL, 0)
                           : keys ? scr_selected() : scr_style(DK_BRIGHT, DK_PANEL, VA_BOLD), keys ? DK_SEL_BG : DK_PANEL, true);
+        lower_cross = a.x - 3 + w;
+        if (keys)
+            shape(a.x, a.y - 1, w, DK_PANEL);
     }
     if (p->view) {
         char t[32];
@@ -1511,6 +1593,14 @@ static struct { int x, y, w, h, top, n; } box;
 static int pick;           /* selected row of the list */
 static char typed[64];     /* the filter of the list of programs */
 
+/* The title of a box with its icon. */
+static const char *titled(const char *icon, const char *title)
+{
+    static char t[80];
+    snprintf(t, sizeof t, "%s%s%s", icon_or(icon, ""), icons_on() ? " " : "", title);
+    return t;
+}
+
 static void open_box(int w, int h, const char *title)
 {
     box.w = imin(w, W - 2);
@@ -1545,9 +1635,16 @@ static void draw_app(int x, int y, int w, const App *a, bool selected)
     Style s = selected ? scr_selected() : scr_style(have ? DK_TEXT : DK_FAINT, DK_PANEL, 0);
     if (selected)
         scr_fill(x, y, w, 1, s);
+    if (icons_on()) {
+        int hue = DK_ACCENT;
+        const char *icon = icon_app(a->name, &hue);
+        scr_text(x + 1, y, 1, selected ? s : scr_style(have ? hue : DK_FAINT, DK_PANEL, 0), icon ? icon : I_WINDOW);
+        x += 2; /* the rest has the same room as without them */
+        w -= 2;
+    }
     scr_text(x + 1, y, 13, s, a->name);
     scr_text(x + 15, y, 9, selected ? s : scr_style(DK_DIM, DK_PANEL, 0), a->version);
-    scr_text(x + 25, y, 3, selected ? s : scr_style(have ? DK_GOOD : DK_FAINT, DK_PANEL, VA_BOLD), have ? "OK" : "-");
+    scr_text(x + 25, y, 3, selected ? s : scr_style(have ? DK_GOOD : DK_FAINT, DK_PANEL, VA_BOLD), have ? icon_or(I_CHECK, "OK") : "-");
     const char *n = mode == M_BOOT ? changes[a->change] : "";
     int nw = *n ? (int)strlen(n) + 1 : 0;
     scr_text(x + 29, y, w - 30 - nw, s, a->about);
@@ -1559,7 +1656,7 @@ static void draw_apps(bool boot)
 {
     char t[200];
     list_apps();
-    open_box(72, nlisted + (boot ? 7 : 5), boot ? "dcos " VERSION : with_file[0] ? "Open with" : "Programs");
+    open_box(72 + (icons_on() ? 2 : 0), nlisted + (boot ? 7 : 5), titled(I_START, boot ? "dcos " VERSION : with_file[0] ? "Open with" : "Programs"));
     int x = box.x + 1, w = box.w - 2, y = box.y + 1;
     if (boot)
         snprintf(t, sizeof t, "Looking for the dc programs in $PATH");
@@ -1583,7 +1680,7 @@ static void draw_apps(bool boot)
 
 static void draw_news(void)
 {
-    open_box(72, nnews + 4 + (older_news > 0), "While you were away");
+    open_box(72, nnews + 4 + (older_news > 0), titled(I_HISTORY, "While you were away"));
     int x = box.x + 2, w = box.w - 4, y = box.y + 1, n = box.h - 4;
     if (nnews > n || older_news) { /* the last ones are the most useful */
         char t[60];
@@ -1608,7 +1705,7 @@ static void draw_themes(void)
     box.h = imin(n + 2, H - 2);
     box.x = W - box.w - 1; /* at the side: the rest shows what the theme is like */
     box.y = 1;
-    scr_box(box.x, box.y, box.w, box.h, "Theme");
+    scr_box(box.x, box.y, box.w, box.h, titled(I_THEME, "Theme"));
     box.n = box.h - 2;
     box.top = iclamp(iclamp(box.top, pick - box.n + 1, pick), 0, imax(n - box.n, 0));
     for (int i = 0; i < box.n && box.top + i < n; i++) {
@@ -1665,7 +1762,7 @@ static int help_top;
 
 static void draw_help(void)
 {
-    open_box(66, LEN(help) + 2, "Help");
+    open_box(66, LEN(help) + 2, titled(I_ASK, "Help"));
     int n = box.h - 2;
     help_top = iclamp(help_top, 0, LEN(help) - n);
     box_bar(box.y + 1, LEN(help), help_top, n);
@@ -1696,46 +1793,47 @@ static const struct {
      * latter needs a program. OWN has none, and press is OWN_*. */
     enum { IN_FILES, IN_DCOS, IN_PROGRAM, OWN } where;
     int press;
+    const char *icon;
 } actions[] = {
-    {"New folder", "n", IN_FILES, 'n'},
-    {"Rename", "R", IN_FILES, 'R'},
-    {"Copy", "c", IN_FILES, 'c'},
-    {"Cut", "x", IN_FILES, 'x'},
-    {"Paste", "v", IN_FILES, 'v'},
-    {"Move to the trash", "d", IN_FILES, 'd'},
-    {"Undo", "u", IN_FILES, 'u'},
-    {"Edit as text", "e", IN_FILES, 'e'},
-    {"Open with another program", "o", IN_FILES, 'o'},
-    {"Filter the list", "/", IN_FILES, '/'},
-    {"Show or hide hidden files", ".", IN_FILES, '.'},
-    {"Change the order", "s", IN_FILES, 's'},
-    {"Shell to the folder of the cursor", "g", IN_FILES, 'g'},
-    {"Changes or the whole file in the preview", "m", IN_FILES, 'm'},
-    {"Turn the marks around", "*", IN_FILES, '*'},
-    {"Read the folder again", "r", IN_FILES, 'r'},
-    {"Go home", "~", IN_FILES, '~'},
-    {"Go to the folder above", "Backspace", IN_FILES, K_BACKSPACE},
-    {"Shell in this folder", "$", IN_FILES, '$'},
-    {"Theme", "t", IN_FILES, 't'},
-    {"Settings: edit the file", ",", IN_FILES, ','},
-    {"Bookmark this folder, or not", "b", IN_FILES, 'b'},
-    {"Save the layout: this folder and its programs", "", OWN, OWN_SAVE},
-    {"Show or hide the load", "", OWN, OWN_LOAD},
-    {"Files follow cd in the shell, or not", "", OWN, OWN_SHELL},
-    {"Run this file without asking, or ask again", "", OWN, OWN_RUN},
-    {"File icons, or not: they need a Nerd Font", "", OWN, OWN_ICONS},
-    {"Screensaver now", "", OWN, OWN_SAVER},
-    {"Screensaver after 10 minutes, or never", "", OWN, OWN_IDLE},
-    {"Help", "?", IN_FILES, '?'},
-    {"Detach: leave everything running", "d", IN_DCOS, 'd'},
-    {"Quit", "q", IN_FILES, 'q'},
-    {"Preview of the file", "0", IN_FILES, '0'},
-    {"All programs at a glance", "w", IN_PROGRAM, 'w'},
-    {"Zoom the program", "z", IN_PROGRAM, 'z'},
-    {"Two programs, one above the other, or one", "s", IN_PROGRAM, 's'},
-    {"Earlier command of the shell", "[", IN_PROGRAM, '['},
-    {"Copy what the command wrote", "y", IN_PROGRAM, 'y'},
-    {"Close the program", "x", IN_PROGRAM, 'x'},
+    {"New folder", "n", IN_FILES, 'n', I_FOLDER},
+    {"Rename", "R", IN_FILES, 'R', I_EDIT},
+    {"Copy", "c", IN_FILES, 'c', I_COPY},
+    {"Cut", "x", IN_FILES, 'x', I_CUT},
+    {"Paste", "v", IN_FILES, 'v', I_PASTE},
+    {"Move to the trash", "d", IN_FILES, 'd', I_TRASH},
+    {"Undo", "u", IN_FILES, 'u', I_UNDO},
+    {"Edit as text", "e", IN_FILES, 'e', I_EDIT},
+    {"Open with another program", "o", IN_FILES, 'o', I_START},
+    {"Filter the list", "/", IN_FILES, '/', I_FILTER},
+    {"Show or hide hidden files", ".", IN_FILES, '.', I_HIDDEN},
+    {"Change the order", "s", IN_FILES, 's', I_SORT},
+    {"Shell to the folder of the cursor", "g", IN_FILES, 'g', I_SHELL},
+    {"Changes or the whole file in the preview", "m", IN_FILES, 'm', I_CHANGES},
+    {"Turn the marks around", "*", IN_FILES, '*', I_CHECK},
+    {"Read the folder again", "r", IN_FILES, 'r', I_AGAIN},
+    {"Go home", "~", IN_FILES, '~', I_HOME},
+    {"Go to the folder above", "Backspace", IN_FILES, K_BACKSPACE, I_UP},
+    {"Shell in this folder", "$", IN_FILES, '$', I_SHELL},
+    {"Theme", "t", IN_FILES, 't', I_THEME},
+    {"Settings: edit the file", ",", IN_FILES, ',', I_SETTINGS},
+    {"Bookmark this folder, or not", "b", IN_FILES, 'b', I_BOOKMARK},
+    {"Save the layout: this folder and its programs", "", OWN, OWN_SAVE, I_SAVE},
+    {"Show or hide the load", "", OWN, OWN_LOAD, I_LOAD},
+    {"Files follow cd in the shell, or not", "", OWN, OWN_SHELL, I_SWAP},
+    {"Run this file without asking, or ask again", "", OWN, OWN_RUN, I_PLAY},
+    {"Icons, or not: they need a Nerd Font", "", OWN, OWN_ICONS, I_PICTURE},
+    {"Screensaver now", "", OWN, OWN_SAVER, I_QUIET},
+    {"Screensaver after 10 minutes, or never", "", OWN, OWN_IDLE, I_QUIET},
+    {"Help", "?", IN_FILES, '?', I_ASK},
+    {"Detach: leave everything running", "d", IN_DCOS, 'd', I_DETACH},
+    {"Quit", "q", IN_FILES, 'q', I_ENDED},
+    {"Preview of the file", "0", IN_FILES, '0', I_VIEW},
+    {"All programs at a glance", "w", IN_PROGRAM, 'w', I_LAYOUT},
+    {"Zoom the program", "z", IN_PROGRAM, 'z', I_ZOOM},
+    {"Two programs, one above the other, or one", "s", IN_PROGRAM, 's', I_SPLIT},
+    {"Earlier command of the shell", "[", IN_PROGRAM, '[', I_HISTORY},
+    {"Copy what the command wrote", "y", IN_PROGRAM, 'y', I_COPY},
+    {"Close the program", "x", IN_PROGRAM, 'x', I_CLOSE},
 };
 
 static bool after_prefix(int i) { return actions[i].where == IN_DCOS || actions[i].where == IN_PROGRAM; }
@@ -1755,6 +1853,7 @@ static struct {
     void (*changed)(void);
 } prompt;
 static void (*confirmed)(void);
+static void (*refused)(void); /* or NULL */
 
 static bool load_shown(void) { return show_load && W >= WIDE && term_attached(); }
 
@@ -1789,9 +1888,88 @@ static void draw_past(int x, int y, int i)
     }
 }
 
+static struct { int battery, disk; bool charging; char clock[8]; uint64_t at; } meters = {.battery = -1, .disk = -1};
+
+/* What the last line tells with icons besides the load. True if it has changed. */
+static bool read_meters(uint64_t t)
+{
+    static char of[PATH_SIZE];
+    char clock[8];
+    time_t now = time(NULL);
+    struct tm tm;
+    strftime(clock, sizeof clock, "%H:%M", localtime_r(&now, &tm));
+    bool changed = strcmp(clock, meters.clock) != 0;
+    memcpy(meters.clock, clock, sizeof clock);
+    if (t < meters.at && strcmp(of, files.dir) == 0)
+        return changed;
+    int battery = meters.battery, disk = meters.disk;
+    bool charging = meters.charging;
+    meters.at = t + 30000;
+    snprintf(of, sizeof of, "%s", files.dir);
+    meters.battery = battery_read(&meters.charging);
+    meters.disk = disk_read(files.dir);
+    return changed || battery != meters.battery || disk != meters.disk || charging != meters.charging;
+}
+
+static int draw_meters(int y, bool more)
+{
+    enum { CLOCK, BATTERY, MEMORY, CPU, DISK, METERS }; /* from the right */
+    struct { const char *icon; char text[16]; int hue, role, w; } it[METERS] = {{0}};
+    int graph = more && W >= 100 ? STEPS + 1 : 0, all = 0;
+    for (int i = MEMORY; i <= CPU; i++) {
+        int v = i == CPU ? load.cpu : load.mem;
+        it[i].icon = i == CPU ? I_CPU : I_MEMORY;
+        it[i].hue = i == CPU ? DK_ACCENT : DK_ACCENT2;
+        it[i].role = load_role(v, DK_TEXT);
+        snprintf(it[i].text, sizeof it[i].text, v < 0 ? "   -" : "%3d%%", v);
+        all += it[i].w = 8 + graph;
+    }
+    static const int extra[] = {CLOCK, BATTERY, DISK}; /* the most useful first */
+    for (int k = 0; more && k < LEN(extra); k++) {
+        int i = extra[k];
+        if (i == CLOCK) {
+            it[i].icon = I_CLOCK;
+            it[i].hue = DK_DIM;
+            it[i].role = DK_TEXT;
+            snprintf(it[i].text, sizeof it[i].text, "%s", meters.clock);
+        } else if (i == BATTERY && meters.battery >= 0) {
+            bool low = !meters.charging && meters.battery <= 20;
+            it[i].icon = meters.charging ? I_BOLT : icon_battery(meters.battery);
+            it[i].role = low ? meters.battery <= 10 ? DK_BAD : DK_WARN : DK_TEXT;
+            it[i].hue = low ? it[i].role : DK_GOOD;
+            snprintf(it[i].text, sizeof it[i].text, "%d%%", meters.battery);
+        } else if (i == DISK && meters.disk >= 0) {
+            it[i].icon = I_DISK;
+            it[i].role = meters.disk >= 95 ? DK_BAD : meters.disk >= 90 ? DK_WARN : DK_TEXT;
+            it[i].hue = DK_S8;
+            snprintf(it[i].text, sizeof it[i].text, "%d%%", meters.disk);
+        }
+        int w = (int)strlen(it[i].text) + 4;
+        if (!it[i].text[0] || all + w > W - 70)
+            continue;
+        all += it[i].w = w;
+    }
+    for (int i = 0, x = W; i < METERS; i++) {
+        if (!it[i].w)
+            continue;
+        x -= it[i].w;
+        int at = x + 1;
+        scr_text(at, y, 1, scr_style(it[i].hue, DK_PANEL, 0), it[i].icon);
+        at += 2;
+        if (graph && (i == CPU || i == MEMORY)) {
+            draw_past(at, y, i == MEMORY);
+            at += graph;
+        }
+        scr_text(at, y, 7, scr_style(it[i].role, DK_PANEL, 0), it[i].text);
+    }
+    return all + 1;
+}
+
 /* At the right end of the last line. Returns the columns it took. */
 static int draw_load(int y, bool graphs)
 {
+    if (load_shown() && icons_on())
+        return draw_meters(y, graphs);
     int graph = graphs && W >= 100 && !ascii_only ? STEPS + 1 : 0;
     char t[16];
     int v[2] = {load.cpu, load.mem}, x = W - 20 - 2 * graph;
@@ -1818,7 +1996,7 @@ static int draw_song(int y, int x, int most)
         return 0;
     x -= w + 2;
     if (sign)
-        scr_text(x - sign, y, 1, scr_style(DK_ACCENT2, DK_PANEL, 0), "\u266a");
+        scr_text(x - sign, y, 1, scr_style(DK_ACCENT2, DK_PANEL, 0), icon_or(I_SONG, "\u266a"));
     scr_text(x, y, w, scr_style(DK_DIM, DK_PANEL, 0), song_now());
     return w + sign + 2;
 }
@@ -1829,6 +2007,12 @@ static void (*answered)(int key); /* one of the others than y and n */
 static int answers_x;   /* where they are, for the mouse */
 
 static int answer_width(int i) { return scr_width(answers[i].key) + 1 + scr_width(answers[i].text) + 2; }
+
+/* An icon before what the last line says. Returns the column after it. */
+static int lead(int y, const char *icon, int role)
+{
+    return icons_on() ? 2 + scr_text(1, y, 1, scr_style(role, DK_PANEL, 0), icon) : 1;
+}
 
 static void draw_status(void)
 {
@@ -1842,7 +2026,8 @@ static void draw_status(void)
     /* What there is to say needs the room more than the graphs do. */
     int width = W - draw_load(y, mode != M_PROMPT && mode != M_CONFIRM && !prefixed && !message[0] && !job_running());
     if (mode == M_PROMPT) {
-        int x = 1 + scr_text(1, y, width / 2, scr_style(DK_ACCENT, DK_PANEL, VA_BOLD), prompt.label) + 1;
+        int x = lead(y, I_EDIT, DK_ACCENT);
+        x += scr_text(x, y, width / 2, scr_style(DK_ACCENT, DK_PANEL, VA_BOLD), prompt.label) + 1;
         char before[NAME_MAX + 1];
         snprintf(before, sizeof before, "%.*s", (int)prompt.at, prompt.text);
         int bw = scr_tail(x, y, width - x - 10, scr_style(DK_TEXT, DK_PANEL, 0), before);
@@ -1851,10 +2036,10 @@ static void draw_status(void)
         return;
     }
     if (mode == M_CONFIRM) {
-        int need = 1;
+        int x = lead(y, I_ASK, DK_WARN), need = x;
         for (int i = 0; i < nanswers; i++)
             need += answer_width(i);
-        int x = 1 + scr_text(1, y, imax(width - need - 2, 1), scr_style(DK_WARN, DK_PANEL, VA_BOLD), prompt.label) + 2;
+        x += scr_text(x, y, imax(width - need - 2, 1), scr_style(DK_WARN, DK_PANEL, VA_BOLD), prompt.label) + 2;
         answers_x = x;
         draw_hints(x, y, width - x, answers, nanswers);
         return;
@@ -1876,11 +2061,13 @@ static void draw_status(void)
         char size[16];
         size_text(size, j->bytes);
         snprintf(t, sizeof t, "Working: %d of %d, %s copied. Ctrl+C stops", j->done + j->failed, j->n, size);
-        scr_text(1, y, width - 2, scr_style(DK_WARN, DK_PANEL, VA_BOLD), t);
+        int x = lead(y, I_COPY, DK_WARN);
+        scr_text(x, y, width - x - 1, scr_style(DK_WARN, DK_PANEL, VA_BOLD), t);
         return;
     }
     if (message[0]) {
-        scr_text(1, y, width - 2, scr_style(message_bad ? DK_BAD : DK_GOOD, DK_PANEL, 0), message);
+        int hue = message_bad ? DK_BAD : DK_GOOD, x = lead(y, message_bad ? I_WARN : I_INFO, hue);
+        scr_text(x, y, width - x - 1, scr_style(hue, DK_PANEL, 0), message);
         return;
     }
     if (in_program) {
@@ -1900,18 +2087,18 @@ static void draw_status(void)
 }
 
 /* What can follow the prefix, for one who stops to think. */
-static const struct { const char *key, *text; int press; bool program; } after_keys[] = {
-    {"Tab", "files or program", K_TAB, true}, {"w", "all at a glance", 'w', true},
-    {"1-9", "choose a program", 0, true}, {"0", "preview", '0', true}, {"n", "the next one", 'n', true}, {"p", "the previous one", 'p', true},
-    {"z", "whole window", 'z', true}, {"s", "two programs, or one", 's', true}, {"o", "the other of the two", 'o', true},
-    {"< >", "width", 0, true}, {"+ -", "height of the two", 0, true}, {"PgUp", "read back", K_PGUP, true},
-    {"a", "start a program", 'a', false}, {"$", "shell", '$', false}, {":", "find anything", ':', false},
-    {"[ ]", "commands of a shell", '[', true}, {"y", "copy its output", 'y', true},
-    {"x", "close", 'x', true}, {"d", "detach", 'd', false}, {"t", "theme", 't', false}, {",", "settings", ',', false}, {"?", "help", '?', false},
-    {"q", "quit", 'q', false},
+static const struct { const char *key, *text; int press; bool program; const char *icon; } after_keys[] = {
+    {"Tab", "files or program", K_TAB, true, I_SWAP}, {"w", "all at a glance", 'w', true, I_LAYOUT},
+    {"1-9", "choose a program", 0, true, I_WINDOW}, {"0", "preview", '0', true, I_VIEW}, {"n", "the next one", 'n', true, I_RIGHT}, {"p", "the previous one", 'p', true, I_LEFT},
+    {"z", "whole window", 'z', true, I_ZOOM}, {"s", "two programs, or one", 's', true, I_SPLIT}, {"o", "the other of the two", 'o', true, I_SWAP},
+    {"< >", "width", 0, true, I_WIDTH}, {"+ -", "height of the two", 0, true, I_HEIGHT}, {"PgUp", "read back", K_PGUP, true, I_UP},
+    {"a", "start a program", 'a', false, I_START}, {"$", "shell", '$', false, I_SHELL}, {":", "find anything", ':', false, I_SEARCH},
+    {"[ ]", "commands of a shell", '[', true, I_HISTORY}, {"y", "copy its output", 'y', true, I_COPY},
+    {"x", "close", 'x', true, I_CLOSE}, {"d", "detach", 'd', false, I_DETACH}, {"t", "theme", 't', false, I_THEME}, {",", "settings", ',', false, I_SETTINGS}, {"?", "help", '?', false, I_ASK},
+    {"q", "quit", 'q', false, I_ENDED},
 };
 static struct { int x, y, cols, rows, n, of[LEN(after_keys)]; } keys_box;
-enum { WIDTH = 27 }; /* of a column in it */
+static int key_width(void) { return icons_on() ? 29 : 27; } /* of a column in it */
 /* keys_box.n is 0 when it is not shown. */
 
 static bool thinking(void) { return prefixed && mode == M_MAIN && hint_at && now_ms() >= hint_at; }
@@ -1925,21 +2112,24 @@ static void draw_after_keys(void)
     for (int i = 0; i < LEN(after_keys); i++)
         if (npanes || !after_keys[i].program)
             keys_box.of[n++] = i;
-    int cols = iclamp((W - 2) / WIDTH, 1, 5), high = (n + cols - 1) / cols;
+    int cols = iclamp((W - 2) / key_width(), 1, 5), high = (n + cols - 1) / cols;
     if (high + 3 > H)
         return; /* the last line has to do */
     cols = (n + high - 1) / high;
     keys_box.n = n;
     keys_box.cols = cols;
     keys_box.rows = high;
-    keys_box.x = (W - cols * WIDTH) / 2;
+    keys_box.x = (W - cols * key_width()) / 2;
     keys_box.y = H - 2 - high;
-    scr_box(keys_box.x - 1, keys_box.y - 1, cols * WIDTH + 2, high + 2, prefix_name);
+    scr_box(keys_box.x - 1, keys_box.y - 1, cols * key_width() + 2, high + 2, titled(I_KEYS, prefix_name));
     for (int i = 0; i < n; i++) {
-        int x = keys_box.x + i / high * WIDTH, y = keys_box.y + i % high;
+        int x = keys_box.x + i / high * key_width(), y = keys_box.y + i % high;
         const char *key = after_keys[keys_box.of[i]].key;
         scr_text(x + 5 - (int)strlen(key), y, 5, scr_style(DK_ACCENT, DK_PANEL, VA_BOLD), key);
-        scr_text(x + 6, y, WIDTH - 7, scr_style(DK_TEXT, DK_PANEL, 0), after_keys[keys_box.of[i]].text);
+        int in = icons_on() ? 8 : 6;
+        if (icons_on())
+            scr_text(x + 6, y, 1, scr_style(DK_DIM, DK_PANEL, 0), after_keys[keys_box.of[i]].icon);
+        scr_text(x + in, y, key_width() - in - 1, scr_style(DK_TEXT, DK_PANEL, 0), after_keys[keys_box.of[i]].text);
     }
 }
 
@@ -1998,6 +2188,8 @@ static void draw_glance(void)
         scr_frame(a.x, a.y, a.w, a.h, line);
         Style st = chosen ? scr_selected() : p->note ? scr_style(DK_WARN, DK_BG, VA_BOLD) : scr_style(DK_TEXT, DK_BG, 0);
         int room = a.w - 2, x = a.x + 1 + draw_name(a.x + 1, a.y, room, p, st, chosen ? DK_SEL_BG : DK_BG, true);
+        if (chosen && x <= a.x + a.w - 1)
+            shape(a.x + 1, a.y, x - a.x - 1, DK_BG);
         /* What it is about: its command, or its file. */
         const char *what = working(p) ? p->job_name : p->file ? path_base(p->file) : "";
         if (*what && x + 6 < a.x + a.w - 1) {
@@ -2011,6 +2203,7 @@ static void draw_glance(void)
 
 static void draw(void)
 {
+    icons_use(icons && !ascii_only);
     scr_size(W, H);
     scr_clear();
     if (W < MIN_W || H < MIN_H) {
@@ -2082,12 +2275,33 @@ static const char *pick_name(const Pick *p, char *buf, size_t size)
     return buf;
 }
 
+static const char *pick_icon(const Pick *p, const char *name, int *role)
+{
+    char b[PATH_SIZE];
+    const char *icon;
+    size_t n;
+    switch (p->kind) {
+    case P_TAB: return pane_icon(panes[p->ref], role);
+    case P_ACTION: *role = DK_DIM; return actions[p->ref].icon;
+    case P_LAYOUT: return I_LAYOUT;
+    case P_FOLDER: return p->ref < nbookmarks ? I_BOOKMARK : I_HISTORY;
+    case P_APP: icon = icon_app(apps[p->ref].name, role); return icon ? icon : I_WINDOW;
+    case P_FILE: break;
+    }
+    snprintf(b, sizeof b, "%s", name);
+    n = strlen(b);
+    bool folder = n && b[n - 1] == '/';
+    if (folder)
+        b[n - 1] = 0;
+    return icon_for(&(Entry){.name = b, .dir = folder}, role);
+}
+
 static void draw_palette(void)
 {
     char b[PATH_SIZE], t[64];
-    open_box(76, 20, "Find");
+    open_box(76, 20, titled(I_SEARCH, "Find"));
     int x = box.x + 1, w = box.w - 2, y = box.y + 1;
-    scr_text(x + 1, y, 1, scr_style(DK_ACCENT, DK_PANEL, VA_BOLD), ":");
+    scr_text(x + 1, y, 1, scr_style(DK_ACCENT, DK_PANEL, VA_BOLD), icon_or(I_SEARCH, ":"));
     snprintf(b, sizeof b, "%.*s", (int)prompt.at, prompt.text);
     int bw = scr_tail(x + 3, y, w - 24, scr_style(DK_TEXT, DK_PANEL, 0), b);
     scr_text(x + 3 + bw, y, w - 24 - bw, scr_style(DK_TEXT, DK_PANEL, 0), prompt.text + prompt.at);
@@ -2124,7 +2338,14 @@ static void draw_palette(void)
         Style s = sel ? scr_selected() : scr_style(fg, DK_PANEL, 0);
         if (sel)
             scr_fill(x, row, w, 1, s);
-        scr_tail(x + 1, row, w - sw - 4, s, name);
+        int in = 1;
+        if (icons_on()) {
+            int hue = fg;
+            const char *icon = pick_icon(p, name, &hue);
+            scr_text(x + 1, row, 1, sel ? s : scr_style(hue, DK_PANEL, 0), icon);
+            in = 3;
+        }
+        scr_tail(x + in, row, w - sw - 3 - in, s, name);
         scr_text(x + w - sw - 1, row, sw, sel ? s : scr_style(DK_DIM, DK_PANEL, 0), side);
     }
     box_bar(y + 2, npicks, box.top, box.n);
@@ -2157,6 +2378,7 @@ static void confirm(void (*yes)(void), const char *f, ...)
     va_end(ap);
     confirmed = yes;
     answered = NULL;
+    refused = NULL;
     answers[0] = (Hint){"y", "yes"};
     answers[1] = (Hint){"n", "no"};
     nanswers = 2;
@@ -3111,13 +3333,30 @@ static void remove_layout(void)
         complain("%s: %s", removing, strerror(errno));
 }
 
-static void toggle_icons(void)
+static void use_icons(bool yes)
 {
-    icons = !icons;
+    icons = yes;
     if (dk_set(own_config, "icons", icons ? "yes" : "no") == 0)
-        say(icons ? "Icons are shown. If you see empty boxes, the terminal needs a Nerd Font" : "Icons are not shown");
+        say(icons ? "Icons are shown" : "Icons are not shown");
     else
         complain("Not saved: %s", strerror(errno));
+}
+
+static void icons_seen(void) { use_icons(true); }
+static void icons_not_seen(void) { complain("The terminal needs a Nerd Font. The README tells how to install one, under Icons"); }
+
+/* A terminal does not tell what its font has: the user has to look. The latter
+ * icon is not in the old versions of Nerd Fonts. */
+static void toggle_icons(void)
+{
+    if (icons) {
+        use_icons(false);
+    } else if (ascii_only) {
+        complain("With ASCII characters alone there are no icons");
+    } else {
+        confirm(icons_seen, "Do you see a folder and a memory chip?  " I_FOLDER "  " I_MEMORY);
+        refused = icons_not_seen;
+    }
 }
 
 static void toggle_follow_shell(void)
@@ -3329,6 +3568,8 @@ static void take_key(const Event *ev)
             confirmed();
         } else if (ev->key == 'n' || ev->key == 'N' || ev->key == K_ESC || ev->mods & MOD_CTRL) {
             mode = asked_in;
+            if (refused)
+                refused();
         } else if (answered) {
             for (int i = 0; i < nanswers; i++)
                 if (ev->key == answers[i].key[0]) {
@@ -3436,7 +3677,7 @@ static void mouse(const Event *ev)
     }
     if (ev->act == MA_DOWN && prefixed && keys_box.n) {
         int x = ev->x - keys_box.x, y = ev->y - keys_box.y;
-        int i = x >= 0 && x < keys_box.cols * WIDTH && y >= 0 && y < keys_box.rows ? x / WIDTH * keys_box.rows + y : -1;
+        int i = x >= 0 && x < keys_box.cols * key_width() && y >= 0 && y < keys_box.rows ? x / key_width() * keys_box.rows + y : -1;
         if (i >= 0 && i < keys_box.n) {
             Event k = {.type = EV_KEY, .key = after_keys[keys_box.of[i]].press};
             if (k.key)
@@ -3749,7 +3990,7 @@ static struct {
     int usual, least, most;
     char was[64];            /* what the file said the last time */
 } settings[] = {
-    {.key = "theme"}, {.key = "prefix"}, {"split", NULL, &split, 40, 15, 80, ""},
+    {.key = "theme"}, {.key = "prefix"}, {.key = "tabs"}, {"split", NULL, &split, 40, 15, 80, ""},
     {"hidden", &files.hidden, NULL, 0, 0, 1, ""}, {"load", &show_load, NULL, 1, 0, 1, ""},
     {"song", &show_song, NULL, 1, 0, 1, ""}, {"git", &show_git, NULL, 1, 0, 1, ""},
     {"follow", &follow, NULL, 1, 0, 1, ""}, {"follow_shell", &follow_shell, NULL, 1, 0, 1, ""},
@@ -3784,6 +4025,13 @@ static const char *read_settings(bool first)
             if (!v[0])
                 set_prefix("ctrl-space");
             to = prefix_key << 8 | prefix_mods;
+        } else if (i == 2) {
+            old = tab_ends;
+            to = 0;
+            while (v[0] && to < ENDS && strcasecmp(v, ends_name[to]) != 0)
+                to++;
+            good = to < ENDS;
+            tab_ends = to = good ? to : ENDS_ROUND;
         } else if (settings[i].yes) {
             int is = v[0] ? dk_switch(v) : to;
             good = is >= 0;
@@ -4075,6 +4323,8 @@ int main(int argc, char **argv)
             Load l = load_read();
             load_at = t + (l.cpu < 0 ? 500 : 2000);
             dirty |= l.cpu != load.cpu || l.mem != load.mem;
+            if (icons_on())
+                dirty |= read_meters(t);
             load = l;
             remember_load();
         }
