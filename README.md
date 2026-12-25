@@ -395,6 +395,95 @@ With `icons = yes`, or `:` "File icons, or not", files have icons and colors by 
 They are characters of a [Nerd Font](https://www.nerdfonts.com), which has to be the font
 of your terminal; without one you see empty boxes. That is why they are off at first.
 
+#### Installing a Nerd Font on Linux
+
+A Nerd Font is a usual font with icons added to it. JetBrains Mono is the example here;
+any other from the [list](https://www.nerdfonts.com/font-downloads) will do.
+
+**1. See if you need one.** Write this in bash, in the terminal you use:
+
+```sh
+printf '\uf07b \ue702 \ue61e \ue73c \uf1c5\n'
+```
+
+If you see a folder, git, C, Python and a picture, all is ready: go to step 5. Some
+terminals, such as kitty, WezTerm and Ghostty, have the icons without any font.
+
+**2. Get the tools**, if you do not have them:
+
+```sh
+sudo apt install curl xz-utils fontconfig     # Debian, Ubuntu, Mint
+sudo dnf install curl xz fontconfig           # Fedora
+```
+
+Arch has the font itself as a package. Install it and go to step 4:
+
+```sh
+sudo pacman -S ttf-jetbrains-mono-nerd
+```
+
+**3. Install the font.** This is for you only and needs no root:
+
+```sh
+mkdir -p ~/.local/share/fonts/JetBrainsMono
+curl -fLo /tmp/JetBrainsMono.tar.xz https://github.com/ryanoasis/nerd-fonts/releases/latest/download/JetBrainsMono.tar.xz
+tar xJf /tmp/JetBrainsMono.tar.xz -C ~/.local/share/fonts/JetBrainsMono
+fc-cache -f
+```
+
+For all users, use the folder `/usr/local/share/fonts/JetBrainsMono` and `sudo` before
+`mkdir`, `tar` and `fc-cache`. Then see that the system finds it:
+
+```sh
+fc-match 'JetBrainsMono Nerd Font Mono'
+```
+
+The answer has to begin with `JetBrainsMono`. If it is another font, such as DejaVu
+Sans, the font was not found: see that the folder has `.ttf` files in it.
+
+**4. Choose it in the terminal.** Installing is not enough. Close every window of the
+terminal and open it again, so that it finds the font. Then choose
+`JetBrainsMono Nerd Font Mono`:
+
+| Terminal | Where |
+|---|---|
+| GNOME Terminal | Preferences, your profile, Text, Custom font |
+| Konsole | Settings, Edit Current Profile, Appearance, Font |
+| Xfce Terminal | Edit, Preferences, Appearance, Font |
+| Alacritty | `~/.config/alacritty/alacritty.toml`: `[font]`, then `normal = { family = "JetBrainsMono Nerd Font Mono" }` |
+| foot | `~/.config/foot/foot.ini`: `font=JetBrainsMono Nerd Font Mono:size=11` |
+| xterm | `xterm -fa 'JetBrainsMono Nerd Font Mono' -fs 11` |
+| VS Code | setting `terminal.integrated.fontFamily` |
+
+In GNOME this changes it for all terminals that use the font of the system:
+
+```sh
+gsettings set org.gnome.desktop.interface monospace-font-name 'JetBrainsMono Nerd Font Mono 11'
+```
+
+The fonts come in three kinds. *Nerd Font Mono* has icons one character wide, the room
+dcos gives them. In *Nerd Font* they are bigger and may be cut or reach over the next
+character. *Nerd Font Propo* is not for terminals.
+
+**5. Turn the icons on.** Run the `printf` of step 1 again. When it shows pictures, press
+`:` in the files, write `file icons` and press `Enter`. The choice is kept in the settings.
+
+If it does not work:
+
+- **Empty boxes or question marks**: the terminal uses another font. Check step 4.
+- **`printf` shows pictures, dcos shows none**: `ascii = yes` in the settings hides them.
+- **The text console** (without a desktop) cannot show them: keep `icons = no`.
+
+To remove the font, delete the folder `~/.local/share/fonts/JetBrainsMono` and run
+`fc-cache -f`.
+
+**WSL and SSH:** the font belongs to the computer whose screen you look at, not to the
+Linux where dcos runs. With WSL, install it in Windows: extract
+[JetBrainsMono.zip](https://github.com/ryanoasis/nerd-fonts/releases/latest/download/JetBrainsMono.zip),
+select the files that begin with `JetBrainsMonoNerdFontMono-`, right-click them and choose
+*Install*. Then choose the font in Windows Terminal: Settings, Defaults, Appearance,
+Font face.
+
 ### Your own programs
 
 `~/.config/dcos/apps`:

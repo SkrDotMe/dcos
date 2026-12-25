@@ -29,7 +29,7 @@ shine = yes
 
 # Icons before the names of the files, by their kinds: yes or no. They are characters
 # of a Nerd Font (www.nerdfonts.com). If the font of your terminal is not one, you see
-# empty boxes instead of them.
+# empty boxes instead of them. The README tells how to install one, under Icons.
 icons = no
 
 # ---- Keys ---------------------------------------------------------------------
