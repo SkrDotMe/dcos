@@ -33,7 +33,7 @@ right, in one Linux terminal. Written in plain C with nothing but libc.
   first time and when something has changed.
 - **Careful with files:** nothing is written over, deleting means the trash, and
   `u` takes back the last 20 changes.
-- **The themes of [dckit](../dckit)**, shared with the other dc programs. Programs
+- **The themes of [dcinstall](../dcinstall)**, shared with the other dc programs. Programs
   that use the 16 basic colors get those of the theme too.
 - **Nothing to learn by heart:** stop after `Ctrl+Space`, and the keys are shown.
 - **Light:** it uses about 2 MB, and while nothing happens it only looks at the load
@@ -386,7 +386,7 @@ saver = 0             # minutes without a key before dcsaver starts, 0 never
 
 `theme`, `background`, `color`, `mouse` and `ascii` in the shared
 `~/.config/dc/config` are followed. If you want one theme for all dc programs, make
-that file as the README of dckit tells: then `t` in dcos changes it for all.
+that file as the README of dcinstall tells: then `t` in dcos changes it for all.
 Programs that are already running take the new theme when they are started again.
 
 ### Icons
