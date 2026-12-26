@@ -28,6 +28,11 @@ bool apps_load(void);
 int apps_found(void);     /* installed ones of the family */
 int apps_family(void);    /* all of the family */
 App *app_named(const char *name);
+/* Does it need the rights of root, which neither we nor the program itself have? */
+bool app_needs_root(const App *a);
+/* The command that asks for the password and starts it as root. with: what asks,
+ * such as "sudo". False if there is nothing that does. */
+bool app_as_root(const App *a, char *out, size_t size, const char **with);
 /* The program that opens a file, or NULL. */
 App *app_for(const char *path);
 bool is_text(const char *path);

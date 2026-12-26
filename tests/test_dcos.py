@@ -1992,6 +1992,60 @@ def test_radio_has_no_time_line(t):
     s.close()
 
 
+SUDO = '''#!/bin/sh
+stty -echo; printf '[sudo] password for me: '; read p; stty echo; echo
+[ "$p" = secret ] && exec "$@"
+echo 'sudo: 1 incorrect password attempt'; exit 1
+'''
+
+
+def test_program_that_needs_root(t):
+    t.program("dcprobe")
+    t.program("sudo", SUDO)
+    t.file("a.pcap")
+    t.window()
+    t.start()
+    def pick():
+        t.keys("C-Space", "a")
+        t.see("Type to search")
+        t.type("dcprobe")
+        t.keys("Enter")
+    pick()
+    t.see("dcprobe needs root rights. Log in with sudo and start it?  y yes  n no")
+    t.type("n")
+    t.gone("needs root")
+    assert "dcprobe" not in tab_row(t)
+    pick()
+    t.see("y yes")
+    t.type("y")
+    t.see("[sudo] password for me:")
+    t.type("wrong")
+    t.keys("Enter")
+    t.see("1 incorrect password attempt")
+    t.see("ended with code 1. Press Enter.")
+    t.keys("Enter")
+    t.gone("incorrect")
+    pick()
+    t.see("y yes")
+    t.type("y")
+    t.see("[sudo] password for me:")
+    t.type("secret")
+    t.keys("Enter")
+    t.see("dcprobe <--colors 24bit>")
+    assert "secret" not in t.screen()
+    t.keys("C-Space", "1")
+    pick()                               # it runs already
+    t.wait(lambda: "2 dcprobe \u00d7" in tab_row(t), "not shown")
+    assert "needs root" not in t.screen()
+    t.keys("C-Space", "f")
+    t.type("/a.pcap")
+    t.keys("Enter")
+    t.wait(lambda: "a.pcap" in t.screen(), "no file")
+    t.keys("Enter")
+    t.see("a.pcap>")                     # a capture needs no rights
+    assert "needs root" not in t.screen()
+
+
 def test_use_of_programs(t):
     t.window()
     t.start(h=40)
@@ -2002,6 +2056,8 @@ def test_use_of_programs(t):
     t.wait(lambda: percent() and percent()[0] > 60, "it does not grow", 10)
     t.keys("C-c")
     t.wait(lambda: percent() and percent()[0] < 20, "it does not come down", 10)
+    t.type("setsid -w timeout 6 sh -c 'while :; do :; done'\n")  # as sudo does
+    t.wait(lambda: percent() and percent()[0] > 60, "another session is not counted", 10)
 
 
 def test_song_on_the_panel(t):

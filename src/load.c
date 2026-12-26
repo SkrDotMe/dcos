@@ -138,8 +138,19 @@ int battery_read(bool *charging)
     return left;
 }
 
+typedef struct { int pid, parent, session; double used; } Process;
+
+static int by_pid(const void *a, const void *b)
+{
+    int x = ((const Process *)a)->pid, y = ((const Process *)b)->pid;
+    return (x > y) - (x < y);
+}
+
 void sessions_read(const pid_t *of, double *used, int n)
 {
+    static Process *all;
+    static int cap;
+    int count = 0;
     double tick = (double)sysconf(_SC_CLK_TCK);
     DIR *d = opendir("/proc");
     for (int i = 0; i < n; i++)
@@ -157,18 +168,33 @@ void sessions_read(const pid_t *of, double *used, int n)
             continue;
         line[k] = 0;
         const char *s = strrchr(line, ')'); /* the name before it may be anything */
-        int session, i = 0;
+        Process p = {.pid = atoi(e->d_name)};
         unsigned long long user, sys;
         long long users, syss; /* of its children */
-        if (!s || sscanf(s + 1, " %*c %*d %*d %d", &session) != 1)
+        if (!s || sscanf(s + 1, " %*c %d %*d %d %*d %*d %*u %*u %*u %*u %*u %llu %llu %lld %lld", &p.parent, &p.session, &user, &sys, &users, &syss) != 6)
             continue;
-        while (i < n && of[i] != session)
-            i++;
-        if (i < n && sscanf(s + 1, " %*c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u %llu %llu %lld %lld", &user, &sys, &users, &syss) == 4)
-            used[i] += ((double)user + (double)sys + (double)users + (double)syss) / tick;
+        p.used = ((double)user + (double)sys + (double)users + (double)syss) / tick;
+        if (count == cap)
+            all = xrealloc(all, (size_t)(cap = cap ? 2 * cap : 256) * sizeof *all);
+        all[count++] = p;
     }
     if (d)
         closedir(d);
+    if (!count)
+        return;
+    qsort(all, (size_t)count, sizeof *all, by_pid);
+    for (int k = 0; k < count; k++) {
+        /* sudo gives a program a session of its own, so its parents are looked at too. */
+        const Process *p = &all[k];
+        int i = n;
+        for (int up = 0; p && up < 32 && i == n; up++) {
+            for (i = 0; i < n && of[i] != p->session;)
+                i++;
+            p = bsearch(&(Process){.pid = p->parent}, all, (size_t)count, sizeof *all, by_pid);
+        }
+        if (i < n)
+            used[i] += all[k].used;
+    }
 }
 
 int disk_read(const char *dir)

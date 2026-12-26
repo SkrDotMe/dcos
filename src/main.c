@@ -36,7 +36,7 @@
 #include "song.h"
 #include "term.h"
 
-#define VERSION "0.15.3"
+#define VERSION "0.16.0"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -488,15 +488,22 @@ static void show_view(void)
         viewing = npanes > 0; /* without programs it is there anyway */
 }
 
+/* The tab of a program that runs and was started without a file, or -1. */
+static int running_plain(const char *name)
+{
+    for (int i = 0; i < npanes; i++)
+        if (panes[i]->plain && panes[i]->pid && strcmp(panes[i]->name, name) == 0 && strcmp(name, "shell") != 0)
+            return i;
+    return -1;
+}
+
 /* Starts a program, or shows it if it runs already. False if there is none. */
 static bool run_in(const char *name, const char *command, const char *file, const char *dir)
 {
-    if (!file)
-        for (int i = 0; i < npanes; i++)
-            if (panes[i]->plain && panes[i]->pid && strcmp(panes[i]->name, name) == 0 && strcmp(name, "shell") != 0) {
-                show_pane(i);
-                return true;
-            }
+    if (!file && running_plain(name) >= 0) {
+        show_pane(running_plain(name));
+        return true;
+    }
     if (npanes == MAX_PANES) {
         complain("%d programs are open already. Close one first", MAX_PANES);
         return false;
@@ -518,9 +525,13 @@ static bool run_in(const char *name, const char *command, const char *file, cons
 
 static void run(const char *name, const char *command, const char *file) { run_in(name, command, file, files.dir); }
 
+static void ask_root(const App *a);
+
 static void run_app(const App *a, const char *file)
 {
-    if (a->path[0])
+    if (!file && app_needs_root(a) && running_plain(a->name) < 0)
+        ask_root(a);
+    else if (a->path[0])
         run(a->name, a->command, file);
     else
         complain("%s is not installed", a->name);
@@ -2600,6 +2611,30 @@ static void confirm(void (*yes)(void), const char *f, ...)
     mode = M_CONFIRM;
 }
 
+static char root_name[32]; /* the program that needs the rights of root */
+
+/* The password is asked in its tab, by sudo and not by us. */
+static void run_as_root(void)
+{
+    char command[PATH_SIZE + 64];
+    const char *with;
+    const App *a = app_named(root_name);
+    if (a && app_as_root(a, command, sizeof command, &with))
+        run(a->name, command, NULL);
+}
+
+static void ask_root(const App *a)
+{
+    char command[PATH_SIZE + 64];
+    const char *with;
+    if (!app_as_root(a, command, sizeof command, &with)) {
+        complain("%s needs root rights, and there is no sudo here", a->name);
+        return;
+    }
+    snprintf(root_name, sizeof root_name, "%s", a->name);
+    confirm(run_as_root, "%s needs root rights. Log in with %s and start it?", a->name, with);
+}
+
 static char to_run[PATH_SIZE];
 
 static void run_asked(void) { run_program(to_run); }
@@ -3582,6 +3617,10 @@ static void open_layout(const char *name)
         const char *command = !strcmp(p->name, "shell") ? login_shell() : !strcmp(p->name, "editor") ? other_editor()
                               : !strncmp(p->name, "./", 2) ? p->file && can_run(p->file) && run_always(p->file) ? "exec" : NULL
                               : a && a->path[0] ? a->command : NULL;
+        char root[PATH_SIZE + 64];
+        const char *with;
+        if (command && a && command == a->command && !p->file && app_needs_root(a) && app_as_root(a, root, sizeof root, &with))
+            command = root; /* it asks for the password in its tab */
         got[i] = running_one(p, got, i);
         if (!got[i] && command && run_in(p->name, command, p->file, p->dir))
             got[i] = pane();

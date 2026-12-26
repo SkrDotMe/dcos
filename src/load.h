@@ -21,8 +21,9 @@ int battery_read(bool *charging);
 /* Per cent in use of the disk that a folder is on, or -1. */
 int disk_read(const char *dir);
 
-/* Processor time that the programs of each session have used, in seconds, with the
- * children that have ended. A program inside dcos has a session of its own. */
+/* Processor time that the programs of each session and what they have started have
+ * used, in seconds, with the children that have ended. A program inside dcos has a
+ * session of its own. */
 void sessions_read(const pid_t *of, double *used, int n);
 
 #endif

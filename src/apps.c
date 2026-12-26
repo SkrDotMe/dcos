@@ -11,6 +11,7 @@
 #include <strings.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <sys/xattr.h>
 #include <unistd.h>
 
 App *apps;
@@ -50,6 +51,35 @@ App *app_named(const char *name)
         if (strcmp(apps[i].name, name) == 0)
             return &apps[i];
     return NULL;
+}
+
+/* ---- root -------------------------------------------------------------- */
+
+bool app_needs_root(const App *a)
+{
+    struct stat st;
+    /* With a command of the user's own it is started as that says. */
+    if (!a->dc || strcmp(a->name, "dcprobe") != 0 || !a->path[0] || geteuid() == 0)
+        return false;
+    return stat(a->path, &st) == 0 && !(st.st_mode & S_ISUID) && getxattr(a->path, "security.capability", NULL, 0) <= 0;
+}
+
+bool app_as_root(const App *a, char *out, size_t size, const char **with)
+{
+    static const char *const ways[] = {"sudo", "doas", "su"};
+    char where[PATH_SIZE];
+    if (strpbrk(a->path, "'\"\\$`")) /* it goes through one shell, or with su two */
+        return false;
+    for (int i = 0; i < LEN(ways); i++) {
+        if (!in_path(ways[i], where, sizeof where))
+            continue;
+        *with = ways[i];
+        /* The whole path, as root has other folders in $PATH. The colors are told
+         * because sudo does not pass $COLORTERM on. */
+        return i < 2 ? fmt(out, size, "%s '%s' --colors 24bit", ways[i], a->path)
+                     : fmt(out, size, "su root -c \"'%s' --colors 24bit\"", a->path);
+    }
+    return false;
 }
 
 /* ---- the user's list --------------------------------------------------- */

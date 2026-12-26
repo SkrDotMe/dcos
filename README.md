@@ -188,6 +188,17 @@ starts only such files again.
 On Windows disks every file has that right, so dcos also looks at how the file begins: it
 asks about programs, scripts with `#!` on the first line, and `.sh` files.
 
+### Programs that need root
+
+Only root may listen to the network, so dcos asks before it starts dcprobe: `y` opens its tab
+with `sudo`, which asks for the password there, and dcprobe starts at once. dcos does not
+keep the password. Without `sudo` it is `doas` or `su`. Nothing is asked when dcos itself
+runs as root, when dcprobe has got the right to listen with `setcap`, or when it opens a
+capture. dcprobe gives up the rights of root when it has started. In a layout the tab asks
+for the password without the question.
+
+To start it in another way, give it a command in `~/.config/dcos/apps`.
+
 ### The files and the shell
 
 When you use `cd` in a shell, the files go to the same folder. They stay where they are if

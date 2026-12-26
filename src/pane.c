@@ -130,7 +130,7 @@ static void child(const char *command, const char *file, const char *dir, const 
         _exit(127);
     setenv("PWD", dir, 1);
 
-    char line[600];
+    char line[PATH_SIZE + 100];
     snprintf(line, sizeof line, "%s \"$@\"", command);
     execl("/bin/sh", "sh", "-c", line, "dcos", file, (char *)NULL); /* file may be NULL: the end */
     _exit(127);
