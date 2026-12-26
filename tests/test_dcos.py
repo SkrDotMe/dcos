@@ -57,6 +57,8 @@ class T:
                     "DCOS_TMPDIR": self.home}
         for p in ("dcedit", "dcjson", "dctop"):
             self.program(p)
+        for p in ("wpctl", "pactl"):     # not the real volume of this computer
+            self.program(p, "#!/bin/sh\nexit 1\n")
 
     def program(self, name, text=FAKE):
         with open(f"{self.bin}/{name}", "w") as f:
@@ -2299,6 +2301,53 @@ def test_use_of_programs(t):
     t.wait(lambda: percent() and percent()[0] < 20, "it does not come down", 10)
     t.type("setsid -w timeout 6 sh -c 'while :; do :; done'\n")  # as sudo does
     t.wait(lambda: percent() and percent()[0] > 60, "another session is not counted", 10)
+
+
+def test_volume_of_the_output(t):
+    """wpctl and pactl tell about the default output, and dcamp's own volume is another."""
+    s, now, done, asked = play(t, False)
+    def out(text):
+        t.file("new", text, t.home)      # in one step: it may be read at any time
+        os.replace(t.home + "/new", t.home + "/out")
+    def called():
+        try:
+            with open(t.home + "/called") as f:
+                return f.read().splitlines()
+        except FileNotFoundError:
+            return []
+    fake = '#!/bin/sh\ncase $1 in\nget-*) cat ~/out;;\n*) echo "$*" >> ~/called;;\nesac\n'
+    corner = lambda: t.screen().split("\n")[39]
+    shows = lambda text: t.wait(lambda: corner().endswith(" " + text), f"not {text}")
+    out("Volume: 0.45\n")
+    t.program("wpctl", fake)
+    t.window()
+    t.start(h=40)
+    shows("vol 45%")
+    out("Volume: 0.30\n")                # headphones
+    shows("vol 30%")
+    out("Volume: 0.30 [MUTED]\n")
+    shows("muted")
+    click(t, *at(t, "muted"), 64, up=False)
+    t.wait(lambda: called() == ["set-volume @DEFAULT_AUDIO_SINK@ 0.35", "set-mute @DEFAULT_AUDIO_SINK@ 0"], "not set")
+    out("Volume: 0.98\n")
+    shows("vol 98%")
+    click(t, *at(t, "vol 98%"), 64, up=False)
+    t.wait(lambda: called()[2:] == ["set-volume @DEFAULT_AUDIO_SINK@ 1.00"], "over the top")
+    out("Volume: 1.20\n")
+    shows("vol 120%")
+    # Only PulseAudio is there.
+    t.program("wpctl", "#!/bin/sh\nexit 1\n")
+    t.program("pactl", fake)
+    out("Volume: front-left: 39322 /  60% / -13.31 dB,   front-right: 26214 /  40% / -23.88 dB\n"
+        "        balance -0.33\nMute: no\n")
+    shows("vol 60%")
+    x, y = at(t, "\u25c2\u25c2")
+    click(t, x, y, 65, up=False)
+    t.wait(lambda: called()[3:] == ["set-sink-volume @DEFAULT_SINK@ 55%"], "not set by pactl")
+    assert not done, done                # dcamp was left alone
+    t.program("pactl", "#!/bin/sh\nexec sleep 60\n")
+    t.wait(lambda: corner().endswith(" vol 70%"), "stuck", 9)
+    s.close()
 
 
 def test_song_on_the_panel(t):

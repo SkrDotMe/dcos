@@ -34,9 +34,10 @@
 #include "session.h"
 #include "settings.h"
 #include "song.h"
+#include "sound.h"
 #include "term.h"
 
-#define VERSION "0.20.0"
+#define VERSION "0.20.1"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -838,6 +839,7 @@ static void look_after_panes(void)
     panes_reap();
     git_reap();
     reader_reap();
+    sound_reap();
 }
 
 /* Milliseconds until a program has to be looked at, or -1. */
@@ -3209,6 +3211,7 @@ static void glance_mouse(const Event *ev)
 }
 
 static uint64_t song_at; /* when to ask what dcamp plays */
+static uint64_t sound_at; /* and how loud the output is */
 
 static void tell_dcamp(const char *command)
 {
@@ -4178,8 +4181,12 @@ static void panel_mouse(const Event *ev)
     prefixed = false;
     if (ev->act == MA_WHEEL) {
         if (on >= ON_SONG && on <= ON_VOLUME) {
-            snprintf(t, sizeof t, "volume %+d", ev->wheel < 0 ? 5 : -5);
-            tell_dcamp(t);
+            int step = ev->wheel < 0 ? 5 : -5;
+            snprintf(t, sizeof t, "volume %+d", step);
+            if (sound_change(step, redraw))
+                sound_at = now_ms() + 1000; /* the wheel may still turn */
+            else
+                tell_dcamp(t);
         }
         return;
     }
@@ -4990,6 +4997,12 @@ int main(int argc, char **argv)
             song_ask(redraw);
             song_at = t + 4000;
         }
+        /* The keys of the keyboard change it too, and so do headphones. */
+        bool sound = term_attached() && song_on_panel() && song_get()->on;
+        if (sound && t >= sound_at) {
+            sound_ask(redraw);
+            sound_at = t + (sound_volume(&(bool){0}) == SOUND_UNKNOWN ? 10000 : 1000);
+        }
         bool levels = panel_levels() && song_moves();
         if (levels && t >= levels_at) {
             song_ask_levels(panel_levels(), redraw);
@@ -5019,6 +5032,8 @@ int main(int argc, char **argv)
             wait = (int)(load_at - t);
         if (songs && (wait < 0 || t + (uint64_t)wait > song_at))
             wait = (int)(song_at - t);
+        if (sound && (wait < 0 || t + (uint64_t)wait > sound_at))
+            wait = (int)(sound_at - t);
         if (levels && !song_no_levels() && (wait < 0 || t + (uint64_t)wait > levels_at))
             wait = (int)(levels_at - t);
         if (split_save_at && t >= split_save_at)
@@ -5085,6 +5100,7 @@ int main(int argc, char **argv)
         drop_pane(npanes - 1);
     close_saver();
     git_forget();
+    sound_stop();
     leave_client(SAY_ENDED);
     term_detach();
     return 0;

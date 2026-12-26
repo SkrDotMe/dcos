@@ -32,7 +32,7 @@ enum { LOW_ROWS = 3 }; /* the line above it, and its two lines */
 void panel_side(int x, int y, int w, int h, const Facts *f, const Programs *p);
 void panel_low(int y, int w, const Facts *f);
 
-/* The volume of the song on another line, before the column right. Returns the
+/* The volume of the output, when there is a song, on another line, before the column right. Returns the
  * columns it took. */
 int panel_volume(int right, int y);
 

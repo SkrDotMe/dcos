@@ -69,6 +69,7 @@
 #define I_PAUSE       "\uf04c" /* fa-pause */
 #define I_NEXT        "\uf051" /* fa-step_forward */
 #define I_VOLUME      "\uf028" /* fa-volume_up */
+#define I_MUTED       "\uf026" /* fa-volume_off */
 #define I_NETWORK     "\uf0ac" /* fa-globe */
 #define I_KEYS        "\uf11c" /* fa-keyboard_o */
 

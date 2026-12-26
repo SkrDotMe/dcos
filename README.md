@@ -287,6 +287,11 @@ song goes to dcamp. A click on the load opens dcmon, one on a program goes to it
 middle button closes it. The border can be dragged. Without a mouse, `:` finds the actions
 that begin with *Song*.
 
+The volume is that of the output in use, the same that the keys of the keyboard change, so
+it follows when headphones are plugged in. It comes from PipeWire (`wpctl`) or PulseAudio
+(`pactl`). Without them it is the volume of dcamp itself, which is a separate one and is
+otherwise changed in dcamp.
+
 With the panel, the date and the time are at the right end of the first line. When there are
 many tabs, the date is the first to give room.
 

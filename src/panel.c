@@ -6,6 +6,7 @@
 #include "icons.h"
 #include "screen.h"
 #include "song.h"
+#include "sound.h"
 #include "term.h"
 
 /* ---- what is shown ----------------------------------------------------- */
@@ -326,7 +327,14 @@ static int song_bar(int x, int y, int w)
 int panel_volume(int right, int y)
 {
     char t[24];
-    snprintf(t, sizeof t, icons_on() ? I_VOLUME " %d%%" : "vol %d%%", song_get()->volume);
+    bool muted;
+    int v = sound_volume(&muted);
+    if (v == SOUND_ASKED)
+        return 0;
+    if (muted)
+        snprintf(t, sizeof t, "%s", icons_on() ? I_MUTED " muted" : "muted");
+    else /* what dcamp has itself, if the system does not tell */
+        snprintf(t, sizeof t, icons_on() ? I_VOLUME " %d%%" : "vol %d%%", v < 0 ? song_get()->volume : v);
     int n = scr_width(t);
     if (!song_get()->on)
         return 0;
