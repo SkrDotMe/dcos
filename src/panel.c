@@ -321,7 +321,6 @@ static int rows_of(Part p, const Facts *f, int level, int programs)
     const Song *s = song_get();
     Meter m;
     switch (p) {
-    case PART_CPU: return level == ROOMY ? 3 : level == CLOSE ? 2 : 1;
     case PART_NETWORK: return f->net.down < 0 && npast > 2 ? 0 : level == ROOMY ? 2 : 1;
     case PART_SONG: return !s->on ? 0 : (s->duration > 0) + (level == ROOMY ? 4 + (s->artist[0] != 0) + (level_room && song_levels(&(int){0})) : 2);
     case PART_PROGRAMS: return programs ? programs + 1 : 0;
@@ -332,7 +331,7 @@ static int rows_of(Part p, const Facts *f, int level, int programs)
 static bool grouped(Part p) { return p == PART_SONG || p == PART_PROGRAMS; }
 
 /* Is there an empty line between two parts? */
-static bool apart(Part a, Part b, int level) { return level == ROOMY || (level == CLOSE && (grouped(a) || grouped(b))); }
+static bool apart(Part a, Part b, int level) { return level != TIGHT && (grouped(a) || grouped(b)); }
 
 static int rows_all(const Facts *f, int level, int programs)
 {
@@ -409,6 +408,8 @@ void panel_side(int x, int y, int w, int h, const Facts *f, const Programs *p)
             r = imin(r, end - y);
         if (y + r > end || r <= 0)
             continue; /* a smaller one may have room */
+        if (part == PART_PROGRAMS && i == nparts - 1)
+            y = end - r; /* the last ones are at the bottom */
         last = (int)part;
         Meter m;
         if (part == PART_SONG) {
@@ -428,10 +429,8 @@ void panel_side(int x, int y, int w, int h, const Facts *f, const Programs *p)
             int n = label(x, y, w, m.icon, m.hue, m.name);
             at_right(x + n, y, w - n, scr_style(m.role, DK_BG, VA_BOLD), m.text);
             int in = icons_on() ? 7 : 5, bw = w - in - 5; /* on the same line */
-            if (part == PART_CPU && r > 1)
-                graph(x, y + 1, w, r - 1, false, 1, m.hue);
-            else if (part == PART_CPU)
-                graph(x + in, y, bw, 1, false, 1, m.hue);
+            if (part == PART_CPU)
+                graph(r > 1 ? x : x + in, y + r - 1, r > 1 ? w : bw, 1, false, 1, m.hue);
             else
                 bar(r > 1 ? x : x + in, y + r - 1, r > 1 ? w : bw, m.value / 100.0, m.hue);
         }

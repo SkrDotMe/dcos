@@ -1780,6 +1780,9 @@ def test_panel(t):
     rows = t.screen().split("\n")
     assert [re.sub(r" +[\d.]+%$", "", r[94:].rstrip()).split() for r in rows if re.match(r" \d ", r[94:])] == [["1", "shell", "work"], ["2", "dctop"]]
     assert "CPU" not in rows[29]         # and not on the last line too
+    cpu = next(i for i, r in enumerate(rows) if r[94:].startswith(" CPU"))
+    assert rows[cpu + 2][94:].startswith(" MEM") and rows[cpu + 4][94:].startswith(" DISK")
+    assert rows[26][94:].strip() == "PROGRAMS" and rows[28][94:].startswith(" 2 dctop")
     t.keys("C-Space", "z")               # the whole window: on two lines
     t.see("size 25 120")
     assert "CPU" in t.screen().split("\n")[27] and "PROGRAMS" not in t.screen()
@@ -1975,7 +1978,7 @@ def test_radio_has_no_time_line(t):
     rows = [r.strip() for r in side(t)]
     i = rows.index("Night")
     assert rows[i + 1] == "Radio" and re.match(r"\d+:\d\d$", rows[i + 2]) and "vol 70%" in rows[i + 3], rows
-    assert "\u2588" in rows[i + 4] and not rows[i + 5] and rows[i + 6] == "PROGRAMS", rows
+    assert "\u2588" in rows[i + 4] and not any(rows[i + 5:-4]) and rows[37] == "PROGRAMS", rows
     t.tmux("resize-window", "-t", "t", "-x", "120", "-y", "12")
     t.gone("vol 70%")
     t.see("\u266a Night")

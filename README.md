@@ -261,7 +261,8 @@ song goes to dcamp. A click on the load opens dcmon, one on a program goes to it
 middle button closes it. The border can be dragged. Without a mouse, `:` finds the actions
 that begin with *Song*.
 
-`panel_parts` tells what there is and in which order. When the window is low, the parts
+`panel_parts` tells what there is and in which order. The programs are at the bottom of
+the panel when they are the last ones, as they are by default. When the window is low, the parts
 get closer to each other and the graphs become smaller. At the side the panel needs a
 window of 90 columns, and below the programs 60 columns and 16 lines. Without it the load
 and the song are on the last line, as told below.
