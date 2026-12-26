@@ -471,7 +471,7 @@ which is also [config.example](config.example).
 In short, `~/.config/dcos/config`, every line optional:
 
 ```ini
-theme = nord          # only for dcos; leave it out to follow the shared theme
+theme = shared        # that of all dc programs; or a name, such as nord, only for dcos
 prefix = ctrl-space   # or ctrl-a and so on, or f1 to f12
 files = tab           # or window: over the program; or side: always at the left
 panel = side          # or low: two lines below the programs, or none
@@ -496,8 +496,9 @@ saver = 0             # minutes without a key before dcsaver starts, 0 never
 ```
 
 `theme`, `background`, `color`, `mouse` and `ascii` in the shared
-`~/.config/dc/config` are followed. If you want one theme for all dc programs, make
-that file as the README of dcinstall tells: then `t` in dcos changes it for all.
+`~/.config/dc/config` are followed. In the choice of themes (`t`) the first one, `shared`, is that
+theme, and what dcos uses if you choose nothing. `Enter` keeps another one for dcos only,
+and `s` makes it the shared theme of all dc programs, writing that file if needed.
 Programs that are already running take the new theme when they are started again.
 
 ### Icons
