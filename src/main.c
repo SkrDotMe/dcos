@@ -36,7 +36,7 @@
 #include "song.h"
 #include "term.h"
 
-#define VERSION "0.19.0"
+#define VERSION "0.20.0"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -113,7 +113,7 @@ static bool visualizer = true;
 static bool show_song = true, show_git = true, dimmed = true, shiny = true, ascii_only;
 static int quiet_after = 10; /* seconds; 0: silence is not told */
 
-static int theme_no, color_bits;
+static int theme_pick = DK_SHARED, color_bits;
 static bool painted = true;
 static char own_config[PATH_SIZE];
 
@@ -1864,22 +1864,34 @@ static void draw_news(void)
 
 static void draw_themes(void)
 {
-    int n = dk_theme_count();
-    box.w = 24;
-    box.h = imin(n + 2, H - 2);
+    int n = dk_theme_count() + 1; /* the first is the shared one */
+    int more = H > 12 ? 3 : 0;    /* rows that tell the keys */
+    char name[80];
+    box.w = 26;
+    box.h = imin(n + 2 + more, H - 2);
     box.x = W - box.w - 1; /* at the side: the rest shows what the theme is like */
     box.y = 1;
     scr_box(box.x, box.y, box.w, box.h, titled(I_THEME, "Theme"));
-    box.n = box.h - 2;
+    box.n = box.h - 2 - more;
     box.top = iclamp(iclamp(box.top, pick - box.n + 1, pick), 0, imax(n - box.n, 0));
     for (int i = 0; i < box.n && box.top + i < n; i++) {
         bool sel = box.top + i == pick;
         Style s = sel ? scr_selected() : scr_style(DK_TEXT, DK_PANEL, 0);
         if (sel)
             scr_fill(box.x + 1, box.y + 1 + i, box.w - 2, 1, s);
-        scr_text(box.x + 2, box.y + 1 + i, box.w - 4, s, dk_theme_get(box.top + i)->name);
+        scr_text(box.x + 2, box.y + 1 + i, box.w - 4, s, dk_choice_name(box.top + i - 1, name, sizeof name));
     }
     box_bar(box.y + 1, n, box.top, box.n);
+    if (more) {
+        Style key = scr_style(DK_ACCENT, DK_PANEL, 0), what = scr_style(DK_DIM, DK_PANEL, 0);
+        int y = box.y + box.h - 3;
+        scr_text(box.x + 2, y, 5, key, "Enter");
+        scr_text(box.x + 9, y, box.w - 11, what, pick ? "only for dcos" : "keep");
+        if (pick) {
+            scr_text(box.x + 2, y + 1, 5, key, "s");
+            scr_text(box.x + 9, y + 1, box.w - 11, what, "all programs");
+        }
+    }
 }
 
 static const Hint help[] = {
@@ -2891,10 +2903,10 @@ static void rename_done(const char *name)
 
 /* ---- keys -------------------------------------------------------------- */
 
-static void use_theme(int i)
+static void use_theme(int choice)
 {
-    theme_no = i < 0 || i >= dk_theme_count() ? 0 : i;
-    scr_theme(dk_theme_get(theme_no), color_bits, painted);
+    theme_pick = choice;
+    scr_theme(dk_theme_get(dk_choice_theme(choice)), color_bits, painted);
     dirty = true;
 }
 
@@ -2902,7 +2914,9 @@ static int theme_before;
 
 static void open_themes(void)
 {
-    theme_before = pick = theme_no;
+    theme_before = theme_pick;
+    pick = theme_pick + 1;
+    use_theme(theme_pick); /* the shared one may have changed */
     box.top = 0;
     mode = M_THEMES;
 }
@@ -3527,14 +3541,18 @@ static void apps_key(const Event *ev)
     pick = iclamp(pick, 0, imax(napps - 1, 0));
 }
 
-static void keep_theme(void)
+static void keep_theme(bool for_all)
 {
-    char how[200];
+    char how[200], name[80];
     mode = M_MAIN;
-    if (dk_save_theme(own_config, dk_theme_get(theme_no)->name, how, sizeof how) == 0)
-        say("Theme %s, %s", dk_theme_get(theme_no)->name, how);
+    int now = dk_choice_save(own_config, theme_pick, for_all, how, sizeof how);
+    if (now != DK_NO_THEME)
+        use_theme(now);
+    dk_choice_name(theme_pick, name, sizeof name);
+    if (now != DK_NO_THEME)
+        say("Theme %s, %s", name, how);
     else
-        complain("Theme %s, %s", dk_theme_get(theme_no)->name, how);
+        complain("Theme %s, %s", name, how);
 }
 
 static int by_score(const void *a, const void *b)
@@ -3965,9 +3983,9 @@ static void palette_key(const Event *ev)
 
 static void themes_key(const Event *ev)
 {
-    int n = dk_theme_count(), to = pick;
+    int n = dk_theme_count() + 1, to = pick;
     switch (ev->key) {
-    case K_ENTER: keep_theme(); return;
+    case K_ENTER: case 's': keep_theme(ev->key == 's'); return;
     case K_ESC: case 'q': use_theme(theme_before); mode = M_MAIN; return;
     case K_UP: case 'k': case 'T': to = (pick + n - 1) % n; break;
     case K_DOWN: case 'j': case 't': to = (pick + 1) % n; break;
@@ -3977,7 +3995,7 @@ static void themes_key(const Event *ev)
     case K_PGDN: to = imin(pick + box.n, n - 1); break;
     }
     if (to != pick)
-        use_theme(pick = to);
+        use_theme((pick = to) - 1);
 }
 
 static void close_news(void)
@@ -4096,15 +4114,15 @@ static void box_mouse(const Event *ev)
         } else if (!in) {
             use_theme(theme_before);
             mode = M_MAIN;
-        } else if (row >= 0 && row < box.n && box.top + row < (mode == M_APPS ? nlisted : dk_theme_count())) {
+        } else if (row >= 0 && row < box.n && box.top + row < (mode == M_APPS ? nlisted : dk_theme_count() + 1)) {
             bool again = pick == box.top + row;
             pick = box.top + row;
             if (mode == M_APPS)
                 start_picked();
             else if (again)
-                keep_theme();
+                keep_theme(false);
             else
-                use_theme(pick);
+                use_theme(pick - 1);
         }
     }
 }
@@ -4488,7 +4506,7 @@ static void new_client(void *ctx)
     scr_ascii(ascii_only = h.ascii);
     if (h.prefix[0])
         set_prefix(h.prefix);
-    use_theme(h.theme[0] ? dk_theme_find(h.theme) : theme_no);
+    use_theme(h.theme[0] ? imax(dk_choice_find(h.theme), DK_SHARED) : theme_pick);
     term_size(&W, &H);
     fit_panes();
     scr_redraw();
@@ -4557,8 +4575,6 @@ static void list(void)
 
 /* ---- settings ---------------------------------------------------------- */
 
-static int shared_theme = -1;
-
 static struct {
     const char *key;
     bool *yes;               /* a setting that is yes or no, */
@@ -4592,10 +4608,10 @@ static const char *read_settings(bool first)
         bool good = true;
         int to = settings[i].usual, old = 0;
         if (i == 0) {
-            old = theme_no;
-            to = v[0] ? dk_theme_find(v) : shared_theme;
-            good = to >= 0 || !v[0];
-            theme_no = to = imax(good ? to : shared_theme, 0);
+            old = theme_pick;
+            to = v[0] ? dk_choice_find(v) : DK_SHARED;
+            good = to != DK_NO_THEME;
+            theme_pick = to = good ? to : DK_SHARED;
         } else if (i == 1) {
             old = prefix_key << 8 | prefix_mods;
             good = !v[0] || set_prefix(v);
@@ -4669,7 +4685,7 @@ static bool check_settings(void)
     bool git = show_git, hidden = files.hidden;
     const char *problem = read_settings(false);
     if (applied) {
-        use_theme(theme_no);
+        use_theme(theme_pick);
         if (windowed)
             viewing = false;
         focus(in_program);
@@ -4783,16 +4799,16 @@ int main(int argc, char **argv)
     if (layout && !layout_exists(layout))
         return bad("no such layout", layout);
     if (theme && !strcmp(theme, "list")) {
+        puts("shared");
         for (int i = 0; i < dk_theme_count(); i++)
             puts(dk_theme_get(i)->name);
         return 0;
     }
 
     /* The command line, our own settings, the shared ones, the default. */
-    shared_theme = shared.theme;
     settings_problem = read_settings(true);
     check_settings(); /* from now on, changes to it */
-    if (theme && (theme_no = dk_theme_find(theme)) < 0)
+    if (theme && (theme_pick = dk_choice_find(theme)) == DK_NO_THEME)
         return bad("no such theme", theme);
     if (prefix && !set_prefix(prefix))
         return bad("not a key for --prefix", prefix);
@@ -4819,7 +4835,7 @@ int main(int argc, char **argv)
     if (layout)
         snprintf(hello.layout, sizeof hello.layout, "%s", layout);
     if (theme)
-        snprintf(hello.theme, sizeof hello.theme, "%s", dk_theme_get(theme_no)->name);
+        snprintf(hello.theme, sizeof hello.theme, "%s", theme_pick < 0 ? "shared" : dk_theme_get(theme_pick)->name);
     if (prefix)
         snprintf(hello.prefix, sizeof hello.prefix, "%s", prefix);
     if (getenv("DCOS")) {
@@ -4899,7 +4915,7 @@ int main(int argc, char **argv)
     watch_dir();
     ask_git();
     places_load();
-    use_theme(theme_no);
+    use_theme(theme_pick);
     if (changed || check)
         mode = M_BOOT;
     if (windowed)

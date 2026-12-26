@@ -2760,15 +2760,25 @@ def test_theme(t):
     t.file(".config/dc/config", "theme = nord\n", t.home)
     t.start("--colors 24bit")
     t.type("t")
-    t.see("gruvbox")
-    t.keys("Down", "Enter")
-    t.see("Theme gruvbox, saved for all dc programs")
+    t.see("shared (nord)")
+    t.keys("Down", "Down", "Down", "Down")
+    t.see("all programs")
+    t.type("s")
+    t.see("Theme shared (gruvbox), saved for all dc programs")
     with open(t.home + "/.config/dc/config") as f:
         assert f.read() == "theme = gruvbox\n"
     assert "48;2;40;40;40" in t.screen("-e"), t.screen("-e")[:500]
     t.type("t")
     t.keys("Down", "Down", "Escape")
     t.gone("solarized")
+    t.type("t")
+    t.keys("Down", "Down", "Enter")
+    t.see("Theme midnight, saved for this program")
+    assert "\ntheme = midnight\n" in "\n" + t.config()
+    t.type("t")
+    t.keys("Home", "Enter")
+    t.see("Theme shared (gruvbox), as in the other dc programs")
+    assert "theme = midnight" not in t.config()
     with open(t.home + "/.config/dc/config") as f:
         assert f.read() == "theme = gruvbox\n"
 
