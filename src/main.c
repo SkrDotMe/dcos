@@ -36,7 +36,7 @@
 #include "song.h"
 #include "term.h"
 
-#define VERSION "0.17.0"
+#define VERSION "0.18.1"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -87,11 +87,13 @@ static int panel_width = 26;
 static int split = 40;     /* width of the files, per cent */
 static bool split_moved, panel_moved; /* which of the widths is to be saved */
 static uint64_t split_save_at; /* it was changed, and is saved then; or 0 */
-/* Two programs can be seen, one above the other. The keys go to panes[cur],
+/* Two programs can be seen, one above the other or side by side. The keys go to panes[cur],
  * which is always one of the two. Without stacked only slot[0] is in use. */
 static bool stacked;
 static Pane *slot[2], *previous; /* previous: the one that had the keys before */
+static bool beside;        /* they are side by side: slot[0] is the left one */
 static int upper = 60;     /* height of the upper one, per cent */
+static int leftmost = 50;  /* width of the left one, per cent */
 static Pane *saver;        /* dcsaver over everything, or NULL */
 static int saver_after;    /* minutes without a key, or 0 */
 static uint64_t touched;   /* the last key */
@@ -140,16 +142,17 @@ typedef struct { int x, w; } Span;
 static bool alone(void) { return !windowed && (W < WIDE || zoom); }
 static int left_width(void) { return iclamp(W * split / 100, 24, W - 41); }
 
-/* Where the panel is now. */
+/* Where the panel is now. Two programs side by side need the width, so then it is low. */
+static bool wide_pair(void) { return stacked && beside && !zoom; }
 static int side_panel(void) /* its columns, or 0 */
 {
     int w = iclamp(panel_width, 20, W / 3);
     bool room = windowed ? W >= 90 : W - left_width() - w - 2 >= 60;
-    return panel == AT_SIDE && !zoom && room ? w : 0;
+    return panel == AT_SIDE && !zoom && !wide_pair() && room ? w : 0;
 }
 static bool low_panel(void)
 {
-    return (zoom ? panel != NOWHERE && zoom_panel : panel == AT_LOW) && W >= 60 && H >= 16;
+    return (zoom ? panel != NOWHERE && zoom_panel : panel == AT_LOW || (panel == AT_SIDE && wide_pair())) && W >= 60 && H >= 16;
 }
 static bool panel_seen(void) { return side_panel() || low_panel(); }
 
@@ -192,20 +195,39 @@ static Area view_area(void)
     return (Area){x, l.y, imax(a.x + a.w - 1 - x, 0), l.h};
 }
 
-static bool both(void) { return stacked && !zoom && rows() >= 9; }
+enum { BESIDE_MIN = 41 }; /* columns for two programs and the line between them */
+
+static bool both(void)
+{
+    return stacked && !zoom && (beside ? program_span().w >= BESIDE_MIN && rows() >= 4 : rows() >= 9);
+}
 
 /* Where a program is, or would be if it were shown. */
 static Area area(const Pane *p)
 {
     Span s = program_span();
     Area a = {s.x, 1, s.w, rows()};
-    if (both()) {
+    if (both() && beside) { /* their names are on the line above them */
+        int w = iclamp(s.w * leftmost / 100, 20, s.w - 21);
+        a.y++;
+        a.h--;
+        if (p == slot[1])
+            a.x += w + 1;
+        a.w = p == slot[1] ? s.w - w - 1 : w;
+    } else if (both()) {
         int h = iclamp(rows() * upper / 100, 3, rows() - 4);
         if (p == slot[1])
             a.y += h + 1; /* its name is between them */
         a.h = p == slot[1] ? rows() - h - 1 : h;
     }
     return a;
+}
+
+/* Is that place in the lower or the right one of two programs? */
+static bool in_second(int x, int y)
+{
+    Area a = area(slot[1]);
+    return beside ? x >= a.x : y >= a.y;
 }
 
 static int index_of(const Pane *p)
@@ -1615,7 +1637,7 @@ static void copy_block(void)
     free(s);
 }
 
-static int lower_cross; /* where the one on the name of the lower program begins */
+static int name_cross[2]; /* where the ones on the names of two programs begin */
 
 static void draw_program(Pane *p)
 {
@@ -1625,19 +1647,21 @@ static void draw_program(Pane *p)
         p->view += (int)(v->pushed - p->seen);
     p->view = iclamp(p->view, 0, vt_history(v));
     p->seen = v->pushed;
-    if (p == slot[1] && both()) {
+    if (both() && (beside || p == slot[1])) {
+        /* A line above it with its name. If one is above the other, only the lower one has it. */
         bool keys = p == pane() && in_program;
-        scr_fill(a.x, a.y - 1, a.w, 1, scr_style(DK_TEXT, DK_PANEL, 0));
-        int w = draw_name(a.x, a.y - 1, a.w, p, p != pane() ? scr_style(DK_DIM, DK_PANEL, 0)
-                          : keys ? scr_selected() : scr_style(DK_BRIGHT, DK_PANEL, VA_BOLD), keys ? DK_SEL_BG : DK_PANEL, true);
-        lower_cross = a.x - 3 + w;
+        int x = a.x + 2;
+        scr_hline(a.x, a.y - 1, a.w, scr_style(keys ? DK_ACCENT : DK_LINE, DK_BG, 0));
+        int w = draw_name(x, a.y - 1, a.w - 2, p, p != pane() ? scr_style(DK_DIM, DK_BG, 0)
+                          : keys ? scr_selected() : scr_style(DK_BRIGHT, DK_BG, VA_BOLD), keys ? DK_SEL_BG : DK_BG, true);
+        name_cross[p == slot[1]] = x - 3 + w;
         if (keys)
-            shape(a.x, a.y - 1, w, DK_PANEL);
+            shape(x, a.y - 1, w, DK_BG);
     }
     if (p->view) {
         char t[32];
         int n = snprintf(t, sizeof t, " %d lines back ", p->view);
-        scr_text(a.x + a.w - n, a.y - 1, n, scr_style(DK_WARN, DK_PANEL, VA_BOLD), t);
+        scr_text(a.x + a.w - n, a.y - 1, n, scr_style(DK_WARN, a.y > 1 ? DK_BG : DK_PANEL, VA_BOLD), t);
     }
     draw_cells(p, a);
     draw_signs(p, a);
@@ -1655,13 +1679,23 @@ static void draw_programs(Span s)
     nsigns = 0;
     scr_fill(s.x, 0, s.w, 1, scr_style(DK_TEXT, DK_PANEL, 0));
     if (!windowed && (viewing || !npanes))
-        draw_preview((Area){s.x, 0, s.w, 1 + (npanes && both() ? area(slot[0]).h : rows())});
+        draw_preview(!npanes || !both() ? (Area){s.x, 0, s.w, 1 + rows()}
+                     : beside ? (Area){s.x, 0, area(slot[0]).w, 1 + rows()} : (Area){s.x, 0, s.w, 1 + area(slot[0]).h});
     tabs(s, -1, NULL); /* with the name of what is in the preview */
-    if (both())
+    if (both()) {
         for (int i = viewing; i < 2; i++)
             draw_program(slot[i]);
-    else if (npanes && !viewing)
+        if (beside) {
+            Style line = scr_style(DK_LINE, DK_BG, 0);
+            int x = area(slot[1]).x - 1;
+            scr_vline(x, 1, rows(), line);
+            if (!viewing)
+                scr_text(x, 1, 1, line, ascii_only ? "+" : "\u252C");
+        }
+    }
+    else if (npanes && !viewing) {
         draw_program(pane());
+    }
 }
 
 /* The files in their window, with the preview beside them. */
@@ -1867,7 +1901,8 @@ static const Hint help[] = {
     {"1-9 n p", "choose a program, the next, the previous"},
     {"0", "the preview of the file under the cursor"},
     {"s", "two programs, one above the other, and back"},
-    {"o", "to the other one of them; also the up and down arrows"},
+    {"v", "two programs side by side, and back"},
+    {"o", "to the other one of them; also the arrows"},
     {"< > + -", "move the borders"},
     {"PgUp PgDn", "read what has scrolled away in a shell"},
     {"[ ]", "choose an earlier or a later command of the shell"},
@@ -1953,7 +1988,8 @@ static const struct {
     {"Song: the previous one", "", OWN, OWN_PREVIOUS, I_PREVIOUS},
     {"All programs at a glance", "w", IN_PROGRAM, 'w', I_LAYOUT},
     {"Zoom the program", "z", IN_PROGRAM, 'z', I_ZOOM},
-    {"Two programs, one above the other, or one", "s", IN_PROGRAM, 's', I_SPLIT},
+    {"Two programs, one above the other, or one", "s", IN_PROGRAM, 's', I_HEIGHT},
+    {"Two programs side by side, or one", "v", IN_PROGRAM, 'v', I_SPLIT},
     {"Earlier command of the shell", "[", IN_PROGRAM, '[', I_HISTORY},
     {"Copy what the command wrote", "y", IN_PROGRAM, 'y', I_COPY},
     {"Close the program", "x", IN_PROGRAM, 'x', I_CLOSE},
@@ -2241,8 +2277,8 @@ static void draw_status(void)
 static const struct { const char *key, *text; int press; bool program; const char *icon; } after_keys[] = {
     {"Tab", "files or program", K_TAB, true, I_SWAP}, {"f", "files", 'f', false, I_FILES}, {"w", "all at a glance", 'w', true, I_LAYOUT},
     {"1-9", "choose a program", 0, true, I_WINDOW}, {"n", "the next one", 'n', true, I_RIGHT}, {"p", "the previous one", 'p', true, I_LEFT},
-    {"z", "whole window", 'z', true, I_ZOOM}, {"i", "panel: side or low", 'i', false, I_LOAD}, {"s", "two programs, or one", 's', true, I_SPLIT}, {"o", "the other of the two", 'o', true, I_SWAP},
-    {"< >", "width", 0, true, I_WIDTH}, {"+ -", "height of the two", 0, true, I_HEIGHT}, {"PgUp", "read back", K_PGUP, true, I_UP},
+    {"z", "whole window", 'z', true, I_ZOOM}, {"i", "panel: side or low", 'i', false, I_LOAD}, {"s", "two, one above", 's', true, I_HEIGHT}, {"v", "two, side by side", 'v', true, I_SPLIT}, {"o", "the other of the two", 'o', true, I_SWAP},
+    {"< >", "width", 0, true, I_WIDTH}, {"+ -", "line between the two", 0, true, I_MOVE}, {"PgUp", "read back", K_PGUP, true, I_UP},
     {"a", "start a program", 'a', false, I_START}, {"$", "shell", '$', false, I_SHELL}, {":", "find anything", ':', false, I_SEARCH},
     {"[ ]", "commands of a shell", '[', true, I_HISTORY}, {"y", "copy its output", 'y', true, I_COPY},
     {"x", "close", 'x', true, I_CLOSE}, {"d", "detach", 'd', false, I_DETACH}, {"t", "theme", 't', false, I_THEME}, {",", "settings", ',', false, I_SETTINGS}, {"?", "help", '?', false, I_ASK},
@@ -2483,8 +2519,19 @@ static void draw(void)
             Area a = area(pane());
             if (dimmed)
                 scr_dim(0, 1, left_width(), rows());
-            scr_vline(left_width(), a.y - 1, a.h + 1, scr_style(DK_ACCENT, DK_BG, 0));
+            if (a.x == left_width() + 1)
+                scr_vline(left_width(), a.y - 1, a.h + 1, scr_style(DK_ACCENT, DK_BG, 0));
         }
+    }
+    if (both() && (!alone() || in_program)) { /* the line between them meets the borders */
+        Area a = area(slot[1]);
+        Span s = program_span();
+        if (side_panel())
+            scr_join(a.x + a.w, a.y - 1, true);
+        if (beside && low_panel())
+            scr_text(a.x - 1, rows() + 1, 1, scr_style(DK_LINE, DK_BG, 0), ascii_only ? "+" : "\u2534");
+        if (s.x && !(beside && viewing))
+            scr_join(s.x - 1, a.y - 1, false);
     }
     if (window_open())
         draw_window();
@@ -2941,18 +2988,23 @@ static void toggle_zoom(void)
 
 static void open_shell(void);
 
-static void toggle_stacked(void)
+static void toggle_two(bool side)
 {
     if (!npanes) {
         complain("Start a program first");
         return;
     }
-    if (stacked) {
+    if (stacked && beside == side) {
         stacked = false;
         slot[0] = pane();
-    } else if (rows() < 9) {
+    } else if (!side && rows() < 9) {
         complain("The window is too low for two programs");
         return;
+    } else if (side && program_span().w < BESIDE_MIN) {
+        complain("The window is too narrow for two programs side by side");
+        return;
+    } else if (stacked) { /* the same two in the other way */
+        beside = side;
     } else {
         Pane *top = pane(), *low = index_of(previous) >= 0 && previous != top ? previous
                                    : npanes > 1 ? panes[(cur + 1) % npanes] : NULL;
@@ -2964,6 +3016,7 @@ static void toggle_stacked(void)
             slot[0] = top;
         }
         slot[1] = low;
+        beside = side;
         stacked = true;
     }
     zoom = false;
@@ -2971,15 +3024,16 @@ static void toggle_stacked(void)
     focus(true);
 }
 
-static void other_half(int which) /* 0 upper, 1 lower, -1 the other */
+static void other_half(int which) /* 0 upper or left, 1 lower or right, -1 the other */
 {
     if (stacked)
         show_pane(index_of(slot[which >= 0 ? which : slot[0] == pane()]));
 }
 
-static void move_lower_border(int by)
+static void move_middle(int by) /* the line between two programs */
 {
-    upper = iclamp(upper + by, 10, 90);
+    int *at = beside ? &leftmost : &upper;
+    *at = iclamp(*at + by, 10, 90);
     fit_panes();
 }
 
@@ -3142,6 +3196,12 @@ static void next_panel(void)
     if (zoom) { /* there it is low or nowhere */
         zoom_panel = !zoom_panel || panel == NOWHERE;
         panel = panel == NOWHERE ? AT_LOW : panel;
+    } else if (wide_pair()) { /* there too, but it is not forgotten that it was at the side */
+        static int was = AT_SIDE;
+        int now = panel == NOWHERE ? was : NOWHERE;
+        if (panel != NOWHERE)
+            was = panel;
+        panel = now;
     } else {
         panel = (panel + 1) % 3;
     }
@@ -3183,8 +3243,16 @@ static void prefix_command(const Event *ev)
     case 'n': if (npanes) show_pane((cur + 1) % npanes); break;
     case 'p': if (npanes) show_pane((cur + npanes - 1) % npanes); break;
     case 'x': ask_close(); break;
-    case '<': case K_LEFT: move_border(-3); keep = true; break;
-    case '>': case K_RIGHT: move_border(3); keep = true; break;
+    case K_LEFT: case K_RIGHT:
+        if (both() && beside) {
+            other_half(ev->key == K_RIGHT);
+            break;
+        }
+        move_border(ev->key == K_RIGHT ? 3 : -3);
+        keep = true;
+        break;
+    case '<': move_border(-3); keep = true; break;
+    case '>': move_border(3); keep = true; break;
     case K_PGUP: scroll_back(area(pane()).h - 1); keep = true; break;
     case K_PGDN: scroll_back(1 - area(pane()).h); keep = true; break;
     case '[': keep = step_block(-1); break;
@@ -3194,12 +3262,13 @@ static void prefix_command(const Event *ev)
         if (npanes && pane()->block)
             leave_block(pane());
         break;
-    case 's': toggle_stacked(); break;
+    case 's': toggle_two(false); break;
+    case 'v': toggle_two(true); break;
     case 'o': other_half(-1); break;
     case K_UP: other_half(0); break;
     case K_DOWN: other_half(1); break;
-    case '+': move_lower_border(5); keep = true; break;
-    case '-': move_lower_border(-5); keep = true; break;
+    case '+': move_middle(5); keep = true; break;
+    case '-': move_middle(-5); keep = true; break;
     case 'd': detach(); break;
     case 't': open_themes(); break;
     case ',': open_settings(); break;
@@ -3567,7 +3636,7 @@ static void save_layout(void)
 {
     static Layout l;
     char dir[PATH_SIZE];
-    l = (Layout){.split = split, .upper = upper, .below = -1, .in_program = in_program};
+    l = (Layout){.split = split, .upper = upper, .left = leftmost, .beside = beside, .below = -1, .in_program = in_program};
     snprintf(l.dir, sizeof l.dir, "%s", files.dir);
     for (int i = 0; i < npanes; i++) {
         Pane *p = panes[i];
@@ -3648,6 +3717,8 @@ static void open_layout(const char *name)
     save_split(); /* that of the layout is only for now */
     split = l.split;
     upper = l.upper;
+    leftmost = l.left;
+    beside = l.beside;
     stacked = zoom = false;
     if (npanes)
         slot[0] = pane();
@@ -4104,7 +4175,7 @@ static void panel_mouse(const Event *ev)
 
 static void mouse(const Event *ev)
 {
-    static enum { NOT, SIDE, HEIGHT, PANEL } dragging;
+    static enum { NOT, SIDE, MIDDLE, PANEL } dragging;
     static const Pane *held; /* a button was pressed on it */
     if (saver) {
         if (ev->act == MA_DOWN)
@@ -4149,9 +4220,13 @@ static void mouse(const Event *ev)
         dragging = SIDE;
         return;
     }
-    if (dragging == HEIGHT) {
+    if (dragging == MIDDLE) {
         if (ev->act == MA_MOVE) {
-            upper = iclamp((ev->y * 100 - 50) / rows(), 10, 90);
+            Span s = program_span();
+            if (beside)
+                leftmost = iclamp(((ev->x - s.x) * 100 + s.w - 1) / s.w, 10, 90);
+            else
+                upper = iclamp((ev->y * 100 - 50) / rows(), 10, 90);
             fit_panes();
         }
         return;
@@ -4209,7 +4284,7 @@ static void mouse(const Event *ev)
     }
     Span s = program_span();
     Pane *p = pane();
-    if (!windowed && ev->act == MA_WHEEL && ev->y > 0 && (!p || (viewing && !(both() && ev->y >= area(slot[1]).y)))) {
+    if (!windowed && ev->act == MA_WHEEL && ev->y > 0 && (!p || (viewing && !(both() && in_second(ev->x, ev->y))))) {
         preview_scroll(ev->wheel * 3);
         return;
     }
@@ -4231,16 +4306,23 @@ static void mouse(const Event *ev)
         return;
     }
     if (both()) {
-        if (ev->act == MA_DOWN && ev->y == area(slot[1]).y - 1) {
-            if (ev->btn == 1 && ev->x >= lower_cross && ev->x < lower_cross + 3) {
-                show_pane(index_of(slot[1]));
-                ask_close();
-                return;
-            }
-            dragging = HEIGHT;
+        bool second = in_second(ev->x, ev->y);
+        if (ev->act == MA_DOWN && beside && ev->x == area(slot[1]).x - 1) {
+            dragging = MIDDLE;
             return;
         }
-        p = slot[ev->y >= area(slot[1]).y];
+        if (ev->act == MA_DOWN && ev->y == area(slot[1]).y - 1 && !(beside && viewing && !second)) { /* a name */
+            int which = second || !beside, at = name_cross[which];
+            bool on_cross = ev->btn == 1 && ev->x >= at && ev->x < at + 3;
+            if (on_cross || beside)
+                show_pane(index_of(slot[which]));
+            if (on_cross)
+                ask_close();
+            else if (!beside)
+                dragging = MIDDLE;
+            return;
+        }
+        p = slot[second];
     }
     if (viewing && !seen(p) && ev->act != MA_UP)
         return; /* the preview does not use the mouse */

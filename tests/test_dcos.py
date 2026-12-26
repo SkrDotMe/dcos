@@ -20,7 +20,12 @@ def size():
     c = os.get_terminal_size()
     return f"{c.lines} {c.columns}"
 tty.setcbreak(0)
-signal.signal(signal.SIGWINCH, lambda *a: put(f"\033[2;1Hsize {size()} "))
+def resized(*a):
+    told = ""
+    while told != size():  # another change may have come in the middle of this
+        told = size()
+        put(f"\033[2;1Hsize {told} ")
+signal.signal(signal.SIGWINCH, resized)
 put(f"\033[?1049h\033[H{name} <{' '.join(sys.argv[1:])}> {size()}")
 while True:
     k = os.read(0, 1).decode()
@@ -341,8 +346,11 @@ def test_two_programs(t):
     t.type("echo b''elow")
     t.keys("Enter")
     t.see("\u2502below")
-    t.keys("C-Space", "+", "+", "Escape")
+    t.keys("C-Space", "+", "+")
     t.see("size 19 71")
+    t.see("z zoom")
+    t.keys("Escape")                    # alone: with the next key it would be Alt
+    t.gone("z zoom")
     t.keys("C-Space", "z")
     t.gone("dctop <>")
     t.keys("C-Space", "z")
@@ -375,12 +383,125 @@ def test_two_programs_with_the_mouse(t):
     click(t, 60, 5)
     t.type("m")
     t.see("key m")
-    t.type(f"\x1b[<0;61;18M\x1b[<32;61;12M\x1b[<0;61;12m") # drag the name of the lower one
+    t.type(f"\x1b[<0;71;18M\x1b[<32;61;12M\x1b[<0;61;12m") # drag the name of the lower one
     t.see("size 10 71")
     click(t, 60, 20)
     t.type("echo lo''wer")
     t.keys("Enter")
     t.see("\u2502lower")
+
+
+def test_line_between_two_programs(t):
+    t.window()
+    t.start(h=40)
+    t.see("1 shell")
+    t.keys("C-Space", "s")
+    t.wait(lambda: any(re.match("\u2500\u2500 \\d shell \u00d7 \u2500{70,}[\u2524\u253c]", r) for r in t.screen().split("\n")), "no line")
+
+
+def test_side_by_side(t):
+    with_top(t)
+    t.keys("C-Space", "v")               # there is only one: a shell comes beside it
+    t.see("size 27 35")
+    t.see("\u252c\u2500\u2500 2 shell \u00d7 \u2500")
+    t.see("\u251c\u2500\u2500 1 dctop \u00d7 \u2500")
+    t.type("stty size")
+    t.keys("Enter")
+    t.see("27 35")
+    t.keys("C-Space", "Left")
+    t.type("k")
+    t.see("key k")
+    t.keys("C-Space", "+")
+    t.see("size 27 39")
+    t.see("z zoom")
+    t.keys("Escape")
+    t.gone("z zoom")
+    t.keys("C-Space", "Right")
+    t.type("echo ri''ght")
+    t.keys("Enter")
+    t.see("\u2502right")
+    x = [r for r in t.screen().split("\n") if "\u252c" in r][0].index("\u252c") + 1
+    t.type(f"\x1b[<0;{x};9M\x1b[<32;{x - 10};9M\x1b[<0;{x - 10};9m")   # the line is dragged
+    t.see("size 27 29")
+    click(t, 55, 10)
+    t.type("m")
+    t.see("key m")
+    t.keys("C-Space", "s")               # the same two in the other way
+    t.see("size 16 71")
+    t.keys("C-Space", "v")
+    t.see("size 27 29")
+    t.keys("C-Space", "Tab")             # the preview takes the left one
+    t.see("Enter open")
+    t.type("0")
+    t.gone("dctop <>")
+    t.see("\u2502right")
+    t.keys("C-Space", "1")
+    t.see("dctop <>")
+    t.keys("C-Space", "v")
+    t.see("size 28 71")
+    t.gone("\u2502right")
+    t.keys("C-Space", "v")
+    t.see("\u2502right")
+    for w, h in ((60, 20), (40, 10), (30, 8), (200, 50), (120, 30)):
+        t.tmux("resize-window", "-t", "t", "-x", str(w), "-y", str(h))
+        time.sleep(0.15)
+    t.see("size 27 29")
+    row = [r for r in t.screen().split("\n") if "\u252c" in r][0]
+    click(t, row.index("\u00d7", row.index("2 shell")), 1)
+    t.see("Close shell?")
+    t.type("y")
+    t.see("size 28 71")
+
+
+def test_layout_side_by_side(t):
+    with_top(t)
+    t.keys("C-Space", "v")
+    t.keys("C-Space", "+")
+    t.see("size 27 39")
+    t.see("z zoom")
+    t.keys("Escape")
+    t.gone("z zoom")
+    t.keys("C-Space", ":")
+    t.type("save layout")
+    t.see("Save the layout")
+    t.keys("Enter")
+    t.see("Name of the layout:")
+    t.type("pair")
+    t.keys("Enter")
+    t.see("Saved.")
+    assert "left = 55" in open(t.home + "/.config/dcos/layouts/pair").read()
+    t.keys("C-Space", "Left")
+    t.keys("C-Space", "v")
+    t.see("size 28 71")
+    t.keys("C-Space", ":")
+    t.type("pair")
+    t.wait(lambda: re.search(r"\u2502 +pair .*layout", t.screen()), "not found")
+    t.keys("Enter")
+    t.see("Layout pair")
+    t.see("size 27 39")
+
+
+def test_panel_goes_low_with_two_side_by_side(t):
+    t.window()
+    t.start(h=40)
+    t.see("1 shell")
+    at_side = lambda: "PROGRAMS" in t.screen()
+    t.see("PROGRAMS")
+    t.keys("C-Space", "v")
+    t.wait(lambda: not at_side() and any(re.match(" CPU .* MEM .* DISK ", r) for r in t.screen().split("\n")), "not low")
+    t.keys("C-Space", "i")
+    t.see("No panel")
+    t.gone("DISK")
+    t.keys("C-Space", "i")
+    t.see("DISK")
+    assert not at_side()
+    t.see("\u2500\u2534\u2500")
+    t.keys("C-Space", "s")
+    t.see("PROGRAMS")
+    t.keys("C-Space", "v")
+    t.gone("PROGRAMS")
+    t.keys("C-Space", "v")
+    t.see("PROGRAMS")
 
 
 def test_two_programs_in_small_windows(t):

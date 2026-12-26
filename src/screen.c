@@ -184,6 +184,22 @@ void scr_vline(int x, int y, int h, Style s)
         put(x, y + j, (VCell){ascii ? '|' : 0x2502, s.fg, s.bg, s.attr});
 }
 
+void scr_hline(int x, int y, int w, Style s)
+{
+    for (int i = 0; i < w; i++)
+        put(x + i, y, (VCell){ascii ? '-' : 0x2500, s.fg, s.bg, s.attr});
+}
+
+void scr_join(int x, int y, bool from_left)
+{
+    if (x < 0 || x >= W || y < 0 || y >= H)
+        return;
+    VCell c = now[y * W + x];
+    uint32_t other = from_left ? 0x251C : 0x2524; /* a line on the other side of it */
+    c.ch = ascii ? '+' : c.ch == other ? 0x253C : from_left ? 0x2524 : 0x251C;
+    put(x, y, c);
+}
+
 void scr_frame(int x, int y, int w, int h, Style s)
 {
     for (int i = x + 1; i < x + w - 1; i++) {

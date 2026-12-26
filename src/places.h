@@ -25,7 +25,8 @@ typedef struct {
 
 typedef struct {
     char dir[PATH_SIZE];
-    int split, upper;  /* widths and heights, per cent */
+    int split, upper, left; /* widths and heights, per cent */
+    bool beside;       /* two programs are side by side: above is the left one */
     LayoutProgram program[LAYOUT_MAX];
     int n;
     int above, below;  /* the program that is seen, and the one below it or -1 */

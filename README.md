@@ -17,7 +17,7 @@ plain C with nothing but libc.
   something else.
 - **All programs at a glance:** `Ctrl+Space` `w` shows them side by side, alive, to
   choose or close one.
-- **Two programs at once**, one above the other, such as an editor and a shell.
+- **Two programs at once**, one above the other or side by side, such as an editor and a shell.
 - **Commands as blocks:** in a shell each command has `✓` or `✗` and its time beside it.
   Two keys go from one command to another, and one copies what it wrote.
 - **It tells what happened:** a tab shows how long its command has run and whether it
@@ -82,6 +82,10 @@ A JSON file open in dcjson. The theme is nord.
 An editor and a shell.
 
 ![dcedit above a shell that has compiled and run the file](screenshots/two.png)
+
+The same two side by side.
+
+![dcedit at the left of a shell, with a line between them](screenshots/beside.png)
 
 With a Nerd Font and `icons = yes`: icons on the tabs, the panel and the files.
 
@@ -223,9 +227,10 @@ it, a panel shows what can follow, and a click on it does the same. The keys are
 | `a`, `$` | the list of programs, a shell |
 | `1`-`9`, `n`, `p` | choose a program, the next, the previous |
 | `s` | two programs, one above the other, and back |
-| `o`, `↑` `↓` | to the other one of them |
+| `v` | two programs side by side, and back |
+| `o`, arrows | to the other one of them |
 | `<` `>` | the width of the panel, or of the files in their window |
-| `+` `-` | the height of two programs |
+| `+` `-` | the line between two programs |
 | `PgUp` `PgDn` | read what has scrolled away in a shell; also `Shift+PgUp` |
 | `[` `]` | an earlier command of the shell, a later one |
 | `y` | copy what the chosen command wrote, or else the last one |
@@ -251,7 +256,8 @@ whose names do not begin with `dc`. The same letters work in *Open with* (`o` in
 
 `Ctrl+Space` `i` moves it from the side to two lines below the programs, takes it away and
 brings it back. A program in the whole window (`z`) has the two lines too, unless
-`zoom_panel = no`.
+`zoom_panel = no`. Two programs side by side need the width, so the panel is on two lines
+as long as they are there.
 
 | Part | What it tells |
 |---|---|
@@ -298,7 +304,7 @@ have 60 columns.
 
 The preview is then tab `0 view`, which cannot be closed. Moving in the files brings it in
 the place of the program, which goes on running; `Tab`, its number or a click on its tab
-brings the program back. Of two programs, the lower one stays. With `follow = no` the
+brings the program back. Of two programs, the lower or the right one stays. With `follow = no` the
 preview comes only with `0`, `Ctrl+Space` `0` or a click on its tab. In a window narrower
 than 80 columns one side is shown at a time.
 
@@ -332,9 +338,12 @@ command that runs in a shell.
 
 ### Two programs
 
-`Ctrl+Space` `s` shows the program you are in and the one before it. If there is only
-one, a shell opens below it. Choosing another tab puts that one in the place of the
-program you are in, and closing one gives its room to the other.
+`Ctrl+Space` `s` shows the program you are in and the one before it, one above the other,
+and `Ctrl+Space` `v` shows them side by side. The same key again leaves one, and the other
+key turns them the other way. If there is only one program, a shell opens with it. Choosing another tab puts that one in the place of the
+program you are in, and closing one gives its room to the other. A line is between
+them, and the name on it is highlighted where the keys go. Drag the line, or use
+`Ctrl+Space` `+` and `-`, to give one of them more room.
 
 ### What happened
 

@@ -33,6 +33,9 @@ int scr_width(const char *text);
 void scr_frame(int x, int y, int w, int h, Style s);
 void scr_box(int x, int y, int w, int h, const char *title);
 void scr_vline(int x, int y, int h, Style s);
+void scr_hline(int x, int y, int w, Style s);
+/* Joins a line that comes from the left or from the right to an upright one. */
+void scr_join(int x, int y, bool from_left);
 /* Shows on a line of h rows which part of a list is seen, if it is not all. */
 void scr_bar(int x, int y, int h, int total, int first, int page, Style s);
 /* A cell of a program, with its colours fitted to the theme. */

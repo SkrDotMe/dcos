@@ -231,7 +231,7 @@ static char *full(const char *s) /* the opposite of path_short */
 bool layout_read(const char *name, Layout *l)
 {
     char path[PATH_SIZE], line[PATH_SIZE + 40];
-    *l = (Layout){.split = 40, .upper = 60, .below = -1};
+    *l = (Layout){.split = 40, .upper = 60, .left = 50, .below = -1};
     FILE *f = layout_file(path, sizeof path, name) ? fopen(path, "r") : NULL;
     if (!f)
         return false;
@@ -252,6 +252,9 @@ bool layout_read(const char *name, Layout *l)
             l->split = iclamp(atoi(v), 15, 80);
         } else if (!strcmp(k, "upper")) {
             l->upper = iclamp(atoi(v), 10, 90);
+        } else if (!strcmp(k, "left")) { /* only if they are side by side */
+            l->left = iclamp(atoi(v), 10, 90);
+            l->beside = true;
         } else if (!strcmp(k, "program") && l->n < LAYOUT_MAX) {
             l->program[l->n++] = (LayoutProgram){xstrdup(trim(v)), NULL, NULL};
         } else if (!strcmp(k, "file") && p && !p->file) {
@@ -293,6 +296,8 @@ bool layout_write(const char *name, const Layout *l)
         return false;
     put(f, "folder", l->dir);
     fprintf(f, "split = %d\nupper = %d\n", l->split, l->upper);
+    if (l->beside)
+        fprintf(f, "left = %d\n", l->left);
     for (int i = 0; i < l->n; i++) {
         fprintf(f, "\nprogram = %s\n", l->program[i].name);
         if (l->program[i].file)

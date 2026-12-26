@@ -64,6 +64,7 @@
 #define I_DETACH      "\uf08b" /* fa-sign_out */
 #define I_HEIGHT      "\uf07d" /* fa-arrows_v */
 #define I_WIDTH       "\uf07e" /* fa-arrows_h */
+#define I_MOVE        "\uf047" /* fa-arrows */
 #define I_PREVIOUS    "\uf048" /* fa-step_backward */
 #define I_PAUSE       "\uf04c" /* fa-pause */
 #define I_NEXT        "\uf051" /* fa-step_forward */
