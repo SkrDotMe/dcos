@@ -128,6 +128,10 @@ dcos --list       # which programs there are
 
 dcos starts with a shell in that folder.
 
+The keys on a card to print: [cheatsheet.pdf](docs/cheatsheet.pdf) is A6, a quarter of A4, and
+[cheatsheet-a4.pdf](docs/cheatsheet-a4.pdf) has four of them on a sheet of A4 with lines to
+cut along. Print them in their actual size (100%).
+
 ### In the files
 
 `Ctrl+Space` `f`, or a click on the tab `0 files` or on the folder at the top, opens the
