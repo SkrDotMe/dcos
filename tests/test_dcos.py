@@ -1962,6 +1962,33 @@ def test_long_song_and_visualizer(t):
     s.close()
 
 
+def test_radio_has_no_time_line(t):
+    s, now, done, asked = play(t, True)
+    t.window("panel_parts = cpu song programs\n")
+    t.start(h=40)
+    t.see("3:20")
+    line = lambda: [r for r in side(t) if "\u2501" in r or "\u2500" in r]
+    assert line()
+    now.update(title="Radio - Night", artist="", duration=0)
+    t.see("Night")
+    t.wait(lambda: not line(), "the line is still there")
+    rows = [r.strip() for r in side(t)]
+    i = rows.index("Night")
+    assert rows[i + 1] == "Radio" and re.match(r"\d+:\d\d$", rows[i + 2]) and "vol 70%" in rows[i + 3], rows
+    assert "\u2588" in rows[i + 4] and not rows[i + 5] and rows[i + 6] == "PROGRAMS", rows
+    t.tmux("resize-window", "-t", "t", "-x", "120", "-y", "12")
+    t.gone("vol 70%")
+    t.see("\u266a Night")
+    rows = [r.strip() for r in side(t)]
+    assert "\u25b8\u25b8" in rows[rows.index("\u266a Night") + 1] and not line(), rows
+    t.tmux("resize-window", "-t", "t", "-x", "120", "-y", "40")
+    t.see("vol 70%")
+    t.keys("C-Space", "i")
+    t.see("Night  Radio")
+    assert "\u2501" not in t.screen().split("\n")[38]
+    s.close()
+
+
 def test_use_of_programs(t):
     t.window()
     t.start(h=40)

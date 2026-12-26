@@ -251,7 +251,7 @@ above is the share of all processors.
 While a song plays, a title or an artist that is too long for the panel moves slowly to its
 end and back. The last line of the song is a visualizer, from the low sounds to the high
 ones. It needs a dcamp that tells its levels; with an older one, in a low window and with
-`visualizer = no` the line is left out.
+`visualizer = no` the line is left out. A radio station has no end, so it has no time line.
 
 The numbers turn yellow at 80% and red at 95%, those of the disk at 90% and 95%.
 

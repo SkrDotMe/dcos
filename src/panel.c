@@ -288,12 +288,15 @@ static int buttons(int x, int y)
     return at - 3 - x;
 }
 
-static void song_bar(int x, int y, int w)
+/* Not for a radio station, which has no end. Returns the lines it took. */
+static int song_bar(int x, int y, int w)
 {
     const Song *s = song_get();
-    bar(x, y, w, s->duration ? (double)song_position() / s->duration : 0, s->playing ? DK_ACCENT2 : DK_DIM);
-    if (s->duration)
-        spot(ON_TIME, 0, x, y, w, 1);
+    if (!s->duration)
+        return 0;
+    bar(x, y, w, (double)song_position() / s->duration, s->playing ? DK_ACCENT2 : DK_DIM);
+    spot(ON_TIME, 0, x, y, w, 1);
+    return 1;
 }
 
 static int volume(int x, int y, int w)
@@ -320,7 +323,7 @@ static int rows_of(Part p, const Facts *f, int level, int programs)
     switch (p) {
     case PART_CPU: return level == ROOMY ? 3 : level == CLOSE ? 2 : 1;
     case PART_NETWORK: return f->net.down < 0 && npast > 2 ? 0 : level == ROOMY ? 2 : 1;
-    case PART_SONG: return !s->on ? 0 : level == ROOMY ? 5 + (s->artist[0] != 0) + (level_room && song_levels(&(int){0})) : 3;
+    case PART_SONG: return !s->on ? 0 : (s->duration > 0) + (level == ROOMY ? 4 + (s->artist[0] != 0) + (level_room && song_levels(&(int){0})) : 2);
     case PART_PROGRAMS: return programs ? programs + 1 : 0;
     default: return !meter(p, f, &m) ? 0 : level == TIGHT ? 1 : 2;
     }
@@ -366,7 +369,7 @@ static void side_song(int x, int y, int w, int level)
     slide(x + in, y++, w - in, scr_style(s->playing ? DK_BRIGHT : DK_TEXT, DK_BG, VA_BOLD), s->title);
     if (level == ROOMY && s->artist[0])
         slide(x, y++, w, scr_style(DK_DIM, DK_BG, 0), s->artist);
-    song_bar(x, y++, w);
+    y += song_bar(x, y, w);
     if (level == ROOMY) {
         scr_text(x, y, w, scr_style(DK_DIM, DK_BG, 0), t);
         at_right(x + 8, y, w - 8, scr_style(DK_DIM, DK_BG, 0), of);
