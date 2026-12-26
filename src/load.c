@@ -1,10 +1,12 @@
 #include "load.h"
 
 #include <dirent.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/statvfs.h>
+#include <unistd.h>
 
 #include "util.h"
 
@@ -134,6 +136,39 @@ int battery_read(bool *charging)
     if (d)
         closedir(d);
     return left;
+}
+
+void sessions_read(const pid_t *of, double *used, int n)
+{
+    double tick = (double)sysconf(_SC_CLK_TCK);
+    DIR *d = opendir("/proc");
+    for (int i = 0; i < n; i++)
+        used[i] = 0;
+    for (struct dirent *e; d && (e = readdir(d));) {
+        char path[280], line[512];
+        if (e->d_name[0] < '1' || e->d_name[0] > '9')
+            continue;
+        snprintf(path, sizeof path, "%s/stat", e->d_name);
+        int fd = openat(dirfd(d), path, O_RDONLY | O_CLOEXEC);
+        ssize_t k = fd < 0 ? -1 : read(fd, line, sizeof line - 1);
+        if (fd >= 0)
+            close(fd);
+        if (k <= 0) /* it has ended */
+            continue;
+        line[k] = 0;
+        const char *s = strrchr(line, ')'); /* the name before it may be anything */
+        int session, i = 0;
+        unsigned long long user, sys;
+        long long users, syss; /* of its children */
+        if (!s || sscanf(s + 1, " %*c %*d %*d %d", &session) != 1)
+            continue;
+        while (i < n && of[i] != session)
+            i++;
+        if (i < n && sscanf(s + 1, " %*c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u %llu %llu %lld %lld", &user, &sys, &users, &syss) == 4)
+            used[i] += ((double)user + (double)sys + (double)users + (double)syss) / tick;
+    }
+    if (d)
+        closedir(d);
 }
 
 int disk_read(const char *dir)

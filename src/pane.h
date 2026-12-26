@@ -37,6 +37,9 @@ typedef struct {
     bool tells;                    /* the shell tells how its commands end */
     int job_status;                /* how the last one did, or -1 */
     uint64_t job_took;             /* and how long it was, or 0 when it is not shown any more */
+    double used;                   /* seconds of processor time, as it was read the last time */
+    int cpu;                       /* of one processor, in tenths of a per cent, or -1 */
+    bool used_known;
 } Pane;
 
 /* Runs a command of the shell with a file as its last argument, or without one

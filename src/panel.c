@@ -80,7 +80,22 @@ static void spot(Spot what, int ref, int x, int y, int w, int h)
     }
 }
 
-void panel_forget(void) { nspots = 0; }
+static uint64_t slide_at; /* when a long name moves, or 0 */
+static int level_room;    /* columns of the visualizer, or 0 */
+static bool visualizer = true;
+
+int panel_wait(uint64_t now) { return !slide_at ? -1 : slide_at > now + 16 ? (int)(slide_at - now) : 16; }
+int panel_levels(void) { return level_room; }
+void panel_visualizer(bool on) { visualizer = on; }
+
+static void start(void)
+{
+    nspots = 0;
+    slide_at = 0;
+    level_room = 0;
+}
+
+void panel_forget(void) { start(); }
 
 Spot panel_at(int x, int y, int *ref)
 {
@@ -218,6 +233,44 @@ static int net_text(int x, int y, int w, const Net *n)
 
 /* ---- the song ---------------------------------------------------------- */
 
+/* A text that is too long goes slowly to its end and back while the song plays. */
+static void slide(int x, int y, int w, Style st, const char *text)
+{
+    enum { REST = 2500, STEP = 350 }; /* at both ends, and for each column */
+    static char title[sizeof song_get()->title];
+    static uint64_t since;
+    const Song *s = song_get();
+    uint64_t t = now_ms();
+    int over = scr_width(text) - w;
+    if (strcmp(title, s->title) != 0) {
+        memcpy(title, s->title, sizeof title);
+        since = t;
+    }
+    if (over <= 0 || w < 1 || !s->playing) {
+        scr_text(x, y, w, st, text);
+        return;
+    }
+    int way = REST + over * STEP, at = (int)((t - since) % (uint64_t)(2 * way)), k = at % way;
+    int gone = k < REST ? 0 : (k - REST) / STEP + 1;
+    uint64_t next = t + (uint64_t)(k < REST ? REST - k : STEP - (k - REST) % STEP);
+    slide_at = slide_at && slide_at < next ? slide_at : next;
+    scr_from(x, y, w, st, text, at < way ? gone : over - gone);
+}
+
+/* The sound from the low to the high, a bar in each column. */
+static void draw_levels(int x, int y, int w)
+{
+    int n;
+    const int *v = song_levels(&n);
+    for (int i = 0; i < w; i++) {
+        int k = v[i * n / w] * 8 / 100;
+        char c[4] = "\u2581";
+        c[2] = (char)(c[2] + iclamp(k - 1, 0, 7));
+        scr_text(x + i, y, 1, scr_style(!k ? DK_LINE : k > 5 ? DK_ACCENT : DK_ACCENT2, DK_BG, 0),
+                 !plain ? c : !k ? "_" : k < 3 ? "." : k < 6 ? ":" : "#");
+    }
+}
+
 /* Previous, pause or play, and next. Returns the columns. */
 static int buttons(int x, int y)
 {
@@ -267,7 +320,7 @@ static int rows_of(Part p, const Facts *f, int level, int programs)
     switch (p) {
     case PART_CPU: return level == ROOMY ? 3 : level == CLOSE ? 2 : 1;
     case PART_NETWORK: return f->net.down < 0 && npast > 2 ? 0 : level == ROOMY ? 2 : 1;
-    case PART_SONG: return !s->on ? 0 : level == ROOMY ? 5 + (s->artist[0] != 0) : 3;
+    case PART_SONG: return !s->on ? 0 : level == ROOMY ? 5 + (s->artist[0] != 0) + (level_room && song_levels(&(int){0})) : 3;
     case PART_PROGRAMS: return programs ? programs + 1 : 0;
     default: return !meter(p, f, &m) ? 0 : level == TIGHT ? 1 : 2;
     }
@@ -310,9 +363,9 @@ static void side_song(int x, int y, int w, int level)
         spot(ON_SONG, 0, x, y, w, 1);
     }
     int in = level == ROOMY ? 0 : scr_text(x, y, 2, scr_style(DK_ACCENT2, DK_BG, 0), plain ? "" : icon_or(I_SONG " ", "\u266a "));
-    scr_text(x + in, y++, w - in, scr_style(s->playing ? DK_BRIGHT : DK_TEXT, DK_BG, VA_BOLD), s->title);
+    slide(x + in, y++, w - in, scr_style(s->playing ? DK_BRIGHT : DK_TEXT, DK_BG, VA_BOLD), s->title);
     if (level == ROOMY && s->artist[0])
-        scr_text(x, y++, w, scr_style(DK_DIM, DK_BG, 0), s->artist);
+        slide(x, y++, w, scr_style(DK_DIM, DK_BG, 0), s->artist);
     song_bar(x, y++, w);
     if (level == ROOMY) {
         scr_text(x, y, w, scr_style(DK_DIM, DK_BG, 0), t);
@@ -324,18 +377,23 @@ static void side_song(int x, int y, int w, int level)
         volume(x + n + 1, y, w - n - 1);
     else
         at_right(x + n + 1, y, w - n - 1, scr_style(DK_DIM, DK_BG, 0), t);
+    if (level == ROOMY && level_room && song_levels(&n))
+        draw_levels(x, y + 1, w);
 }
 
 void panel_side(int x, int y, int w, int h, const Facts *f, const Programs *p)
 {
     int level = ROOMY, last = -1, end = y + h;
-    nspots = 0;
+    start();
     plain = scr_ascii_only();
     scr_fill(x, y, w, h, scr_style(DK_TEXT, DK_BG, 0));
     x++;
     w -= 2;
     while (level < TIGHT && rows_all(f, level, p->programs) > h)
         level++;
+    /* The other parts do not get smaller for the visualizer. */
+    if (visualizer && song_get()->on && panel_has(PART_SONG) && level == ROOMY && rows_all(f, level, p->programs) < h)
+        level_room = w;
     y += level == ROOMY && rows_all(f, level, p->programs) < h;
     for (int i = 0; i < nparts; i++) {
         Part part = parts[i];
@@ -389,7 +447,7 @@ void panel_low(int y, int w, const Facts *f)
     int room = song ? w - iclamp(w * 38 / 100, 30, 64) : w, n = 0;
     Part show[PARTS];
     Meter m;
-    nspots = 0;
+    start();
     plain = scr_ascii_only();
     scr_fill(0, y, w, LOW_ROWS, scr_style(DK_TEXT, DK_BG, 0));
     for (int i = 0; i < w; i++)
@@ -428,7 +486,8 @@ void panel_low(int y, int w, const Facts *f)
         at += scr_text(x, y, 2, scr_style(DK_ACCENT2, DK_BG, 0), icon_or(I_SONG " ", "\u266a "));
     int tw = x + sw - 14 - at; /* the buttons are after it */
     spot(ON_SONG, 0, at, y, tw, 1);
-    int used = scr_text(at, y, tw, scr_style(s->playing ? DK_BRIGHT : DK_TEXT, DK_BG, VA_BOLD), s->title);
+    int used = scr_width(s->title);
+    slide(at, y, tw, scr_style(s->playing ? DK_BRIGHT : DK_TEXT, DK_BG, VA_BOLD), s->title);
     if (s->artist[0] && tw - used > 5)
         scr_text(at + used + 2, y, tw - used - 2, scr_style(DK_DIM, DK_BG, 0), s->artist);
     buttons(x + sw - 12, y);

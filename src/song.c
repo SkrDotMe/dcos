@@ -17,6 +17,14 @@ static size_t len;
 static void (*tell)(void);
 static Song song;
 
+enum { LEVELS = 64, FALL = 14 }; /* FALL: how much a bar comes down at a time */
+static int level[LEVELS], nlevels, levels_fd = -1;
+static char levels_answer[512];
+static size_t levels_len;
+static uint64_t levels_at;
+static bool no_levels; /* it does not know them */
+static void (*levels_tell)(void);
+
 const char *song_now(void) { return now; }
 
 const Song *song_get(void) { return &song; }
@@ -36,6 +44,11 @@ static void set(const Song *to)
     if (same && (!song.on || (off >= -1 && off <= 1)))
         return; /* the clock goes on evenly */
     song = *to;
+    no_levels = false; /* it may be another dcamp */
+    if (!song.playing)
+        memset(level, 0, sizeof level);
+    if (!song.on)
+        nlevels = 0;
     song.at = now_ms();
     now[0] = 0;
     if (song.playing)
@@ -43,12 +56,12 @@ static void set(const Song *to)
     tell();
 }
 
-static void hang_up(void)
+static void hang_up(int *f)
 {
-    if (fd >= 0) {
-        term_unwatch(fd);
-        close(fd);
-        fd = -1;
+    if (*f >= 0) {
+        term_unwatch(*f);
+        close(*f);
+        *f = -1;
     }
 }
 
@@ -104,43 +117,95 @@ static void readable(void *ctx)
         return;
     if (n > 0 && (len += (size_t)n) < sizeof answer - 1)
         return;
-    hang_up();
+    hang_up(&fd);
     read_answer();
 }
 
 void song_ask(void (*changed)(void)) { song_do("", changed); }
 
-void song_do(const char *command, void (*changed)(void))
+/* Sends commands, each of which ends with a zero. The socket, or -1. */
+static int call(const char *say, size_t n, void (*answered)(void *))
 {
     struct sockaddr_un a = {.sun_family = AF_UNIX};
     char path[PATH_SIZE];
-    char say[80];
     struct stat st;
-    /* Each ends with a zero, and the last one is "status". */
-    int k = snprintf(say, sizeof say - 8, "%.60s", command);
-    size_t n = k ? (size_t)k + 1 : 0;
-    memcpy(say + n, "status", 7);
-    n += 7;
     const char *run = getenv("XDG_RUNTIME_DIR"), *state = getenv("XDG_STATE_HOME"), *home = getenv("HOME");
-    tell = changed;
-    hang_up(); /* it did not answer the last time */
-    len = 0;
     /* The same places as in dcamp. */
     bool ok = run && *run == '/' && stat(run, &st) == 0 && S_ISDIR(st.st_mode) ? fmt(path, sizeof path, "%s/dcamp.sock", run)
               : state && *state == '/' ? fmt(path, sizeof path, "%s/dcamp/socket", state)
               : home && fmt(path, sizeof path, "%s/.local/state/dcamp/socket", home);
-    if (!ok || strlen(path) >= sizeof a.sun_path || stat(path, &st) != 0 || st.st_uid != getuid()) {
-        set(&(Song){0});
-        return;
-    }
+    if (!ok || strlen(path) >= sizeof a.sun_path || stat(path, &st) != 0 || st.st_uid != getuid())
+        return -1;
     memcpy(a.sun_path, path, strlen(path) + 1);
-    fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
-    if (fd < 0)
-        return;
-    if (connect(fd, (struct sockaddr *)&a, sizeof a) != 0 || send(fd, say, n, MSG_NOSIGNAL) != (ssize_t)n
-        || shutdown(fd, SHUT_WR) != 0 || !term_watch(fd, readable, NULL)) {
-        close(fd);
-        fd = -1;
-        set(&(Song){0});
+    int f = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    if (f >= 0 && (connect(f, (struct sockaddr *)&a, sizeof a) != 0 || send(f, say, n, MSG_NOSIGNAL) != (ssize_t)n
+                   || shutdown(f, SHUT_WR) != 0 || !term_watch(f, answered, NULL))) {
+        close(f);
+        f = -1;
     }
+    return f;
+}
+
+void song_do(const char *command, void (*changed)(void))
+{
+    char say[80];
+    /* The last one is "status". */
+    int k = snprintf(say, sizeof say - 8, "%.60s", command);
+    size_t n = k ? (size_t)k + 1 : 0;
+    memcpy(say + n, "status", 7);
+    tell = changed;
+    hang_up(&fd); /* it did not answer the last time */
+    len = 0;
+    fd = call(say, n + 7, readable);
+    if (fd < 0)
+        set(&(Song){0});
+}
+
+/* ---- the levels of the sound ------------------------------------------- */
+
+const int *song_levels(int *n)
+{
+    *n = nlevels;
+    return nlevels ? level : NULL;
+}
+
+bool song_no_levels(void) { return no_levels; }
+
+static void levels_readable(void *ctx)
+{
+    (void)ctx;
+    ssize_t r = recv(levels_fd, levels_answer + levels_len, sizeof levels_answer - 1 - levels_len, MSG_DONTWAIT);
+    if (r < 0 && (errno == EAGAIN || errno == EINTR))
+        return;
+    if (r > 0 && (levels_len += (size_t)r) < sizeof levels_answer - 1)
+        return;
+    hang_up(&levels_fd);
+    levels_answer[levels_len] = 0;
+    if (!levels_len || !song.playing)
+        return;
+    no_levels = strncmp(levels_answer, "0levels=", 8) != 0;
+    int n = 0;
+    char *s = levels_answer + 8, *end;
+    for (; !no_levels && n < LEVELS; n++, s = end) {
+        long v = strtol(s, &end, 10);
+        if (end == s)
+            break;
+        level[n] = imax(iclamp((int)v, 0, 100), n < nlevels ? level[n] - FALL : 0);
+    }
+    nlevels = n;
+    levels_tell();
+}
+
+void song_ask_levels(int n, void (*changed)(void))
+{
+    char say[24];
+    uint64_t t = now_ms();
+    if (no_levels || (levels_fd >= 0 && t - levels_at < 1000)) /* it is still on its way */
+        return;
+    hang_up(&levels_fd);
+    levels_len = 0;
+    levels_at = t;
+    levels_tell = changed;
+    int k = snprintf(say, sizeof say, "levels %d", iclamp(n, 1, LEVELS));
+    levels_fd = call(say, (size_t)k + 1, levels_readable);
 }

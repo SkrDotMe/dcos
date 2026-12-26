@@ -101,8 +101,8 @@ class T:
     def screen(self, *a):
         return self.tmux("capture-pane", "-p", "-t", "t", *a)
 
-    def wait(self, ok, what):
-        end = time.time() + 5
+    def wait(self, ok, what, most=5):
+        end = time.time() + most
         while time.time() < end:
             if ok():
                 return
@@ -812,7 +812,7 @@ def test_every_setting_is_told(t):
     with open(top + "/src/main.c") as f:
         table = f.read().split("} settings[] = {")[1].split("};")[0]
     names = re.findall(r'\{(?:\.key = )?"(\w+)"', table)
-    assert len(names) == 21
+    assert len(names) == 22
     assert sorted(names) == sorted(re.findall(r"^#?(\w+) = ", said, re.M))
     # The values that are told to be the default ones are.
     usual = dict(re.findall(r'\{"(\w+)", \S+ \S+ (\d+)', table))
@@ -958,7 +958,7 @@ def test_running_a_file(t):
         assert f.read() == t.dir + "/bin/it's a job.sh\n"
     t.keys("C-Space", "Tab", "Enter")
     t.see("2 ./it's")                   # the first one still runs
-    assert t.read("bin/count") == "x\nx\nx\n"
+    t.wait(lambda: t.read("bin/count") == "x\nx\nx\n", "not run three times")
     t.keys("C-Space", "Tab")
     t.see("Enter open")
     t.type(":")
@@ -1778,7 +1778,7 @@ def test_panel(t):
     assert border(t) == 93
     t.see("dctop <> 28 93")
     rows = t.screen().split("\n")
-    assert [r[94:].split() for r in rows if re.match(r" \d ", r[94:])] == [["1", "shell", "work"], ["2", "dctop"]]
+    assert [re.sub(r" +[\d.]+%$", "", r[94:].rstrip()).split() for r in rows if re.match(r" \d ", r[94:])] == [["1", "shell", "work"], ["2", "dctop"]]
     assert "CPU" not in rows[29]         # and not on the last line too
     t.keys("C-Space", "z")               # the whole window: on two lines
     t.see("size 25 120")
@@ -1882,16 +1882,17 @@ def test_panel_in_ascii_and_a_low_window(t):
     assert t.screen().isascii(), t.screen()
 
 
-def test_song_on_the_panel(t):
+def play(t, levels, **more):
+    """Something that answers as dcamp does."""
     import socket, threading
     path = t.home + "/.local/state/dcamp"
     os.makedirs(path)
     now = {"state": "playing", "title": "Evening Walk", "artist": "The Lanterns", "position": 65, "duration": 200,
-           "volume": 70, "queue": 12, "index": 3}
+           "volume": 70, "queue": 12, "index": 3, **more}
     s = socket.socket(socket.AF_UNIX)
     s.bind(path + "/socket")
-    s.listen(5)
-    done = []
+    s.listen(20)
+    done, asked = [], []
     def serve():
         while True:
             try:
@@ -1902,13 +1903,79 @@ def test_song_on_the_panel(t):
             while d := c.recv(100):
                 data += d
             for k in data.decode().split("\0"):
-                if k and k != "status":
+                if k.startswith("levels "):
+                    asked.append(int(k[7:]))
+                elif k and k != "status":
                     done.append(k)
                 if k == "toggle":
                     now["state"] = "paused" if now["state"] == "playing" else "playing"
-            c.sendall(("0" + "".join(f"{k}={v}\n" for k, v in now.items())).encode())
+            if data.startswith(b"levels "):
+                n = asked[-1]
+                c.sendall(("0levels=" + " ".join(str(100 * i // (n - 1)) for i in range(n)) + "\n").encode() if levels else b"1unknown command\n")
+            else:
+                c.sendall(("0" + "".join(f"{k}={v}\n" for k, v in now.items())).encode())
             c.close()
     threading.Thread(target=serve, daemon=True).start()
+    return s, now, done, asked
+
+
+def side(t):
+    return [r[94:].rstrip() for r in t.screen().split("\n")]
+
+
+def test_long_song_and_visualizer(t):
+    title, artist = "A Very Long Evening Walk Along the River", "The Lanterns of the Old Harbour"
+    s, now, done, asked = play(t, True, title=title, artist=artist)
+    t.window()
+    t.start(h=40)
+    t.see(" A Very Long Evening Walk")
+    bars = lambda: [r for r in side(t) if "\u2581" in r and "\u2588" in r and "\u2584" in r]
+    t.wait(bars, "no visualizer")
+    assert asked[-1] == 24, asked[-5:]
+    rows = side(t)
+    assert rows.index(bars()[0]) > next(i for i, r in enumerate(rows) if "vol 70%" in r)
+    seen = set()
+    def moved():
+        for r in side(t):
+            if len(r.strip()) > 8 and (r.strip() in title or r.strip() in artist):
+                seen.add(r.strip())
+        return any(title.endswith(x) for x in seen) and any(artist.endswith(x) for x in seen)
+    t.wait(moved, "the names do not move", 14)
+    assert len(seen) > 8
+    now["state"] = "paused"
+    t.see("PAUSED")
+    t.see(" A Very Long Evening Walk")
+    n = len(asked)
+    time.sleep(.5)
+    assert len(asked) <= n + 1           # it rests
+    now["state"] = "playing"
+    t.see("PLAYING")
+    t.file(".config/dcos/config", "visualizer = no\n", t.home)
+    t.keys("C-Space", "d")
+    t.see("code 0 done")
+    t.tmux("kill-server")
+    t.start(boot=False, h=40)
+    t.see("PLAYING")
+    n = len(asked)
+    time.sleep(.5)
+    assert len(asked) <= n + 1 and not bars()
+    s.close()
+
+
+def test_use_of_programs(t):
+    t.window()
+    t.start(h=40)
+    t.see("PROGRAMS")
+    percent = lambda: [float(m[1]) for r in side(t) if (m := re.match(r" 1 shell.* ([\d.]+)%$", r))]
+    t.wait(lambda: percent() and percent()[0] < 20, "no per cent", 8)
+    t.type("while :; do :; done | while :; do :; done\n")
+    t.wait(lambda: percent() and percent()[0] > 60, "it does not grow", 10)
+    t.keys("C-c")
+    t.wait(lambda: percent() and percent()[0] < 20, "it does not come down", 10)
+
+
+def test_song_on_the_panel(t):
+    s, now, done, asked = play(t, False)
     t.window()
     t.start(h=40)
     t.see("PLAYING")

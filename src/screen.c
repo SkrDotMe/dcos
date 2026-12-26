@@ -166,6 +166,18 @@ int scr_tail(int x, int y, int w, Style s, const char *text)
     return 1 + scr_text(x + 1, y, w - 1, s, text + i);
 }
 
+int scr_from(int x, int y, int w, Style s, const char *text, int skip)
+{
+    size_t n = strlen(text), i = 0;
+    uint32_t cp;
+    while (skip > 0 && i < n) {
+        i += (size_t)utf8_decode(text + i, n - i, &cp);
+        skip -= vt_width(visible(cp));
+    }
+    int in = skip < 0; /* half of a wide character is left out */
+    return in + scr_text(x + in, y, w - in, s, text + i);
+}
+
 void scr_vline(int x, int y, int h, Style s)
 {
     for (int j = 0; j < h; j++)

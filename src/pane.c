@@ -152,6 +152,7 @@ Pane *pane_open(const char *name, const char *command, const char *file, const c
     if (pid == 0)
         child(command, file, dir, slave);
     Pane *p = xcalloc(1, sizeof *p);
+    p->cpu = -1;
     if (pid < 0 || fcntl(m, F_SETFL, O_NONBLOCK) != 0 || !term_watch(m, readable, p)) {
         int e = pid < 0 ? errno : EMFILE;
         close(m);

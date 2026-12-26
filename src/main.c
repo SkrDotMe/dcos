@@ -36,7 +36,7 @@
 #include "song.h"
 #include "term.h"
 
-#define VERSION "0.14.0"
+#define VERSION "0.15.0"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -106,6 +106,7 @@ static bool message_bad;
 
 static bool show_load = true;
 static Load load = {-1, -1};
+static bool visualizer = true;
 static bool show_song = true, show_git = true, dimmed = true, shiny = true, ascii_only;
 static int quiet_after = 10; /* seconds; 0: silence is not told */
 
@@ -1990,6 +1991,27 @@ static void draw_past(int x, int y, int i)
     }
 }
 
+/* How much of a processor each program uses, with what it has started. */
+static void read_programs(uint64_t t)
+{
+    static uint64_t was;
+    pid_t of[LEN(panes)];
+    double used[LEN(panes)], took = (double)(t - was) / 1000, most = 1000.0 * (double)sysconf(_SC_NPROCESSORS_ONLN);
+    if (!side_panel() || !panel_has(PART_PROGRAMS))
+        return;
+    for (int i = 0; i < npanes; i++)
+        of[i] = panes[i]->pid ? panes[i]->pid : -1;
+    sessions_read(of, used, npanes);
+    for (int i = 0; i < npanes; i++) {
+        Pane *p = panes[i];
+        double v = took > 0 ? (used[i] - p->used) * 1000 / took : 0;
+        p->cpu = !p->used_known ? -1 : v <= 0 ? 0 : (int)((v < most ? v : most) + 0.5);
+        p->used = used[i];
+        p->used_known = true;
+    }
+    was = t;
+}
+
 static struct { int battery, disk; bool charging; char clock[8]; uint64_t at; Net net; } meters = {.battery = -1, .disk = -1, .net = {-1, -1}};
 
 /* What the last line tells with icons besides the load. True if it has changed. */
@@ -2311,7 +2333,7 @@ static void draw_listed(int i, int x, int y, int w)
 {
     const Pane *p = panes[i];
     bool chosen = p == pane(), keys = p->job && p->takes_keys && !p->told;
-    char state[48], number[16], dir[PATH_SIZE];
+    char state[48], number[16], cpu[16], dir[PATH_SIZE];
     int hue = DK_ACCENT, role = state_text(p, state), end = x + w - 1;
     Style st = scr_style(p->note ? DK_WARN : chosen ? DK_BRIGHT : DK_TEXT, chosen ? DK_PANEL : DK_BG, chosen ? VA_BOLD : 0);
     int bg = chosen ? DK_PANEL : DK_BG;
@@ -2320,8 +2342,15 @@ static void draw_listed(int i, int x, int y, int w)
     int at = x + 1 + scr_text(x + 1, y, 2, scr_style(chosen ? DK_ACCENT : DK_DIM, bg, VA_BOLD), number) + 1;
     if (icons_on())
         at += scr_text(at, y, 1, scr_style(hue, bg, 0), pane_icon(p, &hue)) + 1;
+    if (p->cpu >= 0 && p->pid) {
+        int n = p->cpu && p->cpu < 100 ? snprintf(cpu, sizeof cpu, " %d.%d%%", p->cpu / 10, p->cpu % 10)
+                                       : snprintf(cpu, sizeof cpu, " %3d%%", (p->cpu + 5) / 10);
+        end -= n;
+        scr_text(end, y, n, scr_style(p->cpu >= 800 ? DK_WARN : p->cpu ? DK_TEXT : DK_DIM, bg, 0), cpu);
+    }
+    int room = end;
     end -= imin(scr_width(state), w / 2);
-    scr_text(end, y, x + w - 1 - end, scr_style(role, bg, 0), state);
+    scr_text(end, y, room - end, scr_style(role, bg, 0), state);
     at += scr_text(at, y, end - at, st, p->name) + 1;
     /* The tab tells the name alone. */
     const char *what = keys || working(p) ? p->job_name : p->file ? path_base(p->file) : "";
@@ -2374,6 +2403,7 @@ static void draw_panel(void)
     if (!alone() || in_program)
         draw_place();
     panel_forget();
+    panel_visualizer(visualizer);
     if (w) {
         scr_vline(W - w - 1, 1, rows(), scr_style(DK_LINE, DK_BG, 0));
         panel_side(W - w, 1, w, rows(), &f, &(Programs){npanes, draw_listed});
@@ -4359,7 +4389,7 @@ static struct {
     {.key = "theme"}, {.key = "prefix"}, {.key = "tabs"}, {.key = "files"}, {.key = "panel"}, {.key = "panel_parts"},
     {"panel_width", NULL, &panel_width, 26, 20, 60, ""}, {"zoom_panel", &zoom_panel, NULL, 1, 0, 1, ""}, {"split", NULL, &split, 40, 15, 80, ""},
     {"hidden", &files.hidden, NULL, 0, 0, 1, ""}, {"load", &show_load, NULL, 1, 0, 1, ""},
-    {"song", &show_song, NULL, 1, 0, 1, ""}, {"git", &show_git, NULL, 1, 0, 1, ""},
+    {"song", &show_song, NULL, 1, 0, 1, ""}, {"visualizer", &visualizer, NULL, 1, 0, 1, ""}, {"git", &show_git, NULL, 1, 0, 1, ""},
     {"follow", &follow, NULL, 1, 0, 1, ""}, {"follow_shell", &follow_shell, NULL, 1, 0, 1, ""},
     {"shine", &shiny, NULL, 1, 0, 1, ""}, {"dim", &dimmed, NULL, 1, 0, 1, ""},
     {"quiet", NULL, &quiet_after, 10, 0, 86400, ""}, {"icons", &icons, NULL, 0, 0, 1, ""}, {"marks", &marks, NULL, 1, 0, 1, ""},
@@ -4488,11 +4518,16 @@ static void unknown_setting(void)
     free(text);
 }
 
-/* The clock of the song goes on. Milliseconds to its next second, or -1. */
+static bool song_moves(void)
+{
+    return song_get()->playing && song_on_panel() && term_attached() && !saver && mode != M_GLANCE;
+}
+
+/* The clock of the song goes on, and its name may move. Milliseconds to that, or -1. */
 static int second_wait(uint64_t t)
 {
-    const Song *s = song_get();
-    return s->playing && song_on_panel() && term_attached() && !saver && mode != M_GLANCE ? (int)(1000 - (t - s->at) % 1000) : -1;
+    int second = (int)(1000 - (t - song_get()->at) % 1000), name = panel_wait(t);
+    return !song_moves() ? -1 : name >= 0 ? imin(second, name) : second;
 }
 
 /* With the files in a window there would be nothing to look at: a shell is the first
@@ -4692,7 +4727,7 @@ int main(int argc, char **argv)
     else if (settings_problem)
         complain("~/.config/dcos/config: %s has a value that is not understood", settings_problem);
 
-    uint64_t drawn = 0, load_at = 0, turn_at = 0; /* when to read them next */
+    uint64_t drawn = 0, load_at = 0, turn_at = 0, levels_at = 0; /* when to read them next */
     uint64_t born = now_ms();
     bool begun = false;
     touched = born;
@@ -4743,6 +4778,7 @@ int main(int argc, char **argv)
             if (icons_on() || panel_seen())
                 dirty |= read_meters(t);
             load = l;
+            read_programs(t);
             remember_load();
             meters.net = net_read(t);
             if (l.cpu >= 0)
@@ -4753,6 +4789,11 @@ int main(int argc, char **argv)
         if (songs && t >= song_at) {
             song_ask(redraw);
             song_at = t + 4000;
+        }
+        bool levels = panel_levels() && song_moves();
+        if (levels && t >= levels_at) {
+            song_ask_levels(panel_levels(), redraw);
+            levels_at = t + 100;
         }
         if (mode == M_PALETTE && finding)
             palette_work();
@@ -4778,6 +4819,8 @@ int main(int argc, char **argv)
             wait = (int)(load_at - t);
         if (songs && (wait < 0 || t + (uint64_t)wait > song_at))
             wait = (int)(song_at - t);
+        if (levels && !song_no_levels() && (wait < 0 || t + (uint64_t)wait > levels_at))
+            wait = (int)(levels_at - t);
         if (split_save_at && t >= split_save_at)
             save_split();
         if (split_save_at && (wait < 0 || t + (uint64_t)wait > split_save_at))

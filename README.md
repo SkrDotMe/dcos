@@ -41,7 +41,8 @@ plain C with nothing but libc.
   that use the 16 basic colors get those of the theme too.
 - **Nothing to learn by heart:** stop after `Ctrl+Space`, and the keys are shown.
 - **Light:** it uses about 2 MB, and while nothing happens it only looks at the load
-  every two seconds and at the song every four. With `panel = none`, `load = no` and
+  every two seconds and at the song every four, and draws the visualizer 10 times a second
+  while a song plays. With `panel = none`, `load = no` and
   `song = no`, or detached, it does nothing at all.
 
 dcos is a good file manager without any of the other programs as well: text then
@@ -241,7 +242,16 @@ brings it back. A program in the whole window (`z`) has the two lines too, unles
 | `NET` | bytes in a second from the network and to it |
 | `BAT` | the battery, if there is one; `+` when it is charged |
 | `PLAYING` | the song in dcamp, also in one that runs elsewhere |
-| `PROGRAMS` | every program with its file, folder or command, and how it is going |
+| `PROGRAMS` | every program with its file, folder or command, how it is going, and its use of the processor |
+
+The per cent of a program is that of one processor, as in dctop and top, so 200% is two of
+them. It has in it all that the program has started, such as the commands of a shell. `CPU`
+above is the share of all processors.
+
+While a song plays, a title or an artist that is too long for the panel moves slowly to its
+end and back. The last line of the song is a visualizer, from the low sounds to the high
+ones. It needs a dcamp that tells its levels; with an older one, in a low window and with
+`visualizer = no` the line is left out.
 
 The numbers turn yellow at 80% and red at 95%, those of the disk at 90% and 95%.
 
@@ -435,6 +445,7 @@ panel = side          # or low: two lines below the programs, or none
 zoom_panel = yes      # no gives a program the whole window without the panel
 panel_parts = cpu memory disk network battery song programs   # in this order
 panel_width = 26      # columns (20-60); moving the border sets it
+visualizer = yes      # no leaves out the visualizer below the song
 split = 40            # width of the files, per cent (15-80); moving the border sets it
 hidden = no           # yes shows hidden files from the start
 load = yes            # no hides the load on the last line

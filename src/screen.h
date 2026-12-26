@@ -26,6 +26,8 @@ void scr_fill(int x, int y, int w, int h, Style s);
 int scr_text(int x, int y, int w, Style s, const char *text);
 /* The same, but it is the beginning that is cut. */
 int scr_tail(int x, int y, int w, Style s, const char *text);
+/* The same without the first columns of the text. */
+int scr_from(int x, int y, int w, Style s, const char *text, int skip);
 int scr_width(const char *text);
 /* A window with a border, and one that is the border alone. */
 void scr_frame(int x, int y, int w, int h, Style s);

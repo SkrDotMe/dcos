@@ -24,4 +24,11 @@ const char *song_now(void); /* "Artist - Title", or "" when nothing is playing *
 const Song *song_get(void);
 int song_position(void);    /* now, in seconds */
 
+
+/* The sound at this moment in some bars from the low to the high ones, 0-100 each.
+ * NULL if dcamp does not tell: an older one does not. */
+const int *song_levels(int *n);
+bool song_no_levels(void); /* it has been asked, and does not tell */
+void song_ask_levels(int n, void (*changed)(void));
+
 #endif

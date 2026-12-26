@@ -84,6 +84,10 @@ panel_parts = cpu memory disk network battery song programs
 # writes this line itself when you move the border with the mouse or Ctrl+Space < and >.
 panel_width = 26
 
+# A visualizer below the song on the panel at the side, if there is room for it and
+# dcamp tells how it sounds: yes or no. It is drawn 10 times a second.
+visualizer = yes
+
 # ---- The last line ------------------------------------------------------------
 
 # Load of the processor and the memory, read every two seconds: yes or no. A window of
