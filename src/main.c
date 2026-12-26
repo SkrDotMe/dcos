@@ -36,7 +36,7 @@
 #include "song.h"
 #include "term.h"
 
-#define VERSION "0.16.3"
+#define VERSION "0.17.0"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -1695,6 +1695,7 @@ static void draw_window(void)
 static struct { int x, y, w, h, top, n; } box;
 static int pick;           /* selected row of the list */
 static char typed[64];     /* the filter of the list of programs */
+static bool searching;     /* and it is being written */
 
 /* The title of a box with its icon. */
 static const char *titled(const char *icon, const char *title)
@@ -1731,6 +1732,12 @@ static void list_apps(void)
     pick = iclamp(pick, 0, imax(nlisted - 1, 0));
 }
 
+/* The names of the dc programs differ in the letter after dc, which starts them. */
+static int app_letter(const App *a)
+{
+    return strncmp(a->name, "dc", 2) == 0 && a->name[2] > ' ' && a->name[2] < 127 ? a->name[2] : 0;
+}
+
 static void draw_app(int x, int y, int w, const App *a, bool selected)
 {
     static const char *const changes[] = {"", "new", "updated", "gone"};
@@ -1746,6 +1753,11 @@ static void draw_app(int x, int y, int w, const App *a, bool selected)
         w -= 2;
     }
     scr_text(x + 1, y, 13, s, a->name);
+    if (mode == M_APPS && !searching && have && app_letter(a)) {
+        Style k = selected ? s : scr_style(DK_ACCENT, DK_PANEL, 0);
+        k.attr |= VA_BOLD | VA_UNDERLINE;
+        scr_text(x + 3, y, 1, k, a->name + 2);
+    }
     scr_text(x + 15, y, 9, selected ? s : scr_style(DK_DIM, DK_PANEL, 0), a->version);
     scr_text(x + 25, y, 3, selected ? s : scr_style(have ? DK_GOOD : DK_FAINT, DK_PANEL, VA_BOLD), have ? icon_or(I_CHECK, "OK") : "-");
     const char *n = mode == M_BOOT ? changes[a->change] : "";
@@ -1763,11 +1775,11 @@ static void draw_apps(bool boot)
     int x = box.x + 1, w = box.w - 2, y = box.y + 1;
     if (boot)
         snprintf(t, sizeof t, "Looking for the dc programs in $PATH");
-    else if (typed[0])
+    else if (searching)
         snprintf(t, sizeof t, "/%s", typed);
     else
-        snprintf(t, sizeof t, "Type to search, Enter starts");
-    scr_text(x + 1, y, w - 2, scr_style(!boot && typed[0] ? DK_WARN : DK_DIM, DK_PANEL, 0), t);
+        snprintf(t, sizeof t, "The letter after dc or Enter starts, / searches");
+    scr_text(x + 1, y, w - 2, scr_style(!boot && searching ? DK_WARN : DK_DIM, DK_PANEL, 0), t);
     box.n = imax(box.h - (boot ? 7 : 5), 1);
     box.top = boot ? 0 : iclamp(box.top, pick - box.n + 1, pick);
     box.top = iclamp(box.top, 0, imax(nlisted - box.n, 0));
@@ -2837,6 +2849,7 @@ static void open_apps(const char *file)
 {
     snprintf(with_file, sizeof with_file, "%s", file ? file : "");
     typed[0] = 0;
+    searching = false;
     pick = box.top = 0;
     mode = M_APPS;
 }
@@ -3382,15 +3395,25 @@ static void start_picked(void)
         run_app(&apps[listed[pick]], with_file[0] ? with_file : NULL);
 }
 
+static void start_letter(int key)
+{
+    for (int i = 0; i < napps; i++)
+        if (app_letter(&apps[i]) && app_letter(&apps[i]) == (key >= 'A' && key <= 'Z' ? key + 32 : key)) {
+            mode = M_MAIN;
+            run_app(&apps[i], with_file[0] ? with_file : NULL);
+            return;
+        }
+}
+
 static void apps_key(const Event *ev)
 {
     size_t n = strlen(typed);
     switch (ev->key) {
     case K_ESC:
-        if (n)
-            typed[0] = 0;
-        else
+        if (!searching)
             mode = M_MAIN;
+        typed[0] = 0;
+        searching = false;
         break;
     case K_UP: pick--; break;
     case K_DOWN: case K_TAB: pick++; break;
@@ -3399,10 +3422,18 @@ static void apps_key(const Event *ev)
     case K_HOME: pick = 0; break;
     case K_END: pick = napps; break;
     case K_ENTER: start_picked(); break;
-    case K_BACKSPACE: if (n) typed[n - 1] = 0; break;
+    case K_BACKSPACE:
+        searching = n > 0;
+        if (n)
+            typed[n - 1] = 0;
+        break;
     default:
         if (ev->mods & MOD_CTRL && ev->key == 'c')
             mode = M_MAIN;
+        else if (!searching && ev->key == '/')
+            searching = true;
+        else if (!searching && !(ev->mods & ~MOD_SHIFT))
+            start_letter(ev->key);
         else if (ev->key > ' ' && ev->key < 127 && !ev->mods && n + 1 < sizeof typed) {
             typed[n] = (char)ev->key;
             typed[n + 1] = 0;

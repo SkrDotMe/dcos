@@ -220,7 +220,7 @@ it, a panel shows what can follow, and a click on it does the same. The keys are
 | `w` | all programs at a glance |
 | `z` | the program in the whole window with the panel below it, and back |
 | `:` | find an action, a program or a file |
-| `a`, `$` | start another program, a shell |
+| `a`, `$` | the list of programs, a shell |
 | `1`-`9`, `n`, `p` | choose a program, the next, the previous |
 | `s` | two programs, one above the other, and back |
 | `o`, `↑` `↓` | to the other one of them |
@@ -238,6 +238,14 @@ The mouse works too: click a file, double-click to open it, click a tab, drag th
 borders. The `×` on the tab closes the program, and so does the middle button on any tab;
 `yes` and `no` can be clicked. A click ends dcsaver. The mouse goes to a program that uses it. To select text with the terminal,
 hold `Shift`.
+
+### Starting a program
+
+`Ctrl+Space` `a`, or `a` in the files, opens the list of programs. The letter after `dc`
+starts one at once: `a` is dcamp, `t` is dctop and `9` is dc96. It is underlined in each name.
+A program that runs already is shown instead. `/` searches by the name and by what the
+program does, and the arrows and `Enter` choose one, which is the way to your own programs
+whose names do not begin with `dc`. The same letters work in *Open with* (`o` in the files).
 
 ### The panel
 
