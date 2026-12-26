@@ -36,7 +36,7 @@
 #include "song.h"
 #include "term.h"
 
-#define VERSION "0.16.0"
+#define VERSION "0.16.3"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -2023,7 +2023,7 @@ static void read_programs(uint64_t t)
     was = t;
 }
 
-static struct { int battery, disk; bool charging; char clock[8]; uint64_t at; Net net; } meters = {.battery = -1, .disk = -1, .net = {-1, -1}};
+static struct { int battery, disk; bool charging; char clock[8], date[16]; uint64_t at; Net net; } meters = {.battery = -1, .disk = -1, .net = {-1, -1}};
 
 /* What the last line tells with icons besides the load. True if it has changed. */
 static bool read_meters(uint64_t t)
@@ -2033,6 +2033,7 @@ static bool read_meters(uint64_t t)
     time_t now = time(NULL);
     struct tm tm;
     strftime(clock, sizeof clock, "%H:%M", localtime_r(&now, &tm));
+    strftime(meters.date, sizeof meters.date, "%a %e %b", &tm);
     bool changed = strcmp(clock, meters.clock) != 0;
     memcpy(meters.clock, clock, sizeof clock);
     if (t < meters.at && strcmp(of, files.dir) == 0)
@@ -2192,6 +2193,8 @@ static void draw_status(void)
         draw_hints(1, y, width - 2, after, LEN(after));
         return;
     }
+    if (song_on_panel() && mode != M_GLANCE)
+        width -= panel_volume(width, y);
     const Job *j = job_running();
     if (j) {
         char size[16];
@@ -2375,25 +2378,31 @@ static void draw_listed(int i, int x, int y, int w)
 
 static int place_x; /* where the folder is told on the first line */
 
-/* The time, the branch and the folder at the right end of the first line, as many of
+/* The date, the time, the branch and the folder at the right end of the first line, as many of
  * them as there is room for. */
 static void draw_place(void)
 {
     int x = W - 1, from = windowed ? tabs_end + 2 : W - side_panel(), bg = DK_PANEL;
     char path[PATH_SIZE];
+    path_short(path, sizeof path, files.dir);
+    const char *branch = windowed ? branch_text() : "";
+    int bw = scr_width(branch), pw = imin(scr_width(path), 40);
     place_x = W;
     if (side_panel())
         scr_fill(imax(from, W - side_panel() - 1), 0, W, 1, scr_style(DK_TEXT, bg, 0));
     if (panel_seen() && x - 5 >= from) {
         x -= 5;
         scr_text(x, 0, 5, scr_style(DK_TEXT, bg, 0), meters.clock);
+        /* The date is left out before the branch and the folder are. */
+        int dw = scr_width(meters.date), others = windowed ? (bw ? bw + 2 : 0) + imin(pw, 12) + 2 : 0;
+        if (x - dw - 1 - others >= from) {
+            x -= dw + 1;
+            scr_text(x, 0, dw, scr_style(DK_DIM, bg, 0), meters.date);
+        }
         x -= 2;
     }
     if (!windowed)
         return;
-    path_short(path, sizeof path, files.dir);
-    const char *branch = branch_text();
-    int bw = scr_width(branch), pw = imin(scr_width(path), 40);
     if (bw && x - bw >= from) {
         x -= bw;
         scr_text(x, 0, bw, scr_style(DK_ACCENT2, bg, 0), branch);
@@ -4157,7 +4166,8 @@ static void mouse(const Event *ev)
     }
     if (ev->act == MA_DOWN || ev->act == MA_WHEEL) {
         if ((side_panel() && ev->x > W - side_panel() - 1 && ev->y > 0 && ev->y <= rows())
-            || (low_panel() && ev->y > rows() && ev->y < H - 1)) {
+            || (low_panel() && ev->y > rows() && ev->y < H - 1)
+            || (ev->y == H - 1 && panel_seen() && panel_at(ev->x, ev->y, &(int){0}) == ON_VOLUME)) {
             panel_mouse(ev);
             return;
         }

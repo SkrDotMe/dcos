@@ -271,21 +271,45 @@ static void draw_levels(int x, int y, int w)
     }
 }
 
-/* Previous, pause or play, and next. Returns the columns. */
-static int buttons(int x, int y)
+enum { BUTTONS = 10 };
+
+/* Previous, pause or play, and next, all of the same size. */
+static void buttons(int x, int y, int step)
 {
     bool on = song_get()->playing;
     const char *t[3] = {plain ? "<<" : icon_or(I_PREVIOUS, "\u25c2\u25c2"),
-                        plain ? on ? "||" : "> " : on ? icon_or(I_PAUSE, "\u258c\u258c") : icon_or(I_PLAY, "\u25b8 "),
+                        plain ? on ? "||" : "> " : on ? icon_or(I_PAUSE, "\u25aa\u25aa") : icon_or(I_PLAY, "\u25b8 "),
                         plain ? ">>" : icon_or(I_NEXT, "\u25b8\u25b8")};
     static const Spot of[3] = {ON_PREVIOUS, ON_TOGGLE, ON_NEXT};
-    int at = x;
     for (int i = 0; i < 3; i++) {
-        scr_text(at, y, 2, scr_style(i == 1 ? DK_ACCENT : DK_TEXT, DK_BG, i == 1 ? VA_BOLD : 0), t[i]);
-        spot(of[i], 0, at - 1, y, 4, 1);
-        at += 5;
+        scr_text(x + i * step, y, 2, scr_style(i == 1 ? DK_ACCENT : DK_TEXT, DK_BG, i == 1 ? VA_BOLD : 0), t[i]);
+        spot(of[i], 0, x + i * step - 1, y, step, 1);
     }
-    return at - 3 - x;
+}
+
+/* The time that has gone, and the length if there is one and room for it. */
+static void times(char out[40], int room)
+{
+    char now[16], of[16];
+    clock_of(now, song_position());
+    clock_of(of, song_get()->duration);
+    int n = snprintf(out, 40, "%s / %s", now, of);
+    if (n > room)
+        n = snprintf(out, 40, "%s/%s", now, of);
+    if (n > room || !song_get()->duration)
+        snprintf(out, 40, "%s", now);
+}
+
+/* The buttons, and the time at the right end. */
+static void controls(int x, int y, int w)
+{
+    char t[40];
+    times(t, w - BUTTONS - 1);
+    int step = !strchr(t, '/') && song_get()->duration ? 3 : 4; /* closer, to make room */
+    if (step == 3)
+        times(t, w - (BUTTONS - 2) - 1);
+    buttons(x, y, step);
+    at_right(x + BUTTONS - 2, y, w - BUTTONS + 2, scr_style(DK_DIM, DK_BG, 0), t);
 }
 
 /* Not for a radio station, which has no end. Returns the lines it took. */
@@ -299,16 +323,16 @@ static int song_bar(int x, int y, int w)
     return 1;
 }
 
-static int volume(int x, int y, int w)
+int panel_volume(int right, int y)
 {
     char t[24];
     snprintf(t, sizeof t, icons_on() ? I_VOLUME " %d%%" : "vol %d%%", song_get()->volume);
     int n = scr_width(t);
-    if (n > w)
+    if (!song_get()->on)
         return 0;
-    scr_text(x + w - n, y, n, scr_style(DK_DIM, DK_BG, 0), t);
-    spot(ON_VOLUME, 0, x + w - n, y, n, 1);
-    return n;
+    scr_text(right - n - 1, y, n, scr_style(DK_DIM, DK_PANEL, 0), t);
+    spot(ON_VOLUME, 0, right - n - 1, y, n, 1);
+    return n + 2;
 }
 
 /* ---- at the side ------------------------------------------------------- */
@@ -322,7 +346,7 @@ static int rows_of(Part p, const Facts *f, int level, int programs)
     Meter m;
     switch (p) {
     case PART_NETWORK: return f->net.down < 0 && npast > 2 ? 0 : level == ROOMY ? 2 : 1;
-    case PART_SONG: return !s->on ? 0 : (s->duration > 0) + (level == ROOMY ? 4 + (s->artist[0] != 0) + (level_room && song_levels(&(int){0})) : 2);
+    case PART_SONG: return !s->on ? 0 : (s->duration > 0) + (level == ROOMY ? 3 + (s->artist[0] != 0) + (level_room && song_levels(&(int){0})) : 2);
     case PART_PROGRAMS: return programs ? programs + 1 : 0;
     default: return !meter(p, f, &m) ? 0 : level == TIGHT ? 1 : 2;
     }
@@ -330,7 +354,7 @@ static int rows_of(Part p, const Facts *f, int level, int programs)
 
 static bool grouped(Part p) { return p == PART_SONG || p == PART_PROGRAMS; }
 
-/* Is there an empty line between two parts? */
+/* Is there a line between two parts? */
 static bool apart(Part a, Part b, int level) { return level != TIGHT && (grouped(a) || grouped(b)); }
 
 static int rows_all(const Facts *f, int level, int programs)
@@ -349,10 +373,7 @@ static int rows_all(const Facts *f, int level, int programs)
 static void side_song(int x, int y, int w, int level)
 {
     const Song *s = song_get();
-    char t[40], of[16] = "";
-    clock_of(t, song_position());
-    if (s->duration)
-        clock_of(of, s->duration);
+    int n;
     if (level == ROOMY) {
         char place[32] = "";
         label(x, y, w, I_SONG, DK_ACCENT2, s->playing ? "PLAYING" : "PAUSED");
@@ -369,18 +390,18 @@ static void side_song(int x, int y, int w, int level)
     if (level == ROOMY && s->artist[0])
         slide(x, y++, w, scr_style(DK_DIM, DK_BG, 0), s->artist);
     y += song_bar(x, y, w);
-    if (level == ROOMY) {
-        scr_text(x, y, w, scr_style(DK_DIM, DK_BG, 0), t);
-        at_right(x + 8, y, w - 8, scr_style(DK_DIM, DK_BG, 0), of);
-        y++;
-    }
-    int n = buttons(x, y);
-    if (level == ROOMY)
-        volume(x + n + 1, y, w - n - 1);
-    else
-        at_right(x + n + 1, y, w - n - 1, scr_style(DK_DIM, DK_BG, 0), t);
+    controls(x, y, w);
     if (level == ROOMY && level_room && song_levels(&n))
         draw_levels(x, y + 1, w);
+}
+
+/* It goes from the border to the edge of the window, and so is not taken for a bar. */
+static void separator(int x, int y, int w)
+{
+    Style s = scr_style(DK_LINE, DK_BG, 0);
+    scr_text(x - 1, y, 1, s, plain ? "+" : "\u251c");
+    for (int i = 0; i < w; i++)
+        scr_text(x + i, y, 1, s, plain ? "-" : "\u2500");
 }
 
 void panel_side(int x, int y, int w, int h, const Facts *f, const Programs *p)
@@ -402,15 +423,17 @@ void panel_side(int x, int y, int w, int h, const Facts *f, const Programs *p)
         int r = rows_of(part, f, level, p->programs);
         if (!r)
             continue;
-        if (last >= 0 && apart((Part)last, part, level))
-            y++;
+        bool line = last >= 0 && apart((Part)last, part, level);
+        y += line;
         if (part == PART_PROGRAMS)
             r = imin(r, end - y);
         if (y + r > end || r <= 0)
             continue; /* a smaller one may have room */
+        last = (int)part;
+        if (line)
+            separator(x - 1, y - 1, w + 2);
         if (part == PART_PROGRAMS && i == nparts - 1)
             y = end - r; /* the last ones are at the bottom */
-        last = (int)part;
         Meter m;
         if (part == PART_SONG) {
             side_song(x, y, w, level);
@@ -486,18 +509,16 @@ void panel_low(int y, int w, const Facts *f)
         scr_vline(room - 1, y, 2, scr_style(DK_LINE, DK_BG, 0));
     if (!plain)
         at += scr_text(x, y, 2, scr_style(DK_ACCENT2, DK_BG, 0), icon_or(I_SONG " ", "\u266a "));
-    int tw = x + sw - 14 - at; /* the buttons are after it */
+    int tw = x + sw - at;
     spot(ON_SONG, 0, at, y, tw, 1);
     int used = scr_width(s->title);
     slide(at, y, tw, scr_style(s->playing ? DK_BRIGHT : DK_TEXT, DK_BG, VA_BOLD), s->title);
     if (s->artist[0] && tw - used > 5)
         scr_text(at + used + 2, y, tw - used - 2, scr_style(DK_DIM, DK_BG, 0), s->artist);
-    buttons(x + sw - 12, y);
-    char t[40], now[16], of[16];
-    clock_of(now, song_position());
-    clock_of(of, s->duration);
-    snprintf(t, sizeof t, s->duration ? "%s/%s" : "%s", now, of);
-    int v = sw >= 40 ? volume(x, y + 1, sw) + 2 : 0, k = scr_width(t);
-    at_right(x, y + 1, sw - v, scr_style(DK_DIM, DK_BG, 0), t);
-    song_bar(x, y + 1, sw - v - k - 1);
+    char t[40];
+    times(t, sw);
+    int k = scr_width(t);
+    buttons(x, y + 1, 4);
+    at_right(x, y + 1, sw, scr_style(DK_DIM, DK_BG, 0), t);
+    song_bar(x + BUTTONS + 2, y + 1, sw - BUTTONS - k - 4);
 }

@@ -1782,6 +1782,8 @@ def test_panel(t):
     assert "CPU" not in rows[29]         # and not on the last line too
     cpu = next(i for i, r in enumerate(rows) if r[94:].startswith(" CPU"))
     assert rows[cpu + 2][94:].startswith(" MEM") and rows[cpu + 4][94:].startswith(" DISK")
+    line = next(i for i, r in enumerate(rows) if r[93:].startswith("\u251c\u2500"))
+    assert line > cpu + 6 and rows[line][93:] == "\u251c" + "\u2500" * 26
     assert rows[26][94:].strip() == "PROGRAMS" and rows[28][94:].startswith(" 2 dctop")
     t.keys("C-Space", "z")               # the whole window: on two lines
     t.see("size 25 120")
@@ -1814,6 +1816,19 @@ def with_top_in_window(t, **a):
     t.type("dctop")
     t.keys("Enter")
     t.see("dctop <>")
+
+
+def test_date_and_time(t):
+    t.window()
+    t.start()
+    date = r"(Mon|Tue|Wed|Thu|Fri|Sat|Sun) [ \d]\d [A-Z][a-z][a-z] \d\d:\d\d$"
+    row = lambda: t.screen().split("\n")[0].rstrip()
+    t.wait(lambda: re.search("~/work  " + date, row()), "no date")
+    for i in range(6):
+        t.keys("C-Space", "$")
+    t.wait(lambda: "7 shell" in row(), "not seven")
+    t.tmux("resize-window", "-t", "t", "-x", "92", "-y", "30")
+    t.wait(lambda: re.search(r"\d\d:\d\d$", row()) and not re.search(date, row()), "the date takes the room")
 
 
 def test_panel_with_the_mouse(t):
@@ -1936,7 +1951,8 @@ def test_long_song_and_visualizer(t):
     t.wait(bars, "no visualizer")
     assert asked[-1] == 24, asked[-5:]
     rows = side(t)
-    assert rows.index(bars()[0]) > next(i for i, r in enumerate(rows) if "vol 70%" in r)
+    assert rows.index(bars()[0]) > next(i for i, r in enumerate(rows) if "\u25b8\u25b8" in r)
+    assert t.screen().split("\n")[39].endswith(" vol 70%")
     seen = set()
     def moved():
         for r in side(t):
@@ -1970,22 +1986,22 @@ def test_radio_has_no_time_line(t):
     t.window("panel_parts = cpu song programs\n")
     t.start(h=40)
     t.see("3:20")
-    line = lambda: [r for r in side(t) if "\u2501" in r or "\u2500" in r]
+    line = lambda: [r for r in side(t) if r[:2] in (" \u2501", " \u2500", " \u2578")]
     assert line()
     now.update(title="Radio - Night", artist="", duration=0)
     t.see("Night")
     t.wait(lambda: not line(), "the line is still there")
     rows = [r.strip() for r in side(t)]
     i = rows.index("Night")
-    assert rows[i + 1] == "Radio" and re.match(r"\d+:\d\d$", rows[i + 2]) and "vol 70%" in rows[i + 3], rows
-    assert "\u2588" in rows[i + 4] and not any(rows[i + 5:-4]) and rows[37] == "PROGRAMS", rows
-    t.tmux("resize-window", "-t", "t", "-x", "120", "-y", "12")
-    t.gone("vol 70%")
+    assert rows[i + 1] == "Radio" and re.match("\u25c2\u25c2  \u25aa\u25aa  \u25b8\u25b8 +\\d+:\\d\\d$", rows[i + 2]), rows
+    assert "\u2588" in rows[i + 3] and rows[i + 4] == "\u2500" * 26 and not any(rows[i + 5:-4]) and rows[37] == "PROGRAMS", rows
+    t.tmux("resize-window", "-t", "t", "-x", "120", "-y", "11")
+    t.gone("PLAYING")
     t.see("\u266a Night")
     rows = [r.strip() for r in side(t)]
     assert "\u25b8\u25b8" in rows[rows.index("\u266a Night") + 1] and not line(), rows
     t.tmux("resize-window", "-t", "t", "-x", "120", "-y", "40")
-    t.see("vol 70%")
+    t.see("PLAYING")
     t.keys("C-Space", "i")
     t.see("Night  Radio")
     assert "\u2501" not in t.screen().split("\n")[38]
@@ -2068,21 +2084,23 @@ def test_song_on_the_panel(t):
     t.see("Evening Walk")
     t.see("The Lanterns")
     t.see("3/12")
-    t.see("3:20")
+    t.see(" / 3:20")
     t.see("vol 70%")
     t.see("1:07")                        # the clock goes on by itself
     assert "\u266a" not in t.screen().split("\n")[39]
     x, y = at(t, "\u25c2\u25c2")
-    click(t, x + 5, y)
+    click(t, x + 4, y)
     t.see("PAUSED")
     click(t, x, y)
-    click(t, x + 10, y)
+    click(t, x + 8, y)
     t.wait(lambda: done == ["toggle", "previous", "next"], "not the buttons")
-    click(t, x + 12, y - 2)              # the middle of the line
+    click(t, x + 12, y - 1)              # the middle of the line
     t.wait(lambda: len(done) == 4, "no seek")
     assert done[3].startswith("seek ") and 90 < int(done[3][5:]) < 120, done
     click(t, x, y, 64, up=False)
     t.wait(lambda: done[4:] == ["volume +5"], "no volume")
+    click(t, *at(t, "vol 70%"), 65, up=False)
+    t.wait(lambda: done[5:] == ["volume -5"], "no volume in the corner")
     t.keys("C-Space", ":")
     t.type("play or pause")
     t.keys("Enter")
@@ -2091,7 +2109,7 @@ def test_song_on_the_panel(t):
     t.see("on two lines")
     t.type(" ")
     t.see("Evening Walk  The Lanterns")
-    assert "/3:20" in t.screen().split("\n")[38]
+    assert re.search("\u25c2\u25c2  \u25b8   \u25b8\u25b8|\u25c2\u25c2  \u25aa\u25aa  \u25b8\u25b8", t.screen().split("\n")[38]) and " / 3:20" in t.screen().split("\n")[38]
     now.update(title="Radio - Night", artist="", duration=0)
     t.see("Night  Radio")
     now["state"] = "stopped"

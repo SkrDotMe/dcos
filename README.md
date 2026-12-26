@@ -266,11 +266,14 @@ ones. It needs a dcamp that tells its levels; with an older one, in a low window
 
 The numbers turn yellow at 80% and red at 95%, those of the disk at 90% and 95%.
 
-With the mouse: `◂◂` `▌▌` `▸▸` go to the previous song, pause and go to the next one, a click
-on the line moves in the song, and the wheel over it changes the volume. The name of the
+With the mouse: `◂◂` `▪▪` `▸▸` go to the previous song, pause and go to the next one, a click
+on the line moves in the song, and the wheel over it, or over the volume in the bottom right corner, changes the volume. The name of the
 song goes to dcamp. A click on the load opens dcmon, one on a program goes to it, and the
 middle button closes it. The border can be dragged. Without a mouse, `:` finds the actions
 that begin with *Song*.
+
+With the panel, the date and the time are at the right end of the first line. When there are
+many tabs, the date is the first to give room.
 
 `panel_parts` tells what there is and in which order. The programs are at the bottom of
 the panel when they are the last ones, as they are by default. When the window is low, the parts
