@@ -83,7 +83,7 @@ class T:
         if not os.path.exists(self.home + "/.config/dcos/config"):
             return ""
         with open(self.home + "/.config/dcos/config") as f:
-            return f.read().replace(SIDE, "").replace("files = side\n", "files = window\n").replace("panel = none\n", "panel = side\n")
+            return f.read().replace(SIDE, "").replace("files = side\n", "files = tab\n").replace("panel = none\n", "panel = side\n")
 
     def read(self, name):
         with open(os.path.join(self.dir, name)) as f:
@@ -1757,10 +1757,53 @@ def border(t):
     return t.screen().split("\n")[3].rfind("\u2502")
 
 
-def test_files_in_a_window(t):
+def test_files_as_a_tab(t):
     t.file("a.json", '{"key": 1}')
     t.file("b.txt", "words of b\n")
     t.window()
+    t.start(h=36)
+    t.see("$")
+    t.type("echo so-$((40+2))\n")
+    t.see("so-42")
+    assert "1 shell \u00d7" in tab_row(t)
+    t.keys("C-Space", "f")
+    t.see('"key": 1')                    # the preview is beside them
+    t.see("PROGRAMS")                    # the panel stays
+    rows = t.screen().split("\n")
+    assert rows[1].startswith(" ~/work") and "~/work" not in rows[0], rows[:2]
+    assert "so-42" not in t.screen() and " Files " not in t.screen()
+    assert "1 shell \u00d7" not in tab_row(t) and "1 shell" in tab_row(t)
+    x, y = at(t, "b.txt")
+    click(t, x, y)
+    t.see("words of b")
+    side = lambda: t.screen().split("\n")[y].index("\u2502", x)
+    was = side()
+    t.type(f"\x1b[<0;{was + 1};9M\x1b[<32;{was + 11};9M\x1b[<0;{was + 11};9m")
+    t.wait(lambda: abs(side() - was - 10) <= 1, "the line did not move")
+    border = lambda: t.screen().split("\n")[y].rindex("\u2502")
+    was = border()
+    t.type(f"\x1b[<0;{was + 1};9M\x1b[<32;{was - 4};9M\x1b[<0;{was - 4};9m")   # that of the panel
+    t.wait(lambda: border() == was - 5, "the border of the panel did not move")
+    t.keys("Escape")
+    t.see("so-42")
+    click(t, 2, 0)
+    t.see("words of b")
+    click(t, at(t, "1 shell")[0], 0)     # as any tab
+    t.see("so-42")
+    t.keys("C-Space", "v")               # over two programs too
+    t.see("2 shell \u00d7")
+    t.keys("C-Space", "f")
+    t.see("words of b")
+    assert "\u252c" not in t.screen() and "\u2534" not in t.screen()
+    t.keys("Home", "Enter")
+    t.see("dcjson <")
+    assert "\u252c" in t.screen()
+
+
+def test_files_in_a_window(t):
+    t.file("a.json", '{"key": 1}')
+    t.file("b.txt", "words of b\n")
+    t.window("files = window\n")
     t.start(h=36)
     t.see("$")
     t.see("Ctrl+Space f opens the files")
@@ -1817,7 +1860,7 @@ def test_files_in_a_window(t):
 
 def test_files_window_without_programs(t):
     t.file("a.txt")
-    t.window()
+    t.window("files = window\n")
     t.start()
     t.type("exit\n")
     t.see(" Files ")                      # there is nothing else to look at
@@ -1833,7 +1876,7 @@ def test_files_window_with_the_mouse(t):
     t.file("a.txt", "first\n")
     t.file("b.txt", "second\n")
     t.file("c/d.txt")
-    t.window()
+    t.window("files = window\n")
     t.start(h=36)
     t.see("1 shell")
     click(t, 2, 0)                       # the tab opens it
@@ -1881,13 +1924,13 @@ def test_files_arrangement_changes(t):
     t.window()
     t.start()
     t.see("1 shell")
-    for say, there in (("The files are at the left side", True), ("The files are in a window", False)):
+    for say, name in (("The files are in a window", "window"), ("The files are at the left side", "side"), ("The files are a tab", "tab")):
         t.keys("C-Space", ":")
-        t.type("files in a window")
+        t.type("files as a tab")
         t.keys("Enter")
         t.see(say)
-        assert ("a.txt" in t.screen()) == there
-        assert f"files = {'side' if there else 'window'}\n" in open(t.home + "/.config/dcos/config").read()
+        assert ("a.txt" in t.screen()) == (name == "side")
+        assert f"files = {name}\n" in open(t.home + "/.config/dcos/config").read()
 
 
 def test_panel(t):

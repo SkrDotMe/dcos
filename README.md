@@ -1,7 +1,7 @@
 # dcos
 
-The dc programs under one roof: programs as tabs, your files in a window that opens
-over them, and how the machine is doing at the side, in one Linux terminal. Written in
+The dc programs under one roof: programs and files as tabs,
+and how the machine is doing at the side, in one Linux terminal. Written in
 plain C with nothing but libc.
 
 ![dctop, and beside it the panel with the load, the song and the programs](screenshots/main.png)
@@ -50,10 +50,10 @@ opens in `$VISUAL`, `$EDITOR` or the editor that is found.
 
 ## Screenshots
 
-The files in their window. Beside them is what has changed in a file since the last commit.
+The files. Beside them is what has changed in a file since the last commit.
 The folder `src` is open in its place.
 
-![A window with the list of files and the changed lines of a C file](screenshots/files.png)
+![The list of files and the changed lines of a C file](screenshots/files.png)
 
 dcedit in the whole window, with the panel on two lines below it. The theme is nord.
 
@@ -139,9 +139,10 @@ cut along. Print them in their actual size (100%).
 
 ### In the files
 
-`Ctrl+Space` `f`, or a click on the tab `0 files` or on the folder at the top, opens the
-files in a window. Opening a file closes it, and so do `Esc`, `q`, `Tab` and a click beside
-it. If no program is open, the window stays.
+`Ctrl+Space` `f`, or a click on the tab `0 files` or on the folder at the top, shows the
+files. Opening a file goes to its program, and `Esc`, `q`, `Tab` and a click on a tab go back
+to the programs. If no program is open, the files stay. With `files = window` they are in a
+window over the program, and a click beside it closes it.
 
 | Key | Action |
 |---|---|
@@ -165,7 +166,7 @@ it. If no program is open, the window stays.
 | `J` `K` | scroll the preview; also `Shift` with `↑` `↓` `PgUp` `PgDn` `Home` `End` |
 | `m` | in the preview: what has changed, or the whole file |
 | `w` | all programs at a glance |
-| `Tab`, `q`, `Esc` | close the window; `Esc` first clears the filter and the marks |
+| `Tab`, `q`, `Esc` | back to the program; `Esc` first clears the filter and the marks |
 
 What is done to files is done to the marked ones, or else to the one under the
 cursor.
@@ -229,7 +230,7 @@ it, a panel shows what can follow, and a click on it does the same. The keys are
 | `s` | two programs, one above the other, and back |
 | `v` | two programs side by side, and back |
 | `o`, arrows | to the other one of them |
-| `<` `>` | the width of the panel, or of the files in their window |
+| `<` `>` | the width of the panel, or of the list of files |
 | `+` `-` | the line between two programs |
 | `PgUp` `PgDn` | read what has scrolled away in a shell; also `Shift+PgUp` |
 | `[` `]` | an earlier command of the shell, a later one |
@@ -297,7 +298,7 @@ and the song are on the last line, as told below.
 
 ### The files at the side
 
-With `files = side`, or `:` "Files in a window, or always at the left side", the files are
+With `files = side`, or `:` "Files as a tab, in a window, or always at the left side", the files are
 always at the left of the programs, and dcos starts with them. `Ctrl+Space` `Tab` goes from
 one to the other, and `q` in the files quits. The panel is at the right if the programs still
 have 60 columns.
@@ -472,7 +473,7 @@ In short, `~/.config/dcos/config`, every line optional:
 ```ini
 theme = nord          # only for dcos; leave it out to follow the shared theme
 prefix = ctrl-space   # or ctrl-a and so on, or f1 to f12
-files = window        # or side: always at the left of the programs
+files = tab           # or window: over the program; or side: always at the left
 panel = side          # or low: two lines below the programs, or none
 zoom_panel = yes      # no gives a program the whole window without the panel
 panel_parts = cpu memory disk network battery song programs   # in this order

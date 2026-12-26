@@ -17,10 +17,11 @@
 # Take away the first # to have another one here.
 #theme = nord
 
-# Where the files are: window or side. In a window they are out of the way until
-# Ctrl+Space f opens it over the programs, with the preview beside them. At the side
-# they are always at the left of the programs, and the preview is tab 0.
-files = window
+# Where the files are: tab, window or side. As a tab they have all the room of a
+# program, with the preview beside them, and Ctrl+Space f shows them. In a window they
+# are the same way but over the program. At the side they are always at the left of the
+# programs, and the preview is tab 0.
+files = tab
 
 # Width of the files, per cent of the window: 15-80. dcos writes this line itself
 # when you move the border with the mouse or, in the files, with Ctrl+Space < and >.

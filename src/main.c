@@ -36,7 +36,7 @@
 #include "song.h"
 #include "term.h"
 
-#define VERSION "0.18.2"
+#define VERSION "0.19.0"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -75,9 +75,10 @@ static bool marks = true;  /* beside the commands of a shell */
 static bool follow_shell = true; /* cd in a shell takes the files there */
 static uint64_t hint_at;   /* when to show what can follow the prefix, or 0 */
 static bool zoom, prefixed, running = true, dirty = true;
-/* The files are in a window over the programs, which is open when the keys go to them.
- * Or else they are always at the left side. */
+/* The files are over the programs when the keys go to them, in all of their room or in
+ * a window. Or else they are always at the left side. */
 static bool windowed = true;
+static bool framed;       /* the window has a border and is smaller, else it is like a tab */
 /* The panel: at the right side, on two lines below the programs, or nowhere. */
 typedef enum { AT_SIDE, AT_LOW, NOWHERE } Place;
 static const char *const place_name[] = {"side", "low", "none"};
@@ -134,6 +135,11 @@ static void complain(const char *f, ...) __attribute__((format(printf, 1, 2)));
 static void say(const char *f, ...) { FORMAT_MESSAGE(false); }
 static void complain(const char *f, ...) { FORMAT_MESSAGE(true); }
 
+/* The setting files. */
+enum { FILES_TAB, FILES_WINDOW, FILES_SIDE, FILES_PLACES };
+static const char *const files_name[] = {"tab", "window", "side"};
+static int files_place(void) { return !windowed ? FILES_SIDE : framed ? FILES_WINDOW : FILES_TAB; }
+
 /* ---- layout ------------------------------------------------------------ */
 
 typedef struct { int x, w; } Span;
@@ -166,13 +172,21 @@ static Pane *pane(void) { return npanes ? panes[cur] : NULL; }
 
 typedef struct { int x, y, w, h; } Area;
 
-/* The window of the files, with its border. */
+/* The window of the files, with its border if it has one. */
 static Area window_area(void)
 {
+    if (!framed)
+        return (Area){0, 1, program_span().w, rows()};
     int high = rows() + 1, w = W < 100 ? W : iclamp(W * 86 / 100, 98, 170), h = high < 24 ? high : high * 86 / 100;
     return (Area){(W - w) / 2, (high - h) / 2, w, h};
 }
+static Area inside_window(void)
+{
+    Area a = window_area();
+    return framed ? (Area){a.x + 1, a.y + 1, a.w - 2, a.h - 2} : a;
+}
 static bool window_open(void) { return windowed && !in_program; }
+static bool files_alone(void) { return window_open() && !framed; } /* nothing of the programs is seen */
 
 /* The list of the files, the first line of which is its title. In the window the
  * preview is beside it if there is room. */
@@ -180,8 +194,7 @@ static Area files_area(void)
 {
     if (!windowed)
         return (Area){0, 0, alone() ? W : left_width(), rows() + 1};
-    Area a = window_area();
-    a = (Area){a.x + 1, a.y + 1, a.w - 2, a.h - 2};
+    Area a = inside_window();
     if (a.w >= WIDE - 2)
         a.w = iclamp(a.w * split / 100, 24, a.w - 41);
     return a;
@@ -190,9 +203,9 @@ static int file_rows(void) { return files_area().h - 1; }
 /* The preview in the window. No columns if there is no room for it. */
 static Area view_area(void)
 {
-    Area a = window_area(), l = files_area();
+    Area a = inside_window(), l = files_area();
     int x = l.x + l.w + 1;
-    return (Area){x, l.y, imax(a.x + a.w - 1 - x, 0), l.h};
+    return (Area){x, l.y, imax(a.x + a.w - x, 0), l.h};
 }
 
 enum { BESIDE_MIN = 41 }; /* columns for two programs and the line between them */
@@ -1414,7 +1427,7 @@ static int tabs(Span s, int find_x, bool *on_cross)
     bool on_view = windowed ? !in_program : viewing || !npanes, crowded = false;
     int need = 10, there = NO_TAB;
     for (int i = 0; i < npanes; i++)
-        need += draw_name(0, 0, 0, panes[i], (Style){0}, 0, i == cur && !viewing);
+        need += draw_name(0, 0, 0, panes[i], (Style){0}, 0, i == cur && !viewing && !files_alone());
     crowded = icons_on() && need > s.w;
     char view[32];
     snprintf(view, sizeof view, " 0 %s%s%s", !icons_on() ? "" : windowed ? I_FILES " " : I_VIEW " ",
@@ -1430,7 +1443,7 @@ static int tabs(Span s, int find_x, bool *on_cross)
             shape(s.x, 0, x - s.x, DK_PANEL);
     }
     for (int i = 0; i < npanes; i++) {
-        bool chosen = i == cur && !viewing;
+        bool chosen = i == cur && !viewing && !files_alone();
         tight = crowded && !chosen;
         int w = draw_name(0, 0, 0, panes[i], (Style){0}, 0, chosen);
         if (find_x >= x && find_x < x + w) {
@@ -1704,10 +1717,12 @@ static const char *titled(const char *icon, const char *title);
 static void draw_window(void)
 {
     Area a = window_area(), f = files_area(), v = view_area();
-    scr_box(a.x, a.y, a.w, a.h, titled(I_FILES, "Files"));
-    if (npanes)
+    if (framed)
+        scr_box(a.x, a.y, a.w, a.h, titled(I_FILES, "Files"));
+    if (framed && npanes)
         scr_text(a.x + a.w - 14, a.y + a.h - 1, 12, scr_style(DK_DIM, DK_PANEL, 0), " Esc closes ");
-    scr_fill(a.x + 1, a.y + 1, a.w - 2, a.h - 2, scr_style(DK_TEXT, DK_BG, 0));
+    Area in_it = inside_window();
+    scr_fill(in_it.x, in_it.y, in_it.w, in_it.h, scr_style(DK_TEXT, DK_BG, 0));
     draw_files();
     if (v.w) {
         char name[NAME_MAX + 40];
@@ -1722,7 +1737,7 @@ static void draw_window(void)
         scr_vline(f.x + f.w, f.y, f.h, scr_style(DK_LINE, DK_BG, 0));
     }
     int bar_x = v.w ? f.x + f.w : a.x + a.w - 1;
-    scr_bar(bar_x, f.y + 1, f.h - 1, files.nv, files.top, f.h - 1, scr_style(v.w ? DK_DIM : DK_ACCENT, v.w ? DK_BG : DK_PANEL, 0));
+    scr_bar(bar_x, f.y + 1, f.h - 1, files.nv, files.top, f.h - 1, scr_style(v.w || !framed ? DK_DIM : DK_ACCENT, v.w || !framed ? DK_BG : DK_PANEL, 0));
 }
 
 /* A list in the middle, for the mouse too. */
@@ -1891,7 +1906,7 @@ static const Hint help[] = {
     {"Tab", "to the program"},
     {"", ""},
     {"", "PREFIX, and then"},
-    {"f", "the files in their window; Esc closes it"},
+    {"f", "the files, and back to the program"},
     {"i", "the panel: at the side, on two lines, or not at all"},
     {"Tab", "to the files, and back"},
     {"w", "all programs at a glance: choose or close one"},
@@ -1980,9 +1995,9 @@ static const struct {
     {"Detach: leave everything running", "d", IN_DCOS, 'd', I_DETACH},
     {"Quit", "q", IN_DCOS, 'q', I_ENDED},
     {"Preview of the file", "0", IN_FILES, '0', I_VIEW},
-    {"Files: open or close their window", "f", IN_DCOS, 'f', I_FILES},
+    {"Files: open or close them", "f", IN_DCOS, 'f', I_FILES},
     {"Panel at the side, on two lines, or not at all", "i", IN_DCOS, 'i', I_LOAD},
-    {"Files in a window, or always at the left side", "", OWN, OWN_WINDOW, I_WINDOW},
+    {"Files as a tab, in a window, or always at the left side", "", OWN, OWN_WINDOW, I_WINDOW},
     {"Song: play or pause", "", OWN, OWN_PLAY, I_PLAY},
     {"Song: the next one", "", OWN, OWN_NEXT, I_NEXT},
     {"Song: the previous one", "", OWN, OWN_PREVIOUS, I_PREVIOUS},
@@ -2449,7 +2464,7 @@ static void draw_place(void)
         }
         x -= 2;
     }
-    if (!windowed)
+    if (!windowed || files_alone()) /* the files have it above them */
         return;
     if (bw && x - bw >= from) {
         x -= bw;
@@ -2523,7 +2538,7 @@ static void draw(void)
                 scr_vline(left_width(), a.y - 1, a.h + 1, scr_style(DK_ACCENT, DK_BG, 0));
         }
     }
-    if (both() && (!alone() || in_program)) { /* the line between them meets the borders */
+    if (both() && (!alone() || in_program) && !files_alone()) { /* the line between them meets the borders */
         Area a = area(slot[1]);
         Span s = program_span();
         if (side_panel())
@@ -3813,13 +3828,16 @@ static void set_idle(void)
         say("The screensaver does not start by itself");
 }
 
-static void toggle_windowed(void)
+static void next_files_place(void)
 {
-    windowed = !windowed;
+    static const char *const told[] = {"The files are a tab", "The files are in a window", "The files are at the left side"};
+    int to = (files_place() + 1) % FILES_PLACES;
+    windowed = to != FILES_SIDE;
+    framed = to == FILES_WINDOW;
     viewing = false;
     focus(in_program);
-    if (dk_set(own_config, "files", windowed ? "window" : "side") == 0)
-        say(windowed ? "The files are in a window. %s f opens it" : "The files are at the left side", prefix_name);
+    if (dk_set(own_config, "files", files_name[to]) == 0)
+        say(windowed ? "%s. %s f opens them" : "%s", told[to], prefix_name);
     else
         complain("Not saved: %s", strerror(errno));
 }
@@ -3836,7 +3854,7 @@ static void do_own(int what)
     case OWN_SHELL: toggle_follow_shell(); break;
     case OWN_RUN: toggle_run(); break;
     case OWN_ICONS: toggle_icons(); break;
-    case OWN_WINDOW: toggle_windowed(); break;
+    case OWN_WINDOW: next_files_place(); break;
     case OWN_PLAY: tell_dcamp("toggle"); break;
     case OWN_NEXT: tell_dcamp("next"); break;
     case OWN_PREVIOUS: tell_dcamp("previous"); break;
@@ -4214,8 +4232,8 @@ static void mouse(const Event *ev)
     }
     if (ev->act == MA_UP)
         dragging = NOT;
-    if (window_open() ? view_area().w && ev->act == MA_DOWN && ev->x == view_area().x - 1 && ev->y > window_area().y
-                            && ev->y < window_area().y + window_area().h - 1
+    if (window_open() ? view_area().w && ev->act == MA_DOWN && ev->x == view_area().x - 1 && ev->y >= view_area().y
+                            && ev->y < view_area().y + view_area().h
                       : !windowed && !alone() && ev->act == MA_DOWN && ev->x == left_width() && ev->y <= rows()) {
         dragging = SIDE;
         return;
@@ -4233,11 +4251,11 @@ static void mouse(const Event *ev)
     }
     if (dragging) {
         if (ev->act == MA_MOVE) {
-            Area a = window_area();
+            Area a = inside_window();
             if (dragging == PANEL)
                 set_panel_width(W - 1 - ev->x);
             else if (windowed)
-                set_split(((ev->x - a.x - 1) * 100 + a.w - 3) / (a.w - 2));
+                set_split(((ev->x - a.x) * 100 + a.w - 1) / a.w);
             else
                 set_split((ev->x * 100 + W - 1) / W);
         }
@@ -4256,9 +4274,9 @@ static void mouse(const Event *ev)
                 files_mouse(ev);
             return;
         }
-        if (ev->act != MA_DOWN)
+        if (ev->act != MA_DOWN && framed)
             return;
-        if (ev->y > 0 && !(panel_seen() && panel_at(ev->x, ev->y, &(int){0}))) {
+        if (framed && ev->y > 0 && !(panel_seen() && panel_at(ev->x, ev->y, &(int){0}))) {
             focus(true); /* a click beside it closes it */
             return;
         }
@@ -4592,10 +4610,14 @@ static const char *read_settings(bool first)
             good = to < ENDS;
             tab_ends = to = good ? to : ENDS_ROUND;
         } else if (i == 3) {
-            old = windowed;
-            good = !v[0] || strcasecmp(v, "window") == 0 || strcasecmp(v, "side") == 0;
-            to = strcasecmp(v, "side") != 0;
-            windowed = to != 0;
+            old = files_place();
+            to = 0;
+            while (v[0] && to < FILES_PLACES && strcasecmp(v, files_name[to]) != 0)
+                to++;
+            good = to < FILES_PLACES;
+            to = good ? to : FILES_TAB;
+            windowed = to != FILES_SIDE;
+            framed = to == FILES_WINDOW;
         } else if (i == 4) {
             old = panel;
             to = AT_SIDE;

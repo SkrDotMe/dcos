@@ -8,7 +8,7 @@ dcos \- the dc programs and your files in one terminal
 .SH DESCRIPTION
 Runs up to nine programs as tabs, the first of which is a shell.
 .B Ctrl+Space f
-opens the files in a window over them, and Enter opens a file in the program that is
+shows the files, and Enter opens a file in the program that is
 made for it.
 .PP
 The panel at the right side tells how the processor, the memory, the disk, the network
@@ -20,8 +20,10 @@ in it, and the wheel changes the volume.
 moves the panel to two lines below the programs, and takes it away.
 .PP
 With
+.B files = window
+the files are in a window over the program, and with
 .B files = side
-the files are always at the left side instead.
+always at the left side.
 .PP
 At the first start, and when something has changed, dcos shows which of the dc
 programs are installed. Without a terminal as its output it only prints that list.
@@ -101,7 +103,7 @@ which is followed by a command:
 .SH FILES
 .TP
 .I ~/.config/dcos/config
-.BR theme ", " prefix ", " files " (window or side), " panel " (side, low or none), " split " (15\-80, per cent), " hidden ", " load ", " song ", " visualizer " and " git " (yes or no), " quiet " (seconds) and " saver " (minutes),"
+.BR theme ", " prefix ", " files " (tab, window or side), " panel " (side, low or none), " split " (15\-80, per cent), " hidden ", " load ", " song ", " visualizer " and " git " (yes or no), " quiet " (seconds) and " saver " (minutes),"
 and others, as
 .IR "key = value" .
 .B dcos \-\-config
