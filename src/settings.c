@@ -94,7 +94,7 @@ static const char *const text[] = {
     "# writes this line itself when you move the border with the mouse or Ctrl+Space < and >.",
     "panel_width = 26",
     "",
-    "# A visualizer below the song on the panel at the side, if there is room for it and",
+    "# A visualizer with the song on the panel, if there is room for it and",
     "# dcamp tells how it sounds: yes or no. It is drawn 10 times a second.",
     "visualizer = yes",
     "",

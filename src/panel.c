@@ -520,5 +520,14 @@ void panel_low(int y, int w, const Facts *f)
     int k = scr_width(t);
     buttons(x, y + 1, 4);
     at_right(x, y + 1, sw, scr_style(DK_DIM, DK_BG, 0), t);
-    song_bar(x + BUTTONS + 2, y + 1, sw - BUTTONS - k - 4);
+    /* Between the buttons and the time: the visualizer and the time line, if there is one. */
+    int left = x + BUTTONS + 2, mid = sw - BUTTONS - k - 4, levels;
+    int vw = !visualizer ? 0 : !s->duration ? mid : mid >= 18 ? (mid - 2) / 2 : 0;
+    level_room = vw >= 8 ? vw : 0;
+    if (level_room && song_levels(&levels)) {
+        draw_levels(left, y + 1, vw);
+        left += vw + 2;
+        mid -= vw + 2;
+    }
+    song_bar(left, y + 1, mid);
 }

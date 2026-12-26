@@ -2109,6 +2109,20 @@ def side(t):
     return [r[94:].rstrip() for r in t.screen().split("\n")]
 
 
+def test_visualizer_on_the_low_panel(t):
+    s, now, done, asked = play(t, True, title="Evening Walk")
+    t.window("panel = low\n")
+    t.start()
+    row = lambda: t.screen().rstrip("\n").split("\n")[-2]
+    t.wait(lambda: re.search("\u25c2\u25c2  ..  \u25b8\u25b8 +[\u2581-\u2588]{8}  [^ ]{8}  \\d:\\d\\d / \\d:\\d\\d", row()), "no visualizer")
+    assert asked[-1] == 8, asked[-5:]
+    now["duration"] = 0                  # a station: all the room is for the visualizer
+    t.wait(lambda: re.search("\u25b8\u25b8 +[\u2581-\u2588]{20,}  \\d:\\d\\d$", row().rstrip()), "not wide")
+    now["duration"] = 120
+    t.tmux("resize-window", "-t", "t", "-x", "90", "-y", "30")
+    t.wait(lambda: "\u25b8\u25b8" in row() and "\u2588" not in row(), "no room, but it is there")
+
+
 def test_long_song_and_visualizer(t):
     title, artist = "A Very Long Evening Walk Along the River", "The Lanterns of the Old Harbour"
     s, now, done, asked = play(t, True, title=title, artist=artist)

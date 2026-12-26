@@ -275,8 +275,8 @@ above is the share of all processors.
 
 While a song plays, a title or an artist that is too long for the panel moves slowly to its
 end and back. The last line of the song is a visualizer, from the low sounds to the high
-ones. It needs a dcamp that tells its levels; with an older one, in a low window and with
-`visualizer = no` the line is left out. A radio station has no end, so it has no time line.
+ones; on the low panel it is after the buttons. It needs a dcamp that tells its levels; with
+an older one, in a small window and with `visualizer = no` it is left out. A radio station has no end, so it has no time line.
 
 The numbers turn yellow at 80% and red at 95%, those of the disk at 90% and 95%.
 
@@ -477,7 +477,7 @@ panel = side          # or low: two lines below the programs, or none
 zoom_panel = yes      # no gives a program the whole window without the panel
 panel_parts = cpu memory disk network battery song programs   # in this order
 panel_width = 26      # columns (20-60); moving the border sets it
-visualizer = yes      # no leaves out the visualizer below the song
+visualizer = yes      # no leaves out the visualizer of the song
 split = 40            # width of the files, per cent (15-80); moving the border sets it
 hidden = no           # yes shows hidden files from the start
 load = yes            # no hides the load on the last line
