@@ -1,10 +1,16 @@
 # dcos
 
-The dc programs under one roof: your files on the left, a program running on the
-right, in one Linux terminal. Written in plain C with nothing but libc.
+The dc programs under one roof: programs as tabs, your files in a window that opens
+over them, and how the machine is doing at the side, in one Linux terminal. Written in
+plain C with nothing but libc.
 
-![Files on the left, dctop on the right](screenshots/main.png)
+![dctop, and beside it the panel with the load, the song and the programs](screenshots/main.png)
 
+- **The files when you need them:** `Ctrl+Space` `f` opens them in the middle, with a
+  preview, and `Esc` closes them. The programs have the room the rest of the time.
+- **A panel that tells how it is going:** processor, memory, disk, network and battery, the
+  song in dcamp with its buttons, and what each program does. It is at the side or on two
+  lines below, and you choose what is on it.
 - **Enter opens a file in the right program:** JSON in dcjson, Markdown in dcnotes,
   music in dcamp, captures in dcprobe, and any other text in dcedit.
 - **Up to nine programs at once**, as tabs. They go on running while you look at
@@ -18,15 +24,13 @@ right, in one Linux terminal. Written in plain C with nothing but libc.
   went well, and coming back shows what was going on while you were away.
 - **Layouts:** `dcos @work` opens a folder with its programs.
 - **A preview in colors** of the file or folder under the cursor, for the same languages
-  as in dcedit. It is always there as tab 0. It shows what is in zip and tar packages too.
+  as in dcedit. It shows what is in zip and tar packages too.
 - **Folders open in their place**, as a tree, and the list of files goes along when you
   use `cd` in the shell.
 - **Git** marks in the list of files, the branch above it, and the changed lines of a
   file in the preview.
 - **One search for everything:** `:` finds actions, programs, open tabs and the files
   in this folder and below it.
-- **The load of the machine** on the last line, with the last two minutes as a graph,
-  whatever program is open.
 - **Leave and come back:** `Ctrl+Space` `d` leaves everything running, and `dcos` comes
   back to it, also after a lost SSH connection.
 - **A check at the start** tells which dc programs are installed. It is shown the
@@ -37,21 +41,26 @@ right, in one Linux terminal. Written in plain C with nothing but libc.
   that use the 16 basic colors get those of the theme too.
 - **Nothing to learn by heart:** stop after `Ctrl+Space`, and the keys are shown.
 - **Light:** it uses about 2 MB, and while nothing happens it only looks at the load
-  every two seconds and at the song every four. With `load = no` and `song = no`, or
-  detached, it does nothing at all.
+  every two seconds and at the song every four. With `panel = none`, `load = no` and
+  `song = no`, or detached, it does nothing at all.
 
 dcos is a good file manager without any of the other programs as well: text then
 opens in `$VISUAL`, `$EDITOR` or the editor that is found.
 
 ## Screenshots
 
-The file under the cursor is shown on the right, in the colors of dcedit.
+The files in their window. Beside them is what has changed in a file since the last commit.
+The folder `src` is open in its place.
 
-![A C file in the preview, with its words, strings and comments in colors](screenshots/preview.png)
+![A window with the list of files and the changed lines of a C file](screenshots/files.png)
 
-What has changed in a file since the last commit. The folder `src` is open in its place.
+dcedit in the whole window, with the panel on two lines below it. The theme is nord.
 
-![The changed lines of a C file, the old one red and the new one green](screenshots/changes.png)
+![dcedit, and below it the load and the song](screenshots/low.png)
+
+The files always at the left side, with `files = side`.
+
+![The files, their preview and the panel side by side](screenshots/side.png)
 
 Commands in a shell. The first one is chosen, and `y` copies what it wrote.
 
@@ -65,15 +74,15 @@ The keys after `Ctrl+Space`, for one who stops to think.
 
 ![A panel with the keys at the bottom of the window](screenshots/keys.png)
 
-A JSON file open in dcjson, with two files marked on the left. The theme is nord.
+A JSON file open in dcjson. The theme is nord.
 
-![A JSON file in dcjson beside the list of files](screenshots/json.png)
+![A JSON file in dcjson](screenshots/json.png)
 
-An editor and a shell, with git marks in the list of files.
+An editor and a shell.
 
 ![dcedit above a shell that has compiled and run the file](screenshots/two.png)
 
-With a Nerd Font and `icons = yes`: icons on the tabs, the last line and the files.
+With a Nerd Font and `icons = yes`: icons on the tabs, the panel and the files.
 
 ![Tabs with icons, the chosen one with round ends, above a shell](screenshots/icons.png)
 
@@ -117,7 +126,13 @@ dcos --new        # not the session that is running already
 dcos --list       # which programs there are
 ```
 
+dcos starts with a shell in that folder.
+
 ### In the files
+
+`Ctrl+Space` `f`, or a click on the tab `0 files` or on the folder at the top, opens the
+files in a window. Opening a file closes it, and so do `Esc`, `q`, `Tab` and a click beside
+it. If no program is open, the window stays.
 
 | Key | Action |
 |---|---|
@@ -137,12 +152,11 @@ dcos --list       # which programs there are
 | `$` | a shell in this folder |
 | `g` | take the shell to this folder |
 | `a`, `t`, `,` | programs, theme, settings |
-| `?`, `q` | help, quit |
-| `0` | the preview, in the place of the program |
+| `?` | help |
 | `J` `K` | scroll the preview; also `Shift` with `↑` `↓` `PgUp` `PgDn` `Home` `End` |
 | `m` | in the preview: what has changed, or the whole file |
 | `w` | all programs at a glance |
-| `Tab` | to the program |
+| `Tab`, `q`, `Esc` | close the window; `Esc` first clears the filter and the marks |
 
 What is done to files is done to the marked ones, or else to the one under the
 cursor.
@@ -185,16 +199,17 @@ it, a panel shows what can follow, and a click on it does the same. The keys are
 
 | Key | Action |
 |---|---|
-| `Tab` | to the files, and back |
-| `0` | the preview of the file under the cursor |
+| `f`, `Tab`, `0` | the files |
+| `i` | the panel: at the side, on two lines, or not at all |
 | `w` | all programs at a glance |
-| `z` | the program in the whole window, and back |
+| `z` | the program in the whole window with the panel below it, and back |
 | `:` | find an action, a program or a file |
 | `a`, `$` | start another program, a shell |
 | `1`-`9`, `n`, `p` | choose a program, the next, the previous |
 | `s` | two programs, one above the other, and back |
 | `o`, `↑` `↓` | to the other one of them |
-| `<` `>` `+` `-` | move the borders |
+| `<` `>` | the width of the panel, or of the files in their window |
+| `+` `-` | the height of two programs |
 | `PgUp` `PgDn` | read what has scrolled away in a shell; also `Shift+PgUp` |
 | `[` `]` | an earlier command of the shell, a later one |
 | `y` | copy what the chosen command wrote, or else the last one |
@@ -208,14 +223,51 @@ borders. The `×` on the tab closes the program, and so does the middle button o
 `yes` and `no` can be clicked. A click ends dcsaver. The mouse goes to a program that uses it. To select text with the terminal,
 hold `Shift`.
 
-In a window narrower than 80 columns one side is shown at a time, without the load.
+### The panel
+
+`Ctrl+Space` `i` moves it from the side to two lines below the programs, takes it away and
+brings it back. A program in the whole window (`z`) has the two lines too, unless
+`zoom_panel = no`.
+
+| Part | What it tells |
+|---|---|
+| `CPU` | the use of all processors together, with a graph of the last readings, one every 2 seconds |
+| `MEM` | the memory in use, without the caches that the system gives up when needed |
+| `DISK` | how full the disk of the folder is |
+| `NET` | bytes in a second from the network and to it |
+| `BAT` | the battery, if there is one; `+` when it is charged |
+| `PLAYING` | the song in dcamp, also in one that runs elsewhere |
+| `PROGRAMS` | every program with its file, folder or command, and how it is going |
+
+The numbers turn yellow at 80% and red at 95%, those of the disk at 90% and 95%.
+
+With the mouse: `◂◂` `▌▌` `▸▸` go to the previous song, pause and go to the next one, a click
+on the line moves in the song, and the wheel over it changes the volume. The name of the
+song goes to dcamp. A click on the load opens dcmon, one on a program goes to it, and the
+middle button closes it. The border can be dragged. Without a mouse, `:` finds the actions
+that begin with *Song*.
+
+`panel_parts` tells what there is and in which order. When the window is low, the parts
+get closer to each other and the graphs become smaller. At the side the panel needs a
+window of 90 columns, and below the programs 60 columns and 16 lines. Without it the load
+and the song are on the last line, as told below.
+
+### The files at the side
+
+With `files = side`, or `:` "Files in a window, or always at the left side", the files are
+always at the left of the programs, and dcos starts with them. `Ctrl+Space` `Tab` goes from
+one to the other, and `q` in the files quits. The panel is at the right if the programs still
+have 60 columns.
+
+The preview is then tab `0 view`, which cannot be closed. Moving in the files brings it in
+the place of the program, which goes on running; `Tab`, its number or a click on its tab
+brings the program back. Of two programs, the lower one stays. With `follow = no` the
+preview comes only with `0`, `Ctrl+Space` `0` or a click on its tab. In a window narrower
+than 80 columns one side is shown at a time.
 
 ### The preview
 
-Tab `0 view` shows the file or folder under the cursor, and cannot be closed. Moving in
-the files brings it in the place of the program, which goes on running; `Tab`, its number
-or a click on its tab brings the program back. Of two programs, the lower one stays. With
-`follow = no` the preview comes only with `0`, `Ctrl+Space` `0` or a click on its tab.
+It shows the file or folder under the cursor, if the window has 80 columns.
 
 The wheel of the mouse scrolls it, and so do `J` and `K`; the right end of the line tells how
 far it is. At most the first 4 MB of a file are read.
@@ -344,15 +396,12 @@ its folder instead. Hidden files are found when they are shown in the list. Link
 not followed, other disks are left out, and in a very large folder the 50,000 nearest
 files are found.
 
-### The load
+### The load on the last line
 
-`CPU` is the use of all processors together, so 100% means that every one of them is
-busy. `MEM` is the memory in use, without the caches that the system gives up when needed.
-The numbers turn yellow at 80% and red at 95%. A window of 100 columns or more has a graph of
-the last two minutes beside each; it gives its room to messages and questions. Hide them with `:` and
-*Show or hide the load*.
-
-If dcamp is playing, the song is on the last line too.
+When there is no panel, `CPU` and `MEM` are on the last line of a window of 80 columns. One of
+100 columns or more has a graph of the last two minutes beside each; it gives its room to
+messages and questions. Hide them with `:` and *Show or hide the load*. If dcamp is
+playing, the song is there too.
 
 ### Screensaver
 
@@ -377,12 +426,17 @@ In short, `~/.config/dcos/config`, every line optional:
 ```ini
 theme = nord          # only for dcos; leave it out to follow the shared theme
 prefix = ctrl-space   # or ctrl-a and so on, or f1 to f12
+files = window        # or side: always at the left of the programs
+panel = side          # or low: two lines below the programs, or none
+zoom_panel = yes      # no gives a program the whole window without the panel
+panel_parts = cpu memory disk network battery song programs   # in this order
+panel_width = 26      # columns (20-60); moving the border sets it
 split = 40            # width of the files, per cent (15-80); moving the border sets it
 hidden = no           # yes shows hidden files from the start
-load = yes            # no hides the load of the machine
-song = yes            # no hides the song that dcamp plays
+load = yes            # no hides the load on the last line
+song = yes            # no hides the song on the last line
 git = yes             # no leaves git alone
-follow = yes          # no keeps the program there when you move in the files
+follow = yes          # with files = side: no keeps the program when you move in them
 icons = no            # yes shows the icons of a Nerd Font
 tabs = round          # ends of the chosen tab with icons: round, slant, arrow, plain
 marks = yes           # no leaves out how the commands in a shell ended
@@ -404,7 +458,7 @@ With `icons = yes`, or `:` "Icons, or not", dcos has icons:
 
 - on the tabs, for some fifty programs, also for one that you use in a shell. If the tabs
   do not fit, the others than the chosen one are icons alone;
-- on the last line, where a wide window also shows the disk of the folder, the battery
+- on the panel and its buttons, and on the last line, where a wide window without it also shows the disk of the folder, the battery
   and the time. Less than 20 % of the battery is in a warning color;
 - before the names of files, by their kinds, and of folders such as `docs`, `tests` and
   `node_modules`, in the list, the preview, packages and the search;

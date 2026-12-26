@@ -33,8 +33,14 @@ while True:
 """
 
 
+# Most tests are about what is the same in both arrangements, and look at the files at
+# the left side. t.window() before the start takes the default one.
+SIDE = "files = side\npanel = none\n"
+
+
 class T:
     def __init__(self, name):
+        self.side = True
         self.home = tempfile.mkdtemp(prefix="dcos-test-")
         self.dir = self.home + "/work"
         self.bin = self.home + "/bin"
@@ -55,9 +61,24 @@ class T:
     def file(self, name, text="x", base=None):
         path = os.path.join(base or self.dir, name)
         os.makedirs(os.path.dirname(path), exist_ok=True)
+        if self.side and path == self.home + "/.config/dcos/config":
+            text += "" if text.endswith("\n") or not text else "\n"
+            text += SIDE
         with open(path, "w") as f:
             f.write(text)
         return path
+
+    def window(self, conf=""):
+        self.side = False
+        if conf:
+            self.file(".config/dcos/config", conf, self.home)
+
+    def config(self):
+        """The settings file without the lines of SIDE."""
+        if not os.path.exists(self.home + "/.config/dcos/config"):
+            return ""
+        with open(self.home + "/.config/dcos/config") as f:
+            return f.read().replace(SIDE, "").replace("files = side\n", "files = window\n").replace("panel = none\n", "panel = side\n")
 
     def read(self, name):
         with open(os.path.join(self.dir, name)) as f:
@@ -68,6 +89,8 @@ class T:
                               capture_output=True, errors="replace").stdout
 
     def start(self, args="", w=120, h=30, boot=True):
+        if self.side and not os.path.exists(self.home + "/.config/dcos/config"):
+            self.file(".config/dcos/config", "", self.home)
         self.tmux("new-session", "-d", "-s", "t", "-x", str(w), "-y", str(h),
                   f"cd {self.dir}; {DCOS} {args} 2>{self.home}/err; echo code $? done; exec sleep 60")
         if boot:
@@ -570,7 +593,7 @@ def test_icons(t):
         t.type("icons")
         t.keys("Enter")
         t.see("Do you see a folder and a memory chip?  \uf07b  \uefc5")
-        assert not os.path.exists(t.home + "/.config/dcos/config")
+        assert t.config() == ""
         t.type(answer)
         t.see(said)
     t.see("\u25b8 \uf07b b/")
@@ -579,8 +602,7 @@ def test_icons(t):
     t.see("\u25be \uf07c b/")
     t.see("\ue73c c.py")
     t.see("\ue0b6" "0 \uf06e view\ue0b4")
-    with open(t.home + "/.config/dcos/config") as f:
-        assert "icons = yes" in f.read()
+    assert "icons = yes" in t.config()
     t.type(":")                         # and away without a question
     t.type("icons")
     t.keys("Enter")
@@ -728,8 +750,8 @@ def test_settings_file(t):
     t.type(",")
     t.see("1 dcedit")
     t.see("editing " + conf)
-    with open(conf) as f, open(os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + "/config.example") as e:
-        assert f.read() == e.read()
+    with open(os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + "/config.example") as e:
+        assert t.config() == e.read()
     assert ".hid" not in t.screen()
     def do(s):
         t.type(s)
@@ -779,8 +801,7 @@ def test_own_comments_in_the_settings_stay(t):
     t.start()
     t.type(",")
     t.see("editing ")
-    with open(t.home + "/.config/dcos/config") as f:
-        assert f.read() == mine
+    assert t.config() == mine
 
 
 def test_every_setting_is_told(t):
@@ -791,12 +812,12 @@ def test_every_setting_is_told(t):
     with open(top + "/src/main.c") as f:
         table = f.read().split("} settings[] = {")[1].split("};")[0]
     names = re.findall(r'\{(?:\.key = )?"(\w+)"', table)
-    assert len(names) == 16
+    assert len(names) == 21
     assert sorted(names) == sorted(re.findall(r"^#?(\w+) = ", said, re.M))
     # The values that are told to be the default ones are.
     usual = dict(re.findall(r'\{"(\w+)", \S+ \S+ (\d+)', table))
     for k, v in re.findall(r"^(\w+) = (\S+)", said, re.M):
-        if k not in ("prefix", "tabs"):
+        if k not in ("prefix", "tabs", "files", "panel", "panel_parts"):
             assert {"yes": "1", "no": "0"}.get(v, v) == usual[k], k
 
 
@@ -1610,6 +1631,321 @@ def test_bookmarks_and_last_folders(t):
         assert f.read() == ""
 
 
+def border(t):
+    """The column of the line beside the panel."""
+    return t.screen().split("\n")[3].rfind("\u2502")
+
+
+def test_files_in_a_window(t):
+    t.file("a.json", '{"key": 1}')
+    t.file("b.txt", "words of b\n")
+    t.window()
+    t.start(h=36)
+    t.see("$")
+    t.see("Ctrl+Space f opens the files")
+    assert " 0 files  1 shell" in tab_row(t) and "a.json" not in t.screen()
+    assert "~/work" in tab_row(t) and re.search(r"\d\d:\d\d$", tab_row(t).rstrip())
+    t.type("echo so-$((40+2))\n")
+    t.see("so-42")
+    t.keys("C-Space", "f")
+    t.see("\u2500 Files \u2500")
+    t.see('"key": 1')                    # the preview is beside them
+    t.keys("Down")
+    t.see("words of b")
+    t.see("so-42")                       # and the program behind
+    t.keys("Escape")
+    t.gone(" Files ")
+    t.type("echo x-$((40+3))\n")         # the keys go to the shell again
+    t.see("x-43")
+    for close in ("q", "Tab"):
+        t.keys("C-Space", "Tab")
+        t.see(" Files ")
+        t.keys(close)
+        t.gone(" Files ")
+    t.keys("C-Space", "0")
+    t.see(" Files ")
+    t.keys("Home", "Enter")              # opens a program and closes the window
+    t.see("dcjson <")
+    assert " Files " not in t.screen()
+    t.keys("C-Space", "f")
+    t.see(" Files ")
+    t.keys("Space")                      # Esc first clears what is marked
+    t.see("1 marked")
+    t.keys("Escape")
+    t.gone("1 marked")
+    assert " Files " in t.screen()
+    t.keys("Escape")
+    t.gone(" Files ")
+    t.keys("C-Space", ":")               # what needs the files opens them, the rest does not
+    t.type("new folder")
+    t.keys("Enter")
+    t.see("New folder:")
+    t.type("made")
+    t.keys("Enter")
+    t.see("made/")
+    t.keys("Escape")
+    t.gone(" Files ")
+    t.keys("C-Space", ":")
+    t.type("theme")
+    t.keys("Enter")
+    t.see("midnight")
+    t.keys("Escape")
+    t.gone("midnight")
+    assert " Files " not in t.screen()
+
+
+def test_files_window_without_programs(t):
+    t.file("a.txt")
+    t.window()
+    t.start()
+    t.type("exit\n")
+    t.see(" Files ")                      # there is nothing else to look at
+    t.see("a.txt")
+    t.keys("Escape")
+    time.sleep(0.2)
+    assert " Files " in t.screen() and "Esc closes" not in t.screen()
+    t.keys("q")
+    t.see("code 0 done")
+
+
+def test_files_window_with_the_mouse(t):
+    t.file("a.txt", "first\n")
+    t.file("b.txt", "second\n")
+    t.file("c/d.txt")
+    t.window()
+    t.start(h=36)
+    t.see("1 shell")
+    click(t, 2, 0)                       # the tab opens it
+    t.see(" Files ")
+    x, y = at(t, "b.txt")
+    click(t, x, y)
+    t.see("second")
+    click(t, *at(t, "\u25b8"))
+    t.see("d.txt")
+    side = lambda: t.screen().split("\n")[y].index("\u2502", x)
+    was = side()
+    t.type(f"\x1b[<0;{was + 1};9M\x1b[<32;{was + 9};9M\x1b[<32;{was + 11};9M\x1b[<0;{was + 11};9m")
+    t.wait(lambda: abs(side() - was - 10) <= 1, "the border did not move")
+    t.wait(lambda: "split = " in t.config(), "not saved")
+    assert "panel_width" not in t.config()
+    click(t, 1, 33)                      # beside it
+    t.gone(" Files ")
+    click(t, at(t, "~/work")[0], 0)
+    t.see(" Files ")
+    x, y = at(t, "a.txt")
+    click(t, x, y)
+    click(t, x, y)                       # twice: opens
+    t.see("dcedit <")
+    assert " Files " not in t.screen()
+
+
+def test_files_window_in_a_narrow_one(t):
+    t.file("a.txt", "inside\n")
+    t.window()
+    t.start(w=60, h=20)
+    t.keys("C-Space", "f")
+    t.see("a.txt")
+    assert "inside" not in t.screen() and "CPU" not in t.screen()
+    t.keys("C-Space", "i")               # low: two lines
+    t.see("CPU")
+    t.tmux("resize-window", "-t", "t", "-x", "45", "-y", "12")
+    t.gone("CPU")
+    t.see("a.txt")
+    t.keys("Escape")
+    t.see("1 shell")
+
+
+def test_files_arrangement_changes(t):
+    t.file("a.txt", "inside\n")
+    t.window()
+    t.start()
+    t.see("1 shell")
+    for say, there in (("The files are at the left side", True), ("The files are in a window", False)):
+        t.keys("C-Space", ":")
+        t.type("files in a window")
+        t.keys("Enter")
+        t.see(say)
+        assert ("a.txt" in t.screen()) == there
+        assert f"files = {'side' if there else 'window'}\n" in open(t.home + "/.config/dcos/config").read()
+
+
+def test_panel(t):
+    t.file("a.json", "{}")
+    t.window()
+    with_top_in_window(t)
+    for name in ("CPU", "MEM", "DISK", "NET", "PROGRAMS"):
+        t.see(name)
+    assert border(t) == 93
+    t.see("dctop <> 28 93")
+    rows = t.screen().split("\n")
+    assert [r[94:].split() for r in rows if re.match(r" \d ", r[94:])] == [["1", "shell", "work"], ["2", "dctop"]]
+    assert "CPU" not in rows[29]         # and not on the last line too
+    t.keys("C-Space", "z")               # the whole window: on two lines
+    t.see("size 25 120")
+    assert "CPU" in t.screen().split("\n")[27] and "PROGRAMS" not in t.screen()
+    t.keys("C-Space", "i")
+    t.see("size 28 120")
+    t.see("No panel")
+    t.keys("C-Space", "i")
+    t.see("size 25 120")
+    t.keys("C-Space", "z")
+    t.see("size 28 93")
+    for size, say in (("25 120", "The panel is on two lines"), ("28 120", "No panel"), ("28 93", "The panel is at the side")):
+        t.keys("C-Space", "i")
+        t.see("size " + size)
+        t.see(say)
+        name = {"25 120": "low", "28 120": "none", "28 93": "side"}[size]
+        with open(t.home + "/.config/dcos/config") as f:
+            assert f"panel = {name}\n" in f.read()
+        if name == "none":
+            t.type("k")
+            t.see("CPU")                 # then it is on the last line
+            assert "CPU" in t.screen().split("\n")[29]
+
+
+def with_top_in_window(t, **a):
+    t.start(**a)
+    t.see("1 shell")
+    t.keys("C-Space", "a")
+    t.see("Type to search")
+    t.type("dctop")
+    t.keys("Enter")
+    t.see("dctop <>")
+
+
+def test_panel_with_the_mouse(t):
+    t.program("dcmon")
+    t.window()
+    with_top_in_window(t)
+    click(t, *at(t, "shell work"))
+    t.wait(lambda: "1 shell \u00d7" in tab_row(t), "not the shell")
+    click(t, *at(t, "MEM"))
+    t.see("dcmon <>")
+    t.type("\x1b[<0;94;9M\x1b[<32;90;9M\x1b[<32;84;9M\x1b[<0;84;9m")
+    t.wait(lambda: border(t) == 83, "the border did not move")
+    t.see("size 28 83")
+    t.wait(lambda: t.config() == "panel_width = 36\n", "not saved")
+    t.keys("C-Space", ">", "Escape")
+    t.wait(lambda: border(t) == 86, "the keys do not move it")
+    t.wait(lambda: t.config() == "panel_width = 33\n", "not saved")
+    click(t, 90, next(i for i, r in enumerate(t.screen().split("\n")) if i and "2 dctop" in r[87:]), 1)
+    t.see("Close dctop?")
+
+
+def test_panel_settings(t):
+    t.window("panel_parts = programs, memory\nzoom_panel = no\npanel_width = 30\n")
+    with_top_in_window(t)
+    t.see("dctop <> 28 89")
+    s = t.screen()
+    assert "CPU" not in s and "DISK" not in s and s.index("PROGRAMS") < s.index("MEM")
+    t.keys("C-Space", "z")
+    t.see("size 28 120")
+    t.keys("C-Space", "q")
+    t.see("Quit, and")
+    t.type("y")
+    t.see("code 0 done")
+    t.tmux("kill-server")
+    t.window("panel_parts = cpu clock\n")
+    t.start(boot=False)
+    t.see("panel_parts has a value that is not understood")
+    t.see("PROGRAMS")
+
+
+def test_panel_beside_files_at_the_side(t):
+    t.file("a.txt", "inside\n")
+    t.window("files = side\n")
+    t.start(w=150)
+    t.see("a.txt")
+    t.see("MEM")
+    t.type("$")
+    t.see("PROGRAMS")
+    assert border(t) == 123 and t.screen().split("\n")[3].index("\u2502") == 60
+    t.type("tput cols\n")
+    t.see("62")
+    t.keys("C-Space", "0")
+    t.see("inside")
+    t.tmux("resize-window", "-t", "t", "-x", "110", "-y", "30")
+    t.gone("PROGRAMS")                   # no room
+    t.see("MEM")                         # so it is on the last line
+
+
+def test_panel_in_ascii_and_a_low_window(t):
+    t.window()
+    t.start("--ascii", h=17)
+    t.see("PROGRAMS")
+    for name in ("CPU", "MEM", "DISK"):
+        t.see(name)
+    t.see("1 shell work")
+    assert t.screen().isascii(), t.screen()
+    t.keys("C-Space", "i")
+    t.see("on two lines")
+    assert t.screen().isascii(), t.screen()
+
+
+def test_song_on_the_panel(t):
+    import socket, threading
+    path = t.home + "/.local/state/dcamp"
+    os.makedirs(path)
+    now = {"state": "playing", "title": "Evening Walk", "artist": "The Lanterns", "position": 65, "duration": 200,
+           "volume": 70, "queue": 12, "index": 3}
+    s = socket.socket(socket.AF_UNIX)
+    s.bind(path + "/socket")
+    s.listen(5)
+    done = []
+    def serve():
+        while True:
+            try:
+                c, _ = s.accept()
+            except OSError:
+                return
+            data = b""
+            while d := c.recv(100):
+                data += d
+            for k in data.decode().split("\0"):
+                if k and k != "status":
+                    done.append(k)
+                if k == "toggle":
+                    now["state"] = "paused" if now["state"] == "playing" else "playing"
+            c.sendall(("0" + "".join(f"{k}={v}\n" for k, v in now.items())).encode())
+            c.close()
+    threading.Thread(target=serve, daemon=True).start()
+    t.window()
+    t.start(h=40)
+    t.see("PLAYING")
+    t.see("Evening Walk")
+    t.see("The Lanterns")
+    t.see("3/12")
+    t.see("3:20")
+    t.see("vol 70%")
+    t.see("1:07")                        # the clock goes on by itself
+    assert "\u266a" not in t.screen().split("\n")[39]
+    x, y = at(t, "\u25c2\u25c2")
+    click(t, x + 5, y)
+    t.see("PAUSED")
+    click(t, x, y)
+    click(t, x + 10, y)
+    t.wait(lambda: done == ["toggle", "previous", "next"], "not the buttons")
+    click(t, x + 12, y - 2)              # the middle of the line
+    t.wait(lambda: len(done) == 4, "no seek")
+    assert done[3].startswith("seek ") and 90 < int(done[3][5:]) < 120, done
+    click(t, x, y, 64, up=False)
+    t.wait(lambda: done[4:] == ["volume +5"], "no volume")
+    t.keys("C-Space", ":")
+    t.type("play or pause")
+    t.keys("Enter")
+    t.see("PLAYING")
+    t.keys("C-Space", "i")
+    t.see("on two lines")
+    t.type(" ")
+    t.see("Evening Walk  The Lanterns")
+    assert "/3:20" in t.screen().split("\n")[38]
+    now.update(title="Radio - Night", artist="", duration=0)
+    t.see("Night  Radio")
+    now["state"] = "stopped"
+    t.gone("Night")
+    s.close()
+
+
 def test_song(t):
     import socket, threading
     path = t.home + "/.local/state/dcamp"
@@ -1688,8 +2024,7 @@ def test_screensaver(t):
     t.type("screensaver after")
     t.keys("Enter")
     t.see("starts after 10 minutes")
-    with open(t.home + "/.config/dcos/config") as f:
-        assert f.read() == "saver = 10\n"
+    assert t.config() == "saver = 10\n"
 
 
 def test_screensaver_and_detach(t):
@@ -2095,8 +2430,7 @@ def test_load(t):
     t.keys("Enter")
     t.see("The load is hidden")
     assert "MEM" not in t.screen()
-    with open(t.home + "/.config/dcos/config") as f:
-        assert f.read() == "load = no\n"
+    assert t.config() == "load = no\n"
     t.keys("C-Space", "q")
     t.see("Quit, and close")
     t.type("y")
@@ -2273,11 +2607,9 @@ def test_preview_colors(t):
 
 def test_width_is_kept(t):
     settings(t, "# mine\nhidden = yes\nsplit = 30\n")
-    path = t.home + "/.config/dcos/config"
     border = lambda: t.screen().split("\n")[2].index("\u2502")
     def saved(n):
-        with open(path) as f:
-            return f.read() == f"# mine\nhidden = yes\nsplit = {n}\n"
+        return t.config() == f"# mine\nhidden = yes\nsplit = {n}\n"
     t.start()
     assert border() == 36 and saved(30)
     t.type("\x1b[<0;37;9M\x1b[<32;50;9M\x1b[<32;61;9M\x1b[<0;61;9m")

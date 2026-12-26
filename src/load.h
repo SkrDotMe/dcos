@@ -3,11 +3,17 @@
 #define DCOS_LOAD_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 /* Per cent of all processors since the last call, and of the memory that is in
  * use. -1 if it is not known, as the processors at the first call. */
 typedef struct { int cpu, mem; } Load;
 Load load_read(void);
+
+/* Bytes in a second from and to the network since the last call, or -1. Of the
+ * interface that leads out, or of all of them if there is none. */
+typedef struct { double down, up; } Net;
+Net net_read(uint64_t now);
 
 /* Per cent that is left, or -1 without a battery. charging: it is on mains power. */
 int battery_read(bool *charging);

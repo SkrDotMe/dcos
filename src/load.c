@@ -50,6 +50,53 @@ static int memory(void)
 
 Load load_read(void) { return (Load){cpu(), memory()}; }
 
+/* The interface of the default route, or "". */
+static void way_out(char name[32])
+{
+    char line[256], dev[32];
+    unsigned long to, gate, flags;
+    FILE *f = fopen("/proc/net/route", "r");
+    name[0] = 0;
+    while (f && !name[0] && fgets(line, sizeof line, f))
+        if (sscanf(line, "%31s %lx %lx %lx", dev, &to, &gate, &flags) == 4 && !to && flags & 1)
+            snprintf(name, 32, "%s", dev);
+    if (f)
+        fclose(f);
+}
+
+Net net_read(uint64_t now)
+{
+    static unsigned long long had_down, had_up;
+    static uint64_t was;
+    static char of[32];
+    unsigned long long down = 0, up = 0;
+    char line[512], out[32], name[32];
+    FILE *f = fopen("/proc/net/dev", "r");
+    if (!f)
+        return (Net){-1, -1};
+    way_out(out);
+    while (fgets(line, sizeof line, f)) {
+        unsigned long long d, u;
+        if (sscanf(line, " %31[^:]: %llu %*u %*u %*u %*u %*u %*u %*u %llu", name, &d, &u) == 3
+            && (out[0] ? strcmp(name, out) == 0 : strcmp(name, "lo") != 0)) {
+            down += d;
+            up += u;
+        }
+    }
+    fclose(f);
+    Net n = {-1, -1};
+    /* After a change of the interface, or a counter that began again, it is not known. */
+    if (was && now > was && strcmp(of, out) == 0 && down >= had_down && up >= had_up) {
+        double sec = (double)(now - was) / 1000;
+        n = (Net){(double)(down - had_down) / sec, (double)(up - had_up) / sec};
+    }
+    had_down = down;
+    had_up = up;
+    was = now;
+    snprintf(of, sizeof of, "%s", out);
+    return n;
+}
+
 /* The first line of a file about a battery, or "". */
 static void about(char out[32], const char *dir, const char *name, const char *what)
 {

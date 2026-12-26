@@ -31,6 +31,7 @@ void scr_theme(const struct dk_theme *t, int bits, bool paint)
 }
 
 void scr_ascii(bool on) { ascii = on; }
+bool scr_ascii_only(void) { return ascii; }
 
 static uint32_t role(int r)
 {

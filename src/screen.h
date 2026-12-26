@@ -14,6 +14,7 @@ typedef struct {
 /* bits: 0 no colours, 4, 8 or 24. paint: use the background of the theme. */
 void scr_theme(const struct dk_theme *t, int bits, bool paint);
 void scr_ascii(bool on);
+bool scr_ascii_only(void);
 /* A style from the roles of dckit, DK_TEXT and so on. */
 Style scr_style(int fg, int bg, int attr);
 Style scr_selected(void);

@@ -17,8 +17,13 @@
 # Take away the first # to have another one here.
 #theme = nord
 
+# Where the files are: window or side. In a window they are out of the way until
+# Ctrl+Space f opens it over the programs, with the preview beside them. At the side
+# they are always at the left of the programs, and the preview is tab 0.
+files = window
+
 # Width of the files, per cent of the window: 15-80. dcos writes this line itself
-# when you move the border with the mouse or with Ctrl+Space < and >.
+# when you move the border with the mouse or, in the files, with Ctrl+Space < and >.
 split = 40
 
 # Draw the side that does not have the keys a little darker: yes or no.
@@ -53,21 +58,40 @@ hidden = no
 # Ask git which files have changed, and on which branch you are: yes or no.
 git = yes
 
-# Show the preview, tab 0, when you move in the files: yes or no. With no the program
-# stays there, and the preview comes with the key 0.
+# With the files at the side: show the preview, tab 0, when you move in them, yes or no.
+# With no the program stays there, and the preview comes with the key 0.
 follow = yes
 
 # Go to the same folder in the files when you use cd in a shell: yes or no. The other
 # way round, the key g takes the shell to the folder of the files.
 follow_shell = yes
 
+# ---- The panel ----------------------------------------------------------------
+
+# How the machine is doing, what dcamp plays and which programs there are: side, low or
+# none. At the side it needs a window of 90 columns, and low it takes two lines below
+# the programs. Ctrl+Space i changes this.
+panel = side
+
+# When a program has the whole window (Ctrl+Space z), show the panel low: yes or no.
+zoom_panel = yes
+
+# What there is on it, in this order. Leave out what you do not need. The battery is
+# shown if there is one, and the song when dcamp has one. Low there are no programs.
+panel_parts = cpu memory disk network battery song programs
+
+# Columns of the panel at the side: 20-60, and at most a third of the window. dcos
+# writes this line itself when you move the border with the mouse or Ctrl+Space < and >.
+panel_width = 26
+
 # ---- The last line ------------------------------------------------------------
 
 # Load of the processor and the memory, read every two seconds: yes or no. A window of
-# 100 columns or more shows the last two minutes too.
+# 100 columns or more shows the last two minutes too. It is not here when the panel
+# tells it.
 load = yes
 
-# The song that dcamp plays: yes or no.
+# The song that dcamp plays, when it is not on the panel: yes or no.
 song = yes
 
 # ---- Programs -----------------------------------------------------------------

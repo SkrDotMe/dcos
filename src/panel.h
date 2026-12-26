@@ -1,0 +1,41 @@
+/* panel.h - how the machine is doing, what dcamp plays and which programs there
+ * are: at the right side of the window, or on two lines below the programs */
+#ifndef DCOS_PANEL_H
+#define DCOS_PANEL_H
+
+#include "load.h"
+#include "util.h"
+
+/* What it shows, in the order that the user wants. */
+typedef enum { PART_CPU, PART_MEMORY, PART_DISK, PART_NETWORK, PART_BATTERY, PART_SONG, PART_PROGRAMS, PARTS } Part;
+/* Names between spaces, "" for all. False, and nothing changes, if one is not known. */
+bool panel_choose(const char *names);
+bool panel_has(Part p);
+
+typedef struct {
+    Load load;
+    Net net;
+    int battery, disk; /* per cent, or -1 */
+    bool charging;
+} Facts;
+/* Adds to the graphs. */
+void panel_remember(const Facts *f);
+
+typedef struct {
+    int programs;
+    /* Draws one of them on a line. */
+    void (*program)(int i, int x, int y, int w);
+} Programs;
+
+enum { LOW_ROWS = 3 }; /* the line above it, and its two lines */
+
+void panel_side(int x, int y, int w, int h, const Facts *f, const Programs *p);
+void panel_low(int y, int w, const Facts *f);
+
+/* What the mouse is on. */
+typedef enum { ON_NOTHING, ON_LOAD, ON_SONG, ON_TOGGLE, ON_PREVIOUS, ON_NEXT, ON_TIME, ON_VOLUME, ON_PROGRAM } Spot;
+/* ref: the number of a program, or the second of the song. */
+Spot panel_at(int x, int y, int *ref);
+void panel_forget(void); /* it is not drawn: nothing is there */
+
+#endif

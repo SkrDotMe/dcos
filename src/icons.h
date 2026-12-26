@@ -64,6 +64,11 @@
 #define I_DETACH      "\uf08b" /* fa-sign_out */
 #define I_HEIGHT      "\uf07d" /* fa-arrows_v */
 #define I_WIDTH       "\uf07e" /* fa-arrows_h */
+#define I_PREVIOUS    "\uf048" /* fa-step_backward */
+#define I_PAUSE       "\uf04c" /* fa-pause */
+#define I_NEXT        "\uf051" /* fa-step_forward */
+#define I_VOLUME      "\uf028" /* fa-volume_up */
+#define I_NETWORK     "\uf0ac" /* fa-globe */
 #define I_KEYS        "\uf11c" /* fa-keyboard_o */
 
 /* Whether they are drawn. Without a font that has them they are empty boxes. */

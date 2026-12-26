@@ -1,5 +1,5 @@
-/* dcos - the dc programs under one roof: files on the left, programs on the
- * right. SPDX-License-Identifier: MIT */
+/* dcos - the dc programs under one roof: programs in the whole window, the files in
+ * a window over them, and how the machine is doing at the side. SPDX-License-Identifier: MIT */
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -26,6 +26,7 @@
 #include "jobs.h"
 #include "load.h"
 #include "pane.h"
+#include "panel.h"
 #include "places.h"
 #include "preview.h"
 #include "reader.h"
@@ -35,10 +36,10 @@
 #include "song.h"
 #include "term.h"
 
-#define VERSION "0.13.0"
+#define VERSION "0.14.0"
 
 static const char usage[] =
-    "dcos " VERSION " - files and the dc programs side by side in a Linux terminal\n\n"
+    "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
     "Usage: dcos [options] [folder | @layout]\n\n"
     "  -t, --theme NAME     color theme; --theme list shows them\n"
     "      --prefix KEY     the key that calls dcos from a program, such as ctrl-space,\n"
@@ -74,7 +75,17 @@ static bool marks = true;  /* beside the commands of a shell */
 static bool follow_shell = true; /* cd in a shell takes the files there */
 static uint64_t hint_at;   /* when to show what can follow the prefix, or 0 */
 static bool zoom, prefixed, running = true, dirty = true;
+/* The files are in a window over the programs, which is open when the keys go to them.
+ * Or else they are always at the left side. */
+static bool windowed = true;
+/* The panel: at the right side, on two lines below the programs, or nowhere. */
+typedef enum { AT_SIDE, AT_LOW, NOWHERE } Place;
+static const char *const place_name[] = {"side", "low", "none"};
+static int panel = AT_SIDE;
+static bool zoom_panel = true; /* the two lines when a program has the whole window */
+static int panel_width = 26;
 static int split = 40;     /* width of the files, per cent */
+static bool split_moved, panel_moved; /* which of the widths is to be saved */
 static uint64_t split_save_at; /* it was changed, and is saved then; or 0 */
 /* Two programs can be seen, one above the other. The keys go to panes[cur],
  * which is always one of the two. Without stacked only slot[0] is in use. */
@@ -124,18 +135,61 @@ static void complain(const char *f, ...) { FORMAT_MESSAGE(true); }
 
 typedef struct { int x, w; } Span;
 
-static bool alone(void) { return W < WIDE || zoom; }
+/* Is there room for the files or the programs only? */
+static bool alone(void) { return !windowed && (W < WIDE || zoom); }
 static int left_width(void) { return iclamp(W * split / 100, 24, W - 41); }
-static Span files_span(void) { return alone() ? (Span){0, W} : (Span){0, left_width()}; }
+
+/* Where the panel is now. */
+static int side_panel(void) /* its columns, or 0 */
+{
+    int w = iclamp(panel_width, 20, W / 3);
+    bool room = windowed ? W >= 90 : W - left_width() - w - 2 >= 60;
+    return panel == AT_SIDE && !zoom && room ? w : 0;
+}
+static bool low_panel(void)
+{
+    return (zoom ? panel != NOWHERE && zoom_panel : panel == AT_LOW) && W >= 60 && H >= 16;
+}
+static bool panel_seen(void) { return side_panel() || low_panel(); }
+
 static Span program_span(void)
 {
-    int l = left_width() + 1;
-    return alone() ? (Span){0, W} : (Span){l, W - l};
+    int l = windowed || alone() ? 0 : left_width() + 1, p = side_panel();
+    return (Span){l, W - l - (p ? p + 1 : 0)};
 }
-static int rows(void) { return H - 2; }
+static int rows(void) { return H - 2 - (low_panel() ? LOW_ROWS : 0); }
 static Pane *pane(void) { return npanes ? panes[cur] : NULL; }
 
 typedef struct { int x, y, w, h; } Area;
+
+/* The window of the files, with its border. */
+static Area window_area(void)
+{
+    int high = rows() + 1, w = W < 100 ? W : iclamp(W * 86 / 100, 98, 170), h = high < 24 ? high : high * 86 / 100;
+    return (Area){(W - w) / 2, (high - h) / 2, w, h};
+}
+static bool window_open(void) { return windowed && !in_program; }
+
+/* The list of the files, the first line of which is its title. In the window the
+ * preview is beside it if there is room. */
+static Area files_area(void)
+{
+    if (!windowed)
+        return (Area){0, 0, alone() ? W : left_width(), rows() + 1};
+    Area a = window_area();
+    a = (Area){a.x + 1, a.y + 1, a.w - 2, a.h - 2};
+    if (a.w >= WIDE - 2)
+        a.w = iclamp(a.w * split / 100, 24, a.w - 41);
+    return a;
+}
+static int file_rows(void) { return files_area().h - 1; }
+/* The preview in the window. No columns if there is no room for it. */
+static Area view_area(void)
+{
+    Area a = window_area(), l = files_area();
+    int x = l.x + l.w + 1;
+    return (Area){x, l.y, imax(a.x + a.w - 1 - x, 0), l.h};
+}
 
 static bool both(void) { return stacked && !zoom && rows() >= 9; }
 
@@ -161,13 +215,16 @@ static int index_of(const Pane *p)
     return -1;
 }
 
-/* Is it on the screen, with somebody to look at it? */
-static bool seen(const Pane *p)
+/* Is it on the screen? */
+static bool shown(const Pane *p)
 {
     if (!term_attached() || saver || (!in_program && alone()))
         return false;
     return both() ? p == slot[1] || (p == slot[0] && !viewing) : p == pane() && !viewing;
 }
+
+/* And does somebody look at it? The window of the files covers most of it. */
+static bool seen(const Pane *p) { return shown(p) && !window_open(); }
 
 static void fit_panes(void)
 {
@@ -201,7 +258,7 @@ static void focus(bool program)
     in_program = program;
     if (program)
         viewing = false;
-    else
+    else if (!windowed)
         zoom = false;
     fit_panes();
     dirty = true;
@@ -422,6 +479,8 @@ static void show_pane(int i)
 static void show_view(void)
 {
     focus(false);
+    if (windowed)
+        return; /* it is beside them */
     if (alone())
         complain("The window is too narrow for the preview");
     else
@@ -1107,38 +1166,39 @@ static const char *git_sign(char mark)
 
 static void draw_files(void)
 {
-    Span s = files_span();
+    Area s = files_area();
+    int high = s.h - 1;
     bool on = !in_program;
     char path[PATH_SIZE], size[16], when[24];
-    scr_fill(s.x, 0, s.w, 1, scr_style(DK_TEXT, DK_PANEL, 0));
+    scr_fill(s.x, s.y, s.w, 1, scr_style(DK_TEXT, DK_PANEL, 0));
     path_short(path, sizeof path, files.dir);
     Style title = scr_style(on ? DK_ACCENT : DK_DIM, DK_PANEL, on ? VA_BOLD : 0);
     const char *branch = branch_text();
     int bw = imin(scr_width(branch), s.w / 3);
     if (bw)
-        scr_text(s.x + s.w - bw - 1, 0, bw, scr_style(on ? DK_ACCENT2 : DK_DIM, DK_PANEL, 0), branch);
+        scr_text(s.x + s.w - bw - 1, s.y, bw, scr_style(on ? DK_ACCENT2 : DK_DIM, DK_PANEL, 0), branch);
     int room = s.w - (bw ? bw + 1 : 0), used = 0;
     if (icons_on()) {
         int hue = DK_ACCENT;
         const char *icon = strcmp(path, "~") == 0 ? I_HOME : icon_for(&(Entry){.name = files.dir, .dir = true, .opened = true}, &hue);
-        used = scr_text(s.x + 1, 0, 1, scr_style(on ? hue : DK_DIM, DK_PANEL, 0), icon) + 1;
+        used = scr_text(s.x + 1, s.y, 1, scr_style(on ? hue : DK_DIM, DK_PANEL, 0), icon) + 1;
     }
-    used += scr_tail(s.x + 1 + used, 0, room - 2 - used, title, path);
+    used += scr_tail(s.x + 1 + used, s.y, room - 2 - used, title, path);
     if (files.filter[0]) {
         char f[140];
         snprintf(f, sizeof f, "%s%s", icon_or(I_FILTER " ", "/"), files.filter);
-        scr_text(s.x + 2 + used, 0, room - used - 3, scr_style(DK_WARN, DK_PANEL, 0), f);
+        scr_text(s.x + 2 + used, s.y, room - used - 3, scr_style(DK_WARN, DK_PANEL, 0), f);
     }
 
-    files_scroll(&files, rows());
+    files_scroll(&files, high);
     if (!files.nv)
-        scr_text(s.x + 2, 2, s.w - 3, scr_style(DK_DIM, DK_BG, 0),
+        scr_text(s.x + 2, s.y + 2, s.w - 3, scr_style(DK_DIM, DK_BG, 0),
                  files.filter[0] ? "Nothing matches" : files.n ? "Only hidden files. Press ." : "An empty folder");
     bool dates = s.w >= 48;
     int name_w = name_width(s.w);
     time_t t = time(NULL);
-    for (int i = 0; i < rows() && files.top + i < files.nv; i++) {
-        int row = files.top + i, y = 1 + i;
+    for (int i = 0; i < high && files.top + i < files.nv; i++) {
+        int row = files.top + i, y = s.y + 1 + i;
         Entry *e = files_at(&files, row);
         int bg = DK_BG, fg = entry_color(e);
         Style name = scr_style(fg, bg, e->dir ? VA_BOLD : 0), side = scr_style(DK_DIM, bg, 0);
@@ -1193,7 +1253,7 @@ static void draw_files(void)
     }
 }
 
-static void draw_preview(Span s, int high)
+static void draw_preview(Area s)
 {
     char path[PATH_SIZE];
     Entry *e = files_current(&files);
@@ -1201,9 +1261,9 @@ static void draw_preview(Span s, int high)
     if (!e || !current_path(path, sizeof path))
         path[0] = 0;
     char mark = e && !e->dir ? git_mark(e->name, &staged) : 0;
-    scr_fill(s.x, 0, s.w, 1, scr_style(DK_TEXT, DK_PANEL, 0));
+    scr_fill(s.x, s.y, s.w, 1, scr_style(DK_TEXT, DK_PANEL, 0));
     preview_load(path, e, files.hidden, diffs && (mark == 'M' || mark == 'U'), redraw);
-    preview_draw(s.x + 1, 1, s.w - 1, high);
+    preview_draw(s.x + 1, s.y + 1, s.w - 1, s.h - 1);
 }
 
 static const char *cross(void) { return ascii_only ? "x" : icon_or(I_CLOSE, "\u00d7"); }
@@ -1309,6 +1369,7 @@ static int draw_name(int x, int y, int w, const Pane *p, Style st, int bg, bool 
     return all;
 }
 
+static int tabs_end;       /* the column after them */
 enum { NO_TAB = -1, VIEW_TAB = -2 };
 
 /* Draws the tabs, or with find_x >= 0 tells which of them is there, and whether
@@ -1316,20 +1377,22 @@ enum { NO_TAB = -1, VIEW_TAB = -2 };
  * for all, the icons do for the others than the chosen one. */
 static int tabs(Span s, int find_x, bool *on_cross)
 {
-    bool shown = viewing || !npanes, crowded = false;
+    bool on_view = windowed ? !in_program : viewing || !npanes, crowded = false;
     int need = 10, there = NO_TAB;
     for (int i = 0; i < npanes; i++)
         need += draw_name(0, 0, 0, panes[i], (Style){0}, 0, i == cur && !viewing);
     crowded = icons_on() && need > s.w;
-    const char *view = !icons_on() ? " 0 view " : crowded && !shown ? " 0 " I_VIEW " " : " 0 " I_VIEW " view ";
+    char view[32];
+    snprintf(view, sizeof view, " 0 %s%s%s", !icons_on() ? "" : windowed ? I_FILES " " : I_VIEW " ",
+             icons_on() && crowded && !on_view ? "" : windowed ? "files" : "view", icons_on() && crowded && !on_view ? "" : " ");
     int x = s.x + scr_width(view);
     /* With icons the chosen tab goes on in what is below it. */
     int body = icons_on() ? DK_BG : DK_PANEL;
     if (find_x >= s.x && find_x < x)
         return VIEW_TAB;
     if (find_x < 0) {
-        scr_text(s.x, 0, s.w, shown ? scr_style(DK_BRIGHT, body, VA_BOLD) : scr_style(DK_DIM, DK_PANEL, 0), view);
-        if (shown)
+        scr_text(s.x, 0, s.w, !on_view ? scr_style(DK_DIM, DK_PANEL, 0) : windowed ? scr_selected() : scr_style(DK_BRIGHT, body, VA_BOLD), view);
+        if (on_view)
             shape(s.x, 0, x - s.x, DK_PANEL);
     }
     for (int i = 0; i < npanes; i++) {
@@ -1352,7 +1415,8 @@ static int tabs(Span s, int find_x, bool *on_cross)
         x += w;
     }
     tight = false;
-    if (find_x < 0 && shown && files.nv) { /* at the right end, so that it is not like a tab */
+    tabs_end = x;
+    if (find_x < 0 && !windowed && on_view && files.nv) { /* at the right end, so that it is not like a tab */
         char name[NAME_MAX + 40];
         int room = s.x + s.w - x - 3, hue = DK_DIM, sign = icons_on() ? 2 : 0;
         preview_title(name, sizeof name);
@@ -1578,14 +1642,41 @@ static void draw_programs(Span s)
 {
     nsigns = 0;
     scr_fill(s.x, 0, s.w, 1, scr_style(DK_TEXT, DK_PANEL, 0));
-    if (viewing || !npanes)
-        draw_preview(s, npanes && both() ? area(slot[0]).h : rows());
+    if (!windowed && (viewing || !npanes))
+        draw_preview((Area){s.x, 0, s.w, 1 + (npanes && both() ? area(slot[0]).h : rows())});
     tabs(s, -1, NULL); /* with the name of what is in the preview */
     if (both())
         for (int i = viewing; i < 2; i++)
             draw_program(slot[i]);
     else if (npanes && !viewing)
         draw_program(pane());
+}
+
+/* The files in their window, with the preview beside them. */
+static const char *titled(const char *icon, const char *title);
+
+static void draw_window(void)
+{
+    Area a = window_area(), f = files_area(), v = view_area();
+    scr_box(a.x, a.y, a.w, a.h, titled(I_FILES, "Files"));
+    if (npanes)
+        scr_text(a.x + a.w - 14, a.y + a.h - 1, 12, scr_style(DK_DIM, DK_PANEL, 0), " Esc closes ");
+    scr_fill(a.x + 1, a.y + 1, a.w - 2, a.h - 2, scr_style(DK_TEXT, DK_BG, 0));
+    draw_files();
+    if (v.w) {
+        char name[NAME_MAX + 40];
+        int hue = DK_DIM, in = 1;
+        draw_preview(v);
+        if (files.nv) {
+            preview_title(name, sizeof name);
+            if (icons_on())
+                in += 1 + scr_text(v.x + 1, v.y, 1, scr_style(hue, DK_PANEL, 0), icon_for(files_current(&files), &hue));
+            scr_text(v.x + in, v.y, v.w - in - 1, scr_style(DK_DIM, DK_PANEL, 0), name);
+        }
+        scr_vline(f.x + f.w, f.y, f.h, scr_style(DK_LINE, DK_BG, 0));
+    }
+    int bar_x = v.w ? f.x + f.w : a.x + a.w - 1;
+    scr_bar(bar_x, f.y + 1, f.h - 1, files.nv, files.top, f.h - 1, scr_style(v.w ? DK_DIM : DK_ACCENT, v.w ? DK_BG : DK_PANEL, 0));
 }
 
 /* A list in the middle, for the mouse too. */
@@ -1742,6 +1833,8 @@ static const Hint help[] = {
     {"Tab", "to the program"},
     {"", ""},
     {"", "PREFIX, and then"},
+    {"f", "the files in their window; Esc closes it"},
+    {"i", "the panel: at the side, on two lines, or not at all"},
     {"Tab", "to the files, and back"},
     {"w", "all programs at a glance: choose or close one"},
     {"z", "the program in the whole window, and back"},
@@ -1785,7 +1878,7 @@ static void draw_help(void)
 typedef enum { P_TAB, P_LAYOUT, P_FOLDER, P_ACTION, P_APP, P_FILE } PickKind;
 typedef struct { PickKind kind; int ref, score; } Pick;
 
-enum { OWN_LOAD = 1, OWN_SAVE, OWN_SAVER, OWN_IDLE, OWN_SHELL, OWN_RUN, OWN_ICONS };
+enum { OWN_LOAD = 1, OWN_SAVE, OWN_SAVER, OWN_IDLE, OWN_SHELL, OWN_RUN, OWN_ICONS, OWN_WINDOW, OWN_PLAY, OWN_NEXT, OWN_PREVIOUS };
 
 static const struct {
     const char *name, *key;
@@ -1826,8 +1919,14 @@ static const struct {
     {"Screensaver after 10 minutes, or never", "", OWN, OWN_IDLE, I_QUIET},
     {"Help", "?", IN_FILES, '?', I_ASK},
     {"Detach: leave everything running", "d", IN_DCOS, 'd', I_DETACH},
-    {"Quit", "q", IN_FILES, 'q', I_ENDED},
+    {"Quit", "q", IN_DCOS, 'q', I_ENDED},
     {"Preview of the file", "0", IN_FILES, '0', I_VIEW},
+    {"Files: open or close their window", "f", IN_DCOS, 'f', I_FILES},
+    {"Panel at the side, on two lines, or not at all", "i", IN_DCOS, 'i', I_LOAD},
+    {"Files in a window, or always at the left side", "", OWN, OWN_WINDOW, I_WINDOW},
+    {"Song: play or pause", "", OWN, OWN_PLAY, I_PLAY},
+    {"Song: the next one", "", OWN, OWN_NEXT, I_NEXT},
+    {"Song: the previous one", "", OWN, OWN_PREVIOUS, I_PREVIOUS},
     {"All programs at a glance", "w", IN_PROGRAM, 'w', I_LAYOUT},
     {"Zoom the program", "z", IN_PROGRAM, 'z', I_ZOOM},
     {"Two programs, one above the other, or one", "s", IN_PROGRAM, 's', I_SPLIT},
@@ -1855,7 +1954,10 @@ static struct {
 static void (*confirmed)(void);
 static void (*refused)(void); /* or NULL */
 
-static bool load_shown(void) { return show_load && W >= WIDE && term_attached(); }
+/* On the last line, where there is no need for it when the panel tells it. */
+static bool load_shown(void) { return show_load && W >= WIDE && !panel_seen() && term_attached(); }
+static bool load_read_now(void) { return load_shown() || (panel_seen() && term_attached()); }
+static bool song_on_panel(void) { return panel_seen() && panel_has(PART_SONG); }
 
 /* The last two minutes of the load, each step the mean of some readings. */
 enum { STEPS = 8, READINGS = 7 };
@@ -1888,7 +1990,7 @@ static void draw_past(int x, int y, int i)
     }
 }
 
-static struct { int battery, disk; bool charging; char clock[8]; uint64_t at; } meters = {.battery = -1, .disk = -1};
+static struct { int battery, disk; bool charging; char clock[8]; uint64_t at; Net net; } meters = {.battery = -1, .disk = -1, .net = {-1, -1}};
 
 /* What the last line tells with icons besides the load. True if it has changed. */
 static bool read_meters(uint64_t t)
@@ -1992,7 +2094,7 @@ static int draw_load(int y, bool graphs)
 static int draw_song(int y, int x, int most)
 {
     int sign = ascii_only ? 0 : 2, w = imin(scr_width(song_now()), most - sign - 2);
-    if (!song_now()[0] || !show_song || w < 8 || x < w + 30)
+    if (!song_now()[0] || !show_song || song_on_panel() || w < 8 || x < w + 30)
         return 0;
     x -= w + 2;
     if (sign)
@@ -2018,8 +2120,9 @@ static void draw_status(void)
 {
     static const Hint in_files[] = {{"Enter", "open"}, {"Space", "mark"}, {":", "find"}, {"?", "help"}, {"c", "copy"}, {"x", "cut"}, {"v", "paste"},
                                     {"d", "trash"}, {"u", "undo"}, {"a", "programs"}, {"Tab", "program"}};
-    static const Hint after[] = {{"Tab", "files"}, {"w", "all"}, {"z", "zoom"}, {"a", "programs"}, {":", "find"}, {"1-9", "choose"}, {"s", "split"}, {"o", "other"}, {"x", "close"},
-                                 {"d", "detach"}, {"<>+-", "borders"}, {"?", "help"}, {"q", "quit"}, {"Esc", "back"}};
+    static const Hint after[] = {{"f", "files"}, {"i", "panel"}, {"w", "all"}, {"z", "zoom"}, {"a", "programs"}, {":", "find"}, {"1-9", "choose"},
+                                 {"s", "split"}, {"x", "close"}, {"d", "detach"}, {"?", "help"}, {"q", "quit"}, {"o", "other"}, {"<>+-", "borders"},
+                                 {"Esc", "back"}};
     char t[300];
     int y = H - 1;
     scr_fill(0, y, W, 1, scr_style(DK_TEXT, DK_PANEL, 0));
@@ -2088,9 +2191,9 @@ static void draw_status(void)
 
 /* What can follow the prefix, for one who stops to think. */
 static const struct { const char *key, *text; int press; bool program; const char *icon; } after_keys[] = {
-    {"Tab", "files or program", K_TAB, true, I_SWAP}, {"w", "all at a glance", 'w', true, I_LAYOUT},
-    {"1-9", "choose a program", 0, true, I_WINDOW}, {"0", "preview", '0', true, I_VIEW}, {"n", "the next one", 'n', true, I_RIGHT}, {"p", "the previous one", 'p', true, I_LEFT},
-    {"z", "whole window", 'z', true, I_ZOOM}, {"s", "two programs, or one", 's', true, I_SPLIT}, {"o", "the other of the two", 'o', true, I_SWAP},
+    {"Tab", "files or program", K_TAB, true, I_SWAP}, {"f", "files", 'f', false, I_FILES}, {"w", "all at a glance", 'w', true, I_LAYOUT},
+    {"1-9", "choose a program", 0, true, I_WINDOW}, {"n", "the next one", 'n', true, I_RIGHT}, {"p", "the previous one", 'p', true, I_LEFT},
+    {"z", "whole window", 'z', true, I_ZOOM}, {"i", "panel: side or low", 'i', false, I_LOAD}, {"s", "two programs, or one", 's', true, I_SPLIT}, {"o", "the other of the two", 'o', true, I_SWAP},
     {"< >", "width", 0, true, I_WIDTH}, {"+ -", "height of the two", 0, true, I_HEIGHT}, {"PgUp", "read back", K_PGUP, true, I_UP},
     {"a", "start a program", 'a', false, I_START}, {"$", "shell", '$', false, I_SHELL}, {":", "find anything", ':', false, I_SEARCH},
     {"[ ]", "commands of a shell", '[', true, I_HISTORY}, {"y", "copy its output", 'y', true, I_COPY},
@@ -2201,6 +2304,84 @@ static void draw_glance(void)
     }
 }
 
+/* ---- the panel --------------------------------------------------------- */
+
+/* The number, name and what it does, for a list of all. */
+static void draw_listed(int i, int x, int y, int w)
+{
+    const Pane *p = panes[i];
+    bool chosen = p == pane(), keys = p->job && p->takes_keys && !p->told;
+    char state[48], number[16], dir[PATH_SIZE];
+    int hue = DK_ACCENT, role = state_text(p, state), end = x + w - 1;
+    Style st = scr_style(p->note ? DK_WARN : chosen ? DK_BRIGHT : DK_TEXT, chosen ? DK_PANEL : DK_BG, chosen ? VA_BOLD : 0);
+    int bg = chosen ? DK_PANEL : DK_BG;
+    scr_fill(x, y, w, 1, st);
+    snprintf(number, sizeof number, "%d", i + 1);
+    int at = x + 1 + scr_text(x + 1, y, 2, scr_style(chosen ? DK_ACCENT : DK_DIM, bg, VA_BOLD), number) + 1;
+    if (icons_on())
+        at += scr_text(at, y, 1, scr_style(hue, bg, 0), pane_icon(p, &hue)) + 1;
+    end -= imin(scr_width(state), w / 2);
+    scr_text(end, y, x + w - 1 - end, scr_style(role, bg, 0), state);
+    at += scr_text(at, y, end - at, st, p->name) + 1;
+    /* The tab tells the name alone. */
+    const char *what = keys || working(p) ? p->job_name : p->file ? path_base(p->file) : "";
+    if (!*what && strcmp(p->name, "shell") == 0) {
+        path_short(dir, sizeof dir, p->was_in ? p->was_in : p->dir);
+        what = strcmp(dir, "/") == 0 ? dir : path_base(dir);
+    }
+    if (end - at >= 3)
+        scr_text(at, y, end - at, scr_style(DK_DIM, bg, 0), what);
+}
+
+static int place_x; /* where the folder is told on the first line */
+
+/* The time, the branch and the folder at the right end of the first line, as many of
+ * them as there is room for. */
+static void draw_place(void)
+{
+    int x = W - 1, from = windowed ? tabs_end + 2 : W - side_panel(), bg = DK_PANEL;
+    char path[PATH_SIZE];
+    place_x = W;
+    if (side_panel())
+        scr_fill(imax(from, W - side_panel() - 1), 0, W, 1, scr_style(DK_TEXT, bg, 0));
+    if (panel_seen() && x - 5 >= from) {
+        x -= 5;
+        scr_text(x, 0, 5, scr_style(DK_TEXT, bg, 0), meters.clock);
+        x -= 2;
+    }
+    if (!windowed)
+        return;
+    path_short(path, sizeof path, files.dir);
+    const char *branch = branch_text();
+    int bw = scr_width(branch), pw = imin(scr_width(path), 40);
+    if (bw && x - bw >= from) {
+        x -= bw;
+        scr_text(x, 0, bw, scr_style(DK_ACCENT2, bg, 0), branch);
+        x -= 2;
+    }
+    if (x - from >= imin(pw, 12)) {
+        pw = imin(pw, x - from);
+        x -= pw;
+        scr_tail(x, 0, pw, scr_style(DK_DIM, bg, 0), path);
+        place_x = x;
+    }
+}
+
+static void draw_panel(void)
+{
+    int w = side_panel();
+    Facts f = {load, meters.net, meters.battery, meters.disk, meters.charging};
+    if (!alone() || in_program)
+        draw_place();
+    panel_forget();
+    if (w) {
+        scr_vline(W - w - 1, 1, rows(), scr_style(DK_LINE, DK_BG, 0));
+        panel_side(W - w, 1, w, rows(), &f, &(Programs){npanes, draw_listed});
+    } else if (low_panel()) {
+        panel_low(H - 1 - LOW_ROWS, W, &f);
+    }
+}
+
 static void draw(void)
 {
     icons_use(icons && !ascii_only);
@@ -2226,14 +2407,15 @@ static void draw(void)
         scr_flush();
         return;
     }
-    if (!alone() || !in_program)
+    if (!windowed && (!alone() || !in_program))
         draw_files();
     if (!alone() || in_program) {
         Span s = program_span();
         draw_programs(s);
     }
-    if (!alone()) {
-        scr_vline(left_width(), 0, H - 1, scr_style(DK_LINE, DK_BG, 0));
+    draw_panel();
+    if (!windowed && !alone()) {
+        scr_vline(left_width(), 0, rows() + 1, scr_style(DK_LINE, DK_BG, 0));
         scr_bar(left_width(), 1, rows(), files.nv, files.top, rows(), scr_style(DK_DIM, DK_BG, 0));
         if (in_program) { /* beside the one that has the keys */
             Area a = area(pane());
@@ -2242,6 +2424,8 @@ static void draw(void)
             scr_vline(left_width(), a.y - 1, a.h + 1, scr_style(DK_ACCENT, DK_BG, 0));
         }
     }
+    if (window_open())
+        draw_window();
     draw_status();
     draw_after_keys();
     switch (mode) {
@@ -2717,9 +2901,22 @@ static void move_lower_border(int by)
 static void set_split(int to)
 {
     to = iclamp(to, 15, 80);
-    if (to != split)
+    if (to != split) {
         split_save_at = now_ms() + 500;
+        split_moved = true;
+    }
     split = to;
+    fit_panes();
+}
+
+static void set_panel_width(int to)
+{
+    to = iclamp(to, 20, 60);
+    if (to != panel_width) {
+        split_save_at = now_ms() + 500;
+        panel_moved = true;
+    }
+    panel_width = to;
     fit_panes();
 }
 
@@ -2729,12 +2926,26 @@ static void save_split(void)
     if (!split_save_at)
         return;
     split_save_at = 0;
+    bool ok = true;
+    snprintf(v, sizeof v, "%d", panel_width);
+    if (panel_moved)
+        ok = dk_set(own_config, "panel_width", v) == 0;
     snprintf(v, sizeof v, "%d", split);
-    if (dk_set(own_config, "split", v) != 0)
+    if (split_moved)
+        ok &= dk_set(own_config, "split", v) == 0;
+    split_moved = panel_moved = false;
+    if (!ok)
         complain("The width was not saved: %s", strerror(errno));
 }
 
-static void move_border(int by) { set_split(split + by); }
+/* The one that is seen: of the files, or of the panel. */
+static void move_border(int by)
+{
+    if (windowed && in_program && side_panel())
+        set_panel_width(side_panel() - by);
+    else
+        set_split(split + by);
+}
 
 static void scroll_back(int by)
 {
@@ -2827,6 +3038,38 @@ static void glance_mouse(const Event *ev)
     }
 }
 
+static uint64_t song_at; /* when to ask what dcamp plays */
+
+static void tell_dcamp(const char *command)
+{
+    if (!song_get()->on) {
+        complain("dcamp is not playing");
+        return;
+    }
+    song_do(command, redraw);
+    song_at = now_ms() + 300; /* another song may take a moment to open */
+}
+
+static void next_panel(void)
+{
+    if (zoom) { /* there it is low or nowhere */
+        zoom_panel = !zoom_panel || panel == NOWHERE;
+        panel = panel == NOWHERE ? AT_LOW : panel;
+    } else {
+        panel = (panel + 1) % 3;
+    }
+    fit_panes();
+    bool ok = dk_set(own_config, "panel", place_name[panel]) == 0;
+    if (zoom)
+        ok &= dk_set(own_config, "zoom_panel", zoom_panel ? "yes" : "no") == 0;
+    if (!ok)
+        complain("Not saved: %s", strerror(errno));
+    else if (panel != NOWHERE && !panel_seen() && !(zoom && !zoom_panel))
+        complain("The panel is %s, but the window has no room for it", panel == AT_SIDE ? "at the side" : "low");
+    else
+        say(!panel_seen() ? "No panel" : side_panel() ? "The panel is at the side" : "The panel is on two lines");
+}
+
 static void prefix_command(const Event *ev)
 {
     bool keep = false;
@@ -2842,6 +3085,8 @@ static void prefix_command(const Event *ev)
     }
     switch (ev->key) {
     case K_TAB: focus(!in_program); break;
+    case 'f': focus(windowed && !in_program); break;
+    case 'i': next_panel(); break;
     case '0': show_view(); break;
     case 'w': open_glance(); break;
     case 'z': toggle_zoom(); break;
@@ -2969,8 +3214,8 @@ static void files_key(const Event *ev)
     case ',': open_settings(); break;
     case K_UP: case 'k': files_move(&files, -1); break;
     case K_DOWN: case 'j': files_move(&files, 1); break;
-    case K_PGUP: files_move(&files, 1 - rows()); break;
-    case K_PGDN: files_move(&files, rows() - 1); break;
+    case K_PGUP: files_move(&files, 1 - file_rows()); break;
+    case K_PGDN: files_move(&files, file_rows() - 1); break;
     case K_HOME: files_move(&files, -files.nv); break;
     case K_END: files_move(&files, files.nv); break;
     case K_RIGHT: case 'l':
@@ -3000,6 +3245,8 @@ static void files_key(const Event *ev)
         if (files.filter[0]) {
             files.filter[0] = 0;
             files_arrange(&files);
+        } else if (windowed && npanes && !files_marked(&files)) {
+            focus(true); /* closes the window */
         } else {
             clear_marks();
         }
@@ -3044,7 +3291,12 @@ static void files_key(const Event *ev)
     case '0': show_view(); break;
     case 't': open_themes(); break;
     case '?': case K_F1: help_top = 0; mode = M_HELP; break;
-    case 'q': quit(); break;
+    case 'q':
+        if (windowed && npanes)
+            focus(true);
+        else
+            quit();
+        break;
     }
 }
 
@@ -3381,6 +3633,17 @@ static void set_idle(void)
         say("The screensaver does not start by itself");
 }
 
+static void toggle_windowed(void)
+{
+    windowed = !windowed;
+    viewing = false;
+    focus(in_program);
+    if (dk_set(own_config, "files", windowed ? "window" : "side") == 0)
+        say(windowed ? "The files are in a window. %s f opens it" : "The files are at the left side", prefix_name);
+    else
+        complain("Not saved: %s", strerror(errno));
+}
+
 static void files_key(const Event *ev);
 
 static void do_own(int what)
@@ -3393,6 +3656,10 @@ static void do_own(int what)
     case OWN_SHELL: toggle_follow_shell(); break;
     case OWN_RUN: toggle_run(); break;
     case OWN_ICONS: toggle_icons(); break;
+    case OWN_WINDOW: toggle_windowed(); break;
+    case OWN_PLAY: tell_dcamp("toggle"); break;
+    case OWN_NEXT: tell_dcamp("next"); break;
+    case OWN_PREVIOUS: tell_dcamp("previous"); break;
     }
 }
 
@@ -3442,7 +3709,7 @@ static void do_pick(bool show)
         Event ev = {.type = EV_KEY, .key = actions[p.ref].press};
         if (actions[p.ref].where == OWN) {
             do_own(actions[p.ref].press);
-        } else if (after_prefix(p.ref)) {
+        } else if (after_prefix(p.ref) || (windowed && strchr("$t,?w", ev.key))) { /* these do not need the files */
             prefix_command(&ev);
         } else {
             focus(false); /* where its question or result is seen */
@@ -3529,7 +3796,7 @@ static void follow_files(bool before)
     if (before) {
         snprintf(dir, sizeof dir, "%s", files.dir);
         at = files.cur;
-    } else if (follow && npanes && !in_program && !alone() && (at != files.cur || strcmp(dir, files.dir) != 0)) {
+    } else if (follow && npanes && !in_program && !windowed && !alone() && (at != files.cur || strcmp(dir, files.dir) != 0)) {
         viewing = true;
         dirty = true;
     }
@@ -3647,9 +3914,88 @@ static void box_mouse(const Event *ev)
 /* A click ends dcsaver as a key does. Esc does not open it when it is locked. */
 static void end_dcsaver(Pane *p) { pane_send(p, "\x1b", 1); }
 
+/* On the list of the files. */
+static void files_mouse(const Event *ev)
+{
+    Area a = files_area();
+    int y = ev->y - a.y, row = files.top + y - 1;
+    follow_files(true);
+    if (ev->act == MA_WHEEL) {
+        files_move(&files, ev->wheel * 3);
+    } else if (ev->act == MA_DOWN) {
+        focus(false);
+        prefixed = false;
+        if (y == 0) {
+            if (ev->clicks == 2)
+                go_up();
+        } else if (y < a.h && row < files.nv) {
+            message[0] = 0;
+            files.cur = row;
+            Entry *e = files_at(&files, row);
+            int sign = a.x + 1 + indent(e, name_width(a.w)) - 2;
+            if (ev->btn == 1 && e->dir && (ev->x == sign || ev->x == sign + 1))
+                fold(!e->opened);
+            else if (ev->btn == 1 && ev->clicks == 2)
+                open_current();
+            else if (ev->btn == 3)
+                e->marked ^= true;
+        }
+    }
+    follow_files(false);
+}
+
+static void show_dcamp(void)
+{
+    for (int i = 0; i < npanes; i++)
+        if (strcmp(panes[i]->name, "dcamp") == 0 || (panes[i]->job && strcmp(panes[i]->job_name, "dcamp") == 0)) {
+            show_pane(i);
+            return;
+        }
+    say("dcamp runs outside this dcos");
+}
+
+static void panel_mouse(const Event *ev)
+{
+    char t[32];
+    int ref = 0;
+    Spot on = panel_at(ev->x, ev->y, &ref);
+    prefixed = false;
+    if (ev->act == MA_WHEEL) {
+        if (on >= ON_SONG && on <= ON_VOLUME) {
+            snprintf(t, sizeof t, "volume %+d", ev->wheel < 0 ? 5 : -5);
+            tell_dcamp(t);
+        }
+        return;
+    }
+    if (on == ON_PROGRAM && ev->btn == 2) {
+        ask_close_of(ref);
+        return;
+    }
+    if (ev->btn != 1)
+        return;
+    message[0] = 0;
+    App *a = app_named("dcmon");
+    switch (on) {
+    case ON_LOAD:
+        if (a)
+            run_app(a, NULL);
+        break;
+    case ON_SONG: show_dcamp(); break;
+    case ON_TOGGLE: tell_dcamp("toggle"); break;
+    case ON_PREVIOUS: tell_dcamp("previous"); break;
+    case ON_NEXT: tell_dcamp("next"); break;
+    case ON_TIME:
+        snprintf(t, sizeof t, "seek %d", ref);
+        tell_dcamp(t);
+        break;
+    case ON_PROGRAM: show_pane(ref); break;
+    case ON_VOLUME: case ON_NOTHING: break;
+    }
+}
+
 static void mouse(const Event *ev)
 {
-    static enum { NOT, SIDE, HEIGHT } dragging;
+    static enum { NOT, SIDE, HEIGHT, PANEL } dragging;
     static const Pane *held; /* a button was pressed on it */
     if (saver) {
         if (ev->act == MA_DOWN)
@@ -3688,7 +4034,9 @@ static void mouse(const Event *ev)
     }
     if (ev->act == MA_UP)
         dragging = NOT;
-    if (!alone() && ev->act == MA_DOWN && ev->x == left_width()) {
+    if (window_open() ? view_area().w && ev->act == MA_DOWN && ev->x == view_area().x - 1 && ev->y > window_area().y
+                            && ev->y < window_area().y + window_area().h - 1
+                      : !windowed && !alone() && ev->act == MA_DOWN && ev->x == left_width() && ev->y <= rows()) {
         dragging = SIDE;
         return;
     }
@@ -3701,50 +4049,68 @@ static void mouse(const Event *ev)
     }
     if (dragging) {
         if (ev->act == MA_MOVE) {
-            set_split((ev->x * 100 + W - 1) / W);
+            Area a = window_area();
+            if (dragging == PANEL)
+                set_panel_width(W - 1 - ev->x);
+            else if (windowed)
+                set_split(((ev->x - a.x - 1) * 100 + a.w - 3) / (a.w - 2));
+            else
+                set_split((ev->x * 100 + W - 1) / W);
         }
         return;
     }
-    bool on_files = alone() ? !in_program : ev->x < left_width();
-    if (on_files) {
-        int row = files.top + ev->y - 1;
-        follow_files(true);
-        if (ev->act == MA_WHEEL) {
-            files_move(&files, ev->wheel * 3);
-        } else if (ev->act == MA_DOWN) {
-            focus(false);
-            prefixed = false;
-            if (ev->y == 0) {
-                if (ev->clicks == 2)
-                    go_up();
-            } else if (ev->y <= rows() && row < files.nv) {
-                message[0] = 0;
-                files.cur = row;
-                Entry *e = files_at(&files, row);
-                int sign = files_span().x + 1 + indent(e, name_width(files_span().w)) - 2;
-                if (ev->btn == 1 && e->dir && (ev->x == sign || ev->x == sign + 1))
-                    fold(!e->opened);
-                else if (ev->btn == 1 && ev->clicks == 2)
-                    open_current();
-                else if (ev->btn == 3)
-                    files_at(&files, row)->marked ^= true;
-            }
+    Area l = files_area(), v = view_area(), win = window_area();
+    if (window_open()) {
+        bool in = ev->x >= win.x && ev->x < win.x + win.w && ev->y >= win.y && ev->y < win.y + win.h;
+        if (in && v.w && ev->x >= v.x) {
+            if (ev->act == MA_WHEEL)
+                preview_scroll(ev->wheel * 3);
+            return;
         }
-        follow_files(false);
+        if (in) {
+            if (ev->y >= l.y && ev->y < l.y + l.h && ev->x >= l.x && ev->x < l.x + l.w)
+                files_mouse(ev);
+            return;
+        }
+        if (ev->act != MA_DOWN)
+            return;
+        if (ev->y > 0 && !(panel_seen() && panel_at(ev->x, ev->y, &(int){0}))) {
+            focus(true); /* a click beside it closes it */
+            return;
+        }
+    } else if (!windowed && (alone() ? !in_program : ev->x < left_width()) && ev->y <= rows()) {
+        files_mouse(ev);
         return;
+    }
+    if (side_panel() && ev->act == MA_DOWN && ev->x == W - side_panel() - 1 && ev->y > 0 && ev->y <= rows()) {
+        dragging = PANEL;
+        return;
+    }
+    if (ev->act == MA_DOWN || ev->act == MA_WHEEL) {
+        if ((side_panel() && ev->x > W - side_panel() - 1 && ev->y > 0 && ev->y <= rows())
+            || (low_panel() && ev->y > rows() && ev->y < H - 1)) {
+            panel_mouse(ev);
+            return;
+        }
+        if (windowed && ev->act == MA_DOWN && ev->y == 0 && ev->x >= place_x) {
+            focus(!in_program);
+            return;
+        }
     }
     Span s = program_span();
     Pane *p = pane();
-    if (ev->act == MA_WHEEL && ev->y > 0 && (!p || (viewing && !(both() && ev->y >= area(slot[1]).y)))) {
+    if (!windowed && ev->act == MA_WHEEL && ev->y > 0 && (!p || (viewing && !(both() && ev->y >= area(slot[1]).y)))) {
         preview_scroll(ev->wheel * 3);
         return;
     }
-    if (!p || ev->y > rows())
+    if (!p || (ev->y > rows() && !held))
         return;
     if (ev->y == 0) {
         bool on_cross = false;
         int t = ev->act == MA_DOWN ? tabs(s, ev->x, &on_cross) : NO_TAB;
-        if (t == VIEW_TAB)
+        if (t == VIEW_TAB && window_open())
+            focus(true);
+        else if (t == VIEW_TAB)
             show_view();
         if (t >= 0 && (ev->btn == 2 || (ev->btn == 1 && on_cross))) {
             show_pane(t);
@@ -3988,9 +4354,10 @@ static struct {
     bool *yes;               /* a setting that is yes or no, */
     int *number;             /* or a number */
     int usual, least, most;
-    char was[64];            /* what the file said the last time */
+    char was[96];            /* what the file said the last time */
 } settings[] = {
-    {.key = "theme"}, {.key = "prefix"}, {.key = "tabs"}, {"split", NULL, &split, 40, 15, 80, ""},
+    {.key = "theme"}, {.key = "prefix"}, {.key = "tabs"}, {.key = "files"}, {.key = "panel"}, {.key = "panel_parts"},
+    {"panel_width", NULL, &panel_width, 26, 20, 60, ""}, {"zoom_panel", &zoom_panel, NULL, 1, 0, 1, ""}, {"split", NULL, &split, 40, 15, 80, ""},
     {"hidden", &files.hidden, NULL, 0, 0, 1, ""}, {"load", &show_load, NULL, 1, 0, 1, ""},
     {"song", &show_song, NULL, 1, 0, 1, ""}, {"git", &show_git, NULL, 1, 0, 1, ""},
     {"follow", &follow, NULL, 1, 0, 1, ""}, {"follow_shell", &follow_shell, NULL, 1, 0, 1, ""},
@@ -4032,6 +4399,23 @@ static const char *read_settings(bool first)
                 to++;
             good = to < ENDS;
             tab_ends = to = good ? to : ENDS_ROUND;
+        } else if (i == 3) {
+            old = windowed;
+            good = !v[0] || strcasecmp(v, "window") == 0 || strcasecmp(v, "side") == 0;
+            to = strcasecmp(v, "side") != 0;
+            windowed = to != 0;
+        } else if (i == 4) {
+            old = panel;
+            to = AT_SIDE;
+            while (v[0] && to <= NOWHERE && strcasecmp(v, place_name[to]) != 0)
+                to++;
+            good = to <= NOWHERE;
+            panel = to = good ? to : AT_SIDE;
+        } else if (i == 5) {
+            good = panel_choose(v);
+            if (!good)
+                panel_choose("");
+            old = !first; /* it is shown at once */
         } else if (settings[i].yes) {
             int is = v[0] ? dk_switch(v) : to;
             good = is >= 0;
@@ -4072,7 +4456,9 @@ static bool check_settings(void)
     const char *problem = read_settings(false);
     if (applied) {
         use_theme(theme_no);
-        fit_panes();
+        if (windowed)
+            viewing = false;
+        focus(in_program);
         if (!show_git)
             git_forget();
         stale |= git != show_git || hidden != files.hidden;
@@ -4100,6 +4486,27 @@ static void unknown_setting(void)
         s = known && *s ? s + 1 : NULL;
     }
     free(text);
+}
+
+/* The clock of the song goes on. Milliseconds to its next second, or -1. */
+static int second_wait(uint64_t t)
+{
+    const Song *s = song_get();
+    return s->playing && song_on_panel() && term_attached() && !saver && mode != M_GLANCE ? (int)(1000 - (t - s->at) % 1000) : -1;
+}
+
+/* With the files in a window there would be nothing to look at: a shell is the first
+ * program. What there is to say stays on the last line. */
+static void first_shell(void)
+{
+    char was[sizeof message];
+    bool was_bad = message_bad;
+    snprintf(was, sizeof was, "%s", message);
+    run("shell", login_shell(), NULL);
+    if (message[0])
+        return;
+    snprintf(message, sizeof message, "%s", was);
+    message_bad = was_bad;
 }
 
 int main(int argc, char **argv)
@@ -4276,21 +4683,29 @@ int main(int argc, char **argv)
     use_theme(theme_no);
     if (changed || check)
         mode = M_BOOT;
-    else
+    if (windowed)
+        say("%d of %d dc programs ready. %s f opens the files, and %s ? is help", apps_found(), apps_family(), prefix_name, prefix_name);
+    else if (mode != M_BOOT)
         say("%d of %d dc programs ready. Press ? for help", apps_found(), apps_family());
     if (apps_problem[0])
         complain("%s", apps_problem);
     else if (settings_problem)
         complain("~/.config/dcos/config: %s has a value that is not understood", settings_problem);
 
-    uint64_t drawn = 0, load_at = 0, song_at = 0, turn_at = 0; /* when to read them next */
+    uint64_t drawn = 0, load_at = 0, turn_at = 0; /* when to read them next */
     uint64_t born = now_ms();
+    bool begun = false;
     touched = born;
     if (term_attached())
         term_size(&W, &H);
     while (running) {
         look_after_panes();
         look_after_saver();
+        if (W && !begun) {
+            begun = true;
+            if (windowed && !wanted_layout[0])
+                first_shell();
+        }
         if (wanted_layout[0] && W) {
             char name[64];
             snprintf(name, sizeof name, "%s", wanted_layout);
@@ -4305,30 +4720,36 @@ int main(int argc, char **argv)
             if (mode == M_GLANCE && panes[i]->changed && t - drawn < 100)
                 soon = (int)(100 - (t - drawn));
             else
-                dirty |= panes[i]->changed && (mode == M_GLANCE || seen(panes[i]));
+                dirty |= panes[i]->changed && (mode == M_GLANCE || shown(panes[i]));
         if (turn_at && t >= turn_at) {
             dirty = true;
             turn_at = 0;
         }
-        int turn = turn_wait(t), gleam = gleam_wait(t);
+        int turn = turn_wait(t), gleam = gleam_wait(t), second = second_wait(t);
         if (gleam >= 0 && (turn < 0 || gleam < turn))
             turn = gleam;
+        if (second >= 0 && (turn < 0 || second < turn))
+            turn = second;
         if (turn < 0)
             turn_at = 0;
         else if (!turn_at || t + (uint64_t)turn < turn_at)
             turn_at = t + (uint64_t)turn;
         if (prefixed && hint_at && !keys_box.n && t >= hint_at && t < hint_at + 200)
             dirty = true;
-        if (load_shown() && t >= load_at) {
+        if (load_read_now() && t >= load_at) {
             Load l = load_read();
             load_at = t + (l.cpu < 0 ? 500 : 2000);
             dirty |= l.cpu != load.cpu || l.mem != load.mem;
-            if (icons_on())
+            if (icons_on() || panel_seen())
                 dirty |= read_meters(t);
             load = l;
             remember_load();
+            meters.net = net_read(t);
+            if (l.cpu >= 0)
+                panel_remember(&(Facts){.load = l, .net = meters.net});
+            dirty |= panel_seen(); /* its graphs move */
         }
-        bool songs = show_song && term_attached() && W >= WIDE;
+        bool songs = term_attached() && (song_on_panel() || (show_song && W >= WIDE));
         if (songs && t >= song_at) {
             song_ask(redraw);
             song_at = t + 4000;
@@ -4353,7 +4774,7 @@ int main(int argc, char **argv)
                 wait = 20;
         if (saver && saver->on && (wait < 0 || wait > 20))
             wait = 20;
-        if (load_shown() && (wait < 0 || t + (uint64_t)wait > load_at))
+        if (load_read_now() && (wait < 0 || t + (uint64_t)wait > load_at))
             wait = (int)(load_at - t);
         if (songs && (wait < 0 || t + (uint64_t)wait > song_at))
             wait = (int)(song_at - t);
