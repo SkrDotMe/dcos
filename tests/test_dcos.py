@@ -886,7 +886,7 @@ def test_settings_file(t):
     t.see("done s/^prefix")
     time.sleep(0.2)
     t.keys("BSpace")                    # the message goes away with a key
-    t.see("F5 dcos")
+    t.wait(lambda: re.search(r"^ F5 +dcos ", t.screen(), re.M), "no last line")
     do("s/^split = 40/split = 60/")
     t.wait(lambda: tab_row(t) and at(t, "1 dcedit")[0] > 70, "the width is the same")
     do("s/^split = 60/split = wide/")
@@ -897,7 +897,7 @@ def test_settings_file(t):
     t.keys("F5", "Tab")
     t.see("Enter open")
     t.type(",")                         # it is open already
-    t.see("F5 dcos")
+    t.wait(lambda: re.search(r"^ F5 +dcos ", t.screen(), re.M), "no last line")
     assert "2 " not in tab_row(t)
 
 
@@ -2834,7 +2834,7 @@ def test_theme(t):
 
 def test_name_in_the_middle_of_the_last_line(t):
     version = subprocess.run([DCOS, "--version"], env=t.env, text=True, capture_output=True).stdout.strip()
-    text = "Ctrl+Space " + version
+    text = version
     assert re.fullmatch(r"dcos \d+\.\d+\.\d+", version), version
     t.window()
     t.start()
@@ -2843,10 +2843,12 @@ def test_name_in_the_middle_of_the_last_line(t):
     t.see("/ searches")
     t.keys("Escape")
     t.wait(lambda: last().find(text) == (120 - len(text)) // 2, "not in the middle")
+    assert last().startswith(" Ctrl+Space  ")
     t.tmux("resize-window", "-t", "t", "-x", "60", "-y", "30")
     t.wait(lambda: 0 < last().find(text) <= (60 - len(text)) // 2, "not in a narrow window")
     t.tmux("resize-window", "-t", "t", "-x", "40", "-y", "30")
     t.wait(lambda: 0 < last().find(text) <= (40 - len(text)) // 2, "not in the narrowest window")
+    assert last().startswith(" Ctrl+Space ")
 
 
 def test_shared_theme_from_another_program(t):
@@ -2899,7 +2901,7 @@ def test_prefix_from_settings(t):
     t.file(".config/dcos/config", "prefix = ctrl-a\n", t.home)
     t.start()
     t.type("$")
-    t.see("Ctrl+A dcos")
+    t.wait(lambda: re.search(r"^ Ctrl\+A +dcos ", t.screen(), re.M), "no last line")
     t.keys("C-a", "Tab")
     t.see("Enter open")
 
@@ -2920,7 +2922,7 @@ def test_load(t):
     t.start()
     t.wait(lambda: re.search(r"CPU [\u2581-\u2588]{8} +\d+%  MEM [\u2581-\u2588]{8} +\d+% *$", t.screen().rstrip()), "no load")
     t.type("$")
-    t.see("Ctrl+Space dcos")
+    t.wait(lambda: re.search(r"^ Ctrl\+Space +dcos ", t.screen(), re.M), "no last line")
     assert "MEM" in t.screen()
     t.keys("C-Space")
     t.type(":")
