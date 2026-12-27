@@ -37,7 +37,7 @@
 #include "sound.h"
 #include "term.h"
 
-#define VERSION "0.20.1"
+#define VERSION "0.21.0"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -4934,7 +4934,7 @@ int main(int argc, char **argv)
     else if (settings_problem)
         complain("~/.config/dcos/config: %s has a value that is not understood", settings_problem);
 
-    uint64_t drawn = 0, load_at = 0, turn_at = 0, levels_at = 0; /* when to read them next */
+    uint64_t drawn = 0, load_at = 0, turn_at = 0, levels_at = 0, theme_at = 0; /* when to read them next */
     uint64_t born = now_ms();
     bool begun = false;
     touched = born;
@@ -4997,6 +4997,13 @@ int main(int argc, char **argv)
             song_ask(redraw);
             song_at = t + 4000;
         }
+        /* Another dc program, such as one in a tab, may save a theme for all. */
+        bool follows = theme_pick == DK_SHARED && mode != M_THEMES && term_attached();
+        if (follows && t >= theme_at) {
+            if (dk_changed())
+                use_theme(theme_pick);
+            theme_at = t + 500;
+        }
         /* The keys of the keyboard change it too, and so do headphones. */
         bool sound = term_attached() && song_on_panel() && song_get()->on;
         if (sound && t >= sound_at) {
@@ -5032,6 +5039,8 @@ int main(int argc, char **argv)
             wait = (int)(load_at - t);
         if (songs && (wait < 0 || t + (uint64_t)wait > song_at))
             wait = (int)(song_at - t);
+        if (follows && (wait < 0 || t + (uint64_t)wait > theme_at))
+            wait = (int)(theme_at - t);
         if (sound && (wait < 0 || t + (uint64_t)wait > sound_at))
             wait = (int)(sound_at - t);
         if (levels && !song_no_levels() && (wait < 0 || t + (uint64_t)wait > levels_at))

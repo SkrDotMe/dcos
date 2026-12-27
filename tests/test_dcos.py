@@ -2832,6 +2832,34 @@ def test_theme(t):
         assert f.read() == "theme = gruvbox\n"
 
 
+def test_shared_theme_from_another_program(t):
+    conf = lambda text: (t.file(".config/dc/new", text, t.home),
+                         os.replace(t.home + "/.config/dc/new", t.home + "/.config/dc/config"))
+    has = lambda color: t.wait(lambda: "48;2;" + color in t.screen("-e"), "not in the colors " + color)
+    nord, gruvbox = "46;52;64", "40;40;40"
+    t.start("--colors 24bit")
+    t.see("work")
+    conf("theme = nord\n")               # there was no file before
+    has(nord)
+    conf("theme = gruvbox\n")
+    has(gruvbox)
+    t.type("t")                          # not in the middle of a choice
+    t.see("shared (gruvbox)")
+    conf("theme = nord\n")
+    time.sleep(1.2)
+    assert "48;2;" + nord not in t.screen("-e")
+    t.keys("Escape")
+    has(nord)
+    t.type("t")
+    t.see("shared (nord)")
+    t.keys("Down", "Down", "Down", "Down")
+    t.keys("Enter")
+    t.see("Theme gruvbox, saved for this program")
+    conf("theme = midnight\n")           # it has its own now
+    time.sleep(1.2)
+    assert "48;2;" + gruvbox in t.screen("-e")
+
+
 def test_every_theme_and_depth(t):
     t.file("data.json", "{}")
     themes = subprocess.run([DCOS, "--theme", "list"], env=t.env, text=True, capture_output=True).stdout.split()

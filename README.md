@@ -504,7 +504,9 @@ saver = 0             # minutes without a key before dcsaver starts, 0 never
 `~/.config/dc/config` are followed. In the choice of themes (`t`) the first one, `shared`, is that
 theme, and what dcos uses if you choose nothing. `Enter` keeps another one for dcos only,
 and `s` makes it the shared theme of all dc programs, writing that file if needed.
-Programs that are already running take the new theme when they are started again.
+A new shared theme is taken at once: when it is saved in dcos, a dcamp that is running changes
+too, and when it is saved in dcamp, so does dcos. This needs dcamp 1.7. The other programs take
+it when they are started again, and one that has a theme of its own keeps that.
 
 ### Icons
 
