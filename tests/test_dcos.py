@@ -937,7 +937,7 @@ def test_every_setting_is_told(t):
     with open(top + "/src/main.c") as f:
         table = f.read().split("} settings[] = {")[1].split("};")[0]
     names = re.findall(r'\{(?:\.key = )?"(\w+)"', table)
-    assert len(names) == 22
+    assert len(names) == 24
     assert sorted(names) == sorted(re.findall(r"^#?(\w+) = ", said, re.M))
     # The values that are told to be the default ones are.
     usual = dict(re.findall(r'\{"(\w+)", \S+ \S+ (\d+)', table))
@@ -2212,7 +2212,7 @@ def test_docker_on_the_panel(t):
     t.see("dcdocker <>")
     t.keys("C-Space", "1")
     t.wait(lambda: "1 shell \u00d7" in tab_row(t), "not the shell")
-    click(t, *at(t, "+2 more"))                       # it is there already
+    click(t, *at(t, "+2 more"))                       # it is there already, and this is no container
     t.wait(lambda: "2 dcdocker \u00d7" in tab_row(t) and "3 dc" not in tab_row(t), "not shown")
     d.whole = False                                   # the answer is cut
     t.gone("DOCKER")
@@ -2237,13 +2237,122 @@ def test_docker_on_two_lines(t):
     t.see("\u2717 api")
     t.see("CPU")
     click(t, *at(t, "\u2717 api"))
+    t.see("dcdocker <api>")
+    d.s.close()
+
+
+def test_docker_opens_a_container(t):
+    d = Docker(t, {"api": ("exited", "Exited (1) 2 minutes ago"), "db": ("running", "Up 1 minute (unhealthy)")})
+    t.program("dcdocker")
+    t.window()
+    t.start(h=40)
+    t.see("\u2717 api")
+    click(t, *at(t, "! db"))
+    t.see("2 dcdocker")
+    t.see("dcdocker <db>")
+    click(t, *at(t, "\u2717 api"))
+    t.see("3 dcdocker")
+    t.see("dcdocker <api>")
+    click(t, *at(t, "! db"))                          # that one is open already
+    t.see("dcdocker <db>")
+    assert "4 dc" not in t.screen()
+    t.keys("C-Space", "1")
+    t.wait(lambda: "1 shell \u00d7" in tab_row(t), "not the shell")
+    click(t, *at(t, "DOCKER"))                        # any of them
+    t.wait(lambda: "2 dcdocker" in tab_row(t) and "1 shell \u00d7" not in tab_row(t), "not shown")
+    assert "4 dc" not in t.screen()
+    d.s.close()
+
+
+def test_docker_of_an_older_version(t):
+    d = Docker(t, {"api": ("exited", "Exited (1) 2 minutes ago")})
+    t.program("dcdocker", FAKE.replace("1.2.3", "0.3.0"))
+    t.window()
+    t.start(h=40)
+    t.see("\u2717 api")
+    click(t, *at(t, "\u2717 api"))
     t.see("dcdocker <>")
+    d.s.close()
+
+
+def test_docker_busiest(t):
+    d = Docker(t, {n: ("running", "Up 1 minute") for n in ("a", "b", "c", "d", "gone")} | {"api": ("exited", "Exited (1) 2 minutes ago")})
+    used = {"a": 0.004, "b": 1.5, "c": 0.25, "d": 0}  # of a processor
+    began, on = time.time(), [True]
+    top = t.home + "/cgroup"
+    t.env["DCOS_CGROUPS"] = top
+    def work():
+        while on[0]:
+            for n, share in used.items():
+                folder = f"{top}/" + (f"docker/{d.id(n)}" if n == "b" else f"system.slice/docker-{d.id(n)}.scope")
+                os.makedirs(folder, exist_ok=True)
+                with open(folder + "/new", "w") as f:
+                    f.write(f"usage_usec {int((time.time() - began) * share * 1e6) + 5000000}\nuser_usec 1\n")
+                os.rename(folder + "/new", folder + "/cpu.stat")
+            time.sleep(0.02)
+    import threading
+    w = threading.Thread(target=work, daemon=True)
+    w.start()
+    t.window()
+    t.start(h=40)
+    def names():
+        rows = side(t)
+        return [r.split() for r in rows[next((i for i, r in enumerate(rows) if "DOCKER" in r), len(rows)) + 1:][:4]]
+    def told():
+        """Those with a per cent."""
+        return [r for r in names() if len(r) == 2 and r[1][-1] == "%"]
+    def as_told():
+        n = told()
+        return ([x[0] for x in n] == ["b", "c", "a"] and 140 < int(n[0][1][:-1]) < 160 and 20 < int(n[1][1][:-1]) < 30
+                and re.fullmatch(r"0\.[3-5]%", n[2][1]) and names()[0] == ["\u2717", "api", "exited", "(1)"])
+    t.wait(as_told, "not the busiest ones")
+    used["d"] = 0.9
+    t.wait(lambda: [x[0] for x in told()] == ["b", "d", "c"], "d is busy now")
+    t.tmux("resize-window", "-t", "t", "-x", "120", "-y", "16")
+    t.wait(lambda: "\u2717 api" in t.screen() and not told(), "no room for them")
+    on[0] = False
+    w.join()
+    d.s.close()
+
+
+def test_docker_news(t):
+    d = Docker(t, {"old": ("exited", "Exited (1) 2 minutes ago"), "api": ("running", "Up 1 minute"), "db": ("running", "Up 1 minute"),
+                   "web": ("running", "Up 1 minute")})
+    t.window("panel = none\n")
+    t.start()
+    t.wait(lambda: d.asked, "not asked")
+    time.sleep(0.5)
+    assert "ontainer" not in t.screen()               # it was so already
+    d.of["web"] = ("exited", "Exited (137) 1 second ago")   # somebody stopped it
+    d.of["api"] = ("exited", "Exited (3) 1 second ago")
+    d.of["db"] = ("running", "Up 1 minute (unhealthy)")
+    t.see("Container api ended with code 3, and 1 more in trouble")
+    t.keys("C-Space", "d")
+    t.see("[detached: dcos comes back to it]")
+    d.of["db"] = ("restarting", "Restarting (1) 1 second ago")
+    n = len(d.asked)
+    t.wait(lambda: len(d.asked) > n + 1, "not asked when detached", 25)
+    t.tmux("kill-server")
+    t.start(boot=False)
+    t.see("Container db starts again and again")
+    d.s.close()
+
+
+def test_docker_news_can_be_left_out(t):
+    d = Docker(t, {"api": ("running", "Up 1 minute")})
+    t.window("docker_news = no\n")
+    t.start()
+    t.see("DOCKER               1/1")
+    d.of["api"] = ("exited", "Exited (3) 1 second ago")
+    t.see("\u2717 api")
+    time.sleep(0.3)
+    assert "ended" not in t.screen()
     d.s.close()
 
 
 def test_docker_can_be_left_out(t):
     d = Docker(t, dict(WELL))
-    t.window("panel_parts = cpu programs\n")
+    t.window("panel_parts = cpu programs\ndocker_news = no\n")
     t.start()
     t.see("PROGRAMS")
     time.sleep(1)

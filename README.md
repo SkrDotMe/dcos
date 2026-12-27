@@ -279,10 +279,22 @@ A container is in trouble when it has ended with an error in the last two days (
 starts again and again (`↻`) and when its health check fails (`!`). The three worst ones are
 told by name. One that somebody has stopped is not in trouble, not even if it had to be killed
 (code 130, 137 or 143); so one that ran out of memory, which is 137 too, is not told. On the
-low panel the worst one takes the place of the last meter if there is no room for both. A
-click opens dcdocker.
+low panel the worst one takes the place of the last meter if there is no room for both.
 
-dcos asks the daemon itself every 5 seconds while the panel is seen, so dcdocker need not run.
+At the side the three busiest containers come after them, if there is room, with the per cent
+of one processor that they use; `docker_top` tells how many, and 0 leaves them out. The numbers
+come from the kernel (cgroup v2) and are no work for the daemon. They are not there when the
+daemon runs in another machine, as that of Docker Desktop does, or without root rights.
+
+A click on `DOCKER` opens dcdocker or goes to it. A click on a container opens a dcdocker
+that shows it, which needs dcdocker 0.4; an older one is opened as it is.
+
+When a container gets into trouble, dcos tells about it on the last line, or after you come
+back if you have detached. It does so without the panel too, and with `docker_news = no` not
+at all.
+
+dcos asks the daemon itself every 5 seconds while the panel is seen, and otherwise every 10
+seconds if it tells the news, so dcdocker need not run.
 The socket is the same that dcdocker takes: `$DOCKER_HOST`, or else the usual places. Without
 Docker, without the right to use it (the group `docker`) and without containers the part is
 not there. dcos does not start a daemon that has been stopped, and leaves out Podman.
@@ -497,6 +509,8 @@ zoom_panel = yes      # no gives a program the whole window without the panel
 panel_parts = cpu memory disk network battery docker song programs   # in this order
 panel_width = 26      # columns (20-60); moving the border sets it
 visualizer = yes      # no leaves out the visualizer of the song
+docker_top = 3        # so many of the busiest containers on the panel (0-9)
+docker_news = yes     # no does not tell when a container gets into trouble
 split = 40            # width of the files, per cent (15-80); moving the border sets it
 hidden = no           # yes shows hidden files from the start
 load = yes            # no hides the load on the last line

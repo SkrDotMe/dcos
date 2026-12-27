@@ -67,7 +67,7 @@ void panel_remember(const Facts *f)
 
 /* ---- the mouse --------------------------------------------------------- */
 
-static struct { Spot what; int ref, x, y, w, h; } spots[48];
+static struct { Spot what; int ref, x, y, w, h; } spots[64];
 static int nspots;
 
 static void spot(Spot what, int ref, int x, int y, int w, int h)
@@ -85,6 +85,7 @@ static void spot(Spot what, int ref, int x, int y, int w, int h)
 static uint64_t slide_at; /* when a long name moves, or 0 */
 static int level_room;    /* columns of the visualizer, or 0 */
 static bool visualizer = true;
+static int nnamed, busy_rows; /* see the containers */
 
 int panel_wait(uint64_t now) { return !slide_at ? -1 : slide_at > now + 16 ? (int)(slide_at - now) : 16; }
 int panel_levels(void) { return level_room; }
@@ -95,6 +96,7 @@ static void start(void)
     nspots = 0;
     slide_at = 0;
     level_room = 0;
+    nnamed = busy_rows = 0;
 }
 
 void panel_forget(void) { start(); }
@@ -235,7 +237,20 @@ static int net_text(int x, int y, int w, const Net *n)
 
 /* ---- the containers ---------------------------------------------------- */
 
-enum { WORST = 3 }; /* so many of those in trouble are told by name */
+enum { WORST = 3, BUSIEST = 9 }; /* so many of those in trouble are told by name */
+static char named[WORST + BUSIEST][sizeof ((Container *)0)->name]; /* the ones that the mouse finds */
+static int busiest = 3;
+
+void panel_busiest(int n) { busiest = imin(n, BUSIEST); }
+const char *panel_container(int ref) { return ref > 0 && ref <= nnamed ? named[ref - 1] : NULL; }
+
+static void spot_container(int x, int y, int w, const Container *c)
+{
+    if (nnamed == LEN(named))
+        return;
+    memcpy(named[nnamed++], c->name, sizeof *named);
+    spot(ON_DOCKER, nnamed, x, y, w, 1);
+}
 
 static int trouble_role(const Container *c) { return c->trouble == C_FAILED ? DK_BAD : c->trouble ? DK_WARN : DK_TEXT; }
 
@@ -244,6 +259,7 @@ static void trouble(int x, int y, int w, const Container *c)
 {
     const char *sign = c->trouble == C_FAILED ? plain ? "x" : icon_or(I_BAD, "\u2717")
                        : c->trouble == C_RESTARTING ? plain ? "~" : icon_or(I_AGAIN, "\u21bb") : plain ? "!" : icon_or(I_WARN, "!");
+    spot_container(x, y, w, c);
     scr_text(x, y, 1, scr_style(trouble_role(c), DK_BG, VA_BOLD), sign);
     int n = 2 + scr_text(x + 2, y, w - 2, scr_style(DK_TEXT, DK_BG, 0), c->name);
     if (n + 1 + scr_width(c->what) <= w)
@@ -263,17 +279,27 @@ static void docker_title(int x, int y, int w)
 static void side_docker(int x, int y, int w, int rows)
 {
     const Containers *c = docker_get();
-    spot(ON_DOCKER, 0, x, y, w, rows);
+    const Container *busy[BUSIEST];
+    char t[32];
+    int all = y;
     docker_title(x, y++, w);
-    if (rows < 2)
-        return;
-    for (int i = 0; i < imin(c->bad, WORST); i++)
+    for (int i = 0; rows > 1 && i < imin(c->bad, WORST); i++)
         trouble(x, y++, w, &c->of[i]);
-    if (c->bad > WORST) {
-        char t[32];
+    if (rows > 1 && c->bad > WORST) {
         snprintf(t, sizeof t, "+%d more", c->bad - WORST);
-        scr_text(x + 2, y, w - 2, scr_style(DK_DIM, DK_BG, 0), t);
+        scr_text(x + 2, y++, w - 2, scr_style(DK_DIM, DK_BG, 0), t);
     }
+    for (int i = 0, n = docker_busiest(busy, busy_rows); i < n; i++, y++) {
+        int cpu = busy[i]->cpu;
+        if (cpu && cpu < 100)
+            snprintf(t, sizeof t, "%d.%d%%", cpu / 10, cpu % 10);
+        else
+            snprintf(t, sizeof t, "%d%%", (cpu + 5) / 10);
+        spot_container(x, y, w, busy[i]);
+        scr_text(x + 2, y, w - 3 - scr_width(t), scr_style(DK_DIM, DK_BG, 0), busy[i]->name);
+        at_right(x, y, w, scr_style(cpu >= 800 ? DK_WARN : cpu ? DK_TEXT : DK_DIM, DK_BG, 0), t);
+    }
+    spot(ON_DOCKER, 0, x, all, w, rows); /* after those on its lines: the first one counts */
 }
 
 /* ---- the song ---------------------------------------------------------- */
@@ -400,7 +426,7 @@ static int rows_of(Part p, const Facts *f, int level, int programs)
     case PART_NETWORK: return f->net.down < 0 && npast > 2 ? 0 : level == ROOMY ? 2 : 1;
     case PART_SONG: return !s->on ? 0 : (s->duration > 0) + (level == ROOMY ? 3 + (s->artist[0] != 0) + (level_room && song_levels(&(int){0})) : 2);
     case PART_PROGRAMS: return programs ? programs + 1 : 0;
-    case PART_DOCKER: return !docker_get()->n ? 0 : level == TIGHT ? 1 : 1 + imin(docker_get()->bad, WORST + 1);
+    case PART_DOCKER: return !docker_get()->n ? 0 : level == TIGHT ? 1 : 1 + imin(docker_get()->bad, WORST + 1) + (level == ROOMY) * busy_rows;
     default: return !meter(p, f, &m) ? 0 : level == TIGHT ? 1 : 2;
     }
 }
@@ -467,9 +493,11 @@ void panel_side(int x, int y, int w, int h, const Facts *f, const Programs *p)
     w -= 2;
     while (level < TIGHT && rows_all(f, level, p->programs) > h)
         level++;
-    /* The other parts do not get smaller for the visualizer. */
+    /* The other parts do not get smaller for the visualizer, nor for the busiest containers. */
     if (visualizer && song_get()->on && panel_has(PART_SONG) && level == ROOMY && rows_all(f, level, p->programs) < h)
         level_room = w;
+    if (panel_has(PART_DOCKER) && level == ROOMY)
+        busy_rows = iclamp(h - rows_all(f, level, p->programs), 0, docker_busiest((const Container *[BUSIEST]){0}, busiest));
     y += level == ROOMY && rows_all(f, level, p->programs) < h;
     for (int i = 0; i < nparts; i++) {
         Part part = parts[i];
@@ -555,12 +583,13 @@ void panel_low(int y, int w, const Facts *f)
             x++, cw--;
         if (show[i] == PART_DOCKER) {
             const Containers *c = docker_get();
-            spot(ON_DOCKER, 0, x, y, cw, 2);
             docker_title(x, y, cw);
+            spot(ON_DOCKER, 0, x, y, cw, 1);
             if (c->bad)
                 trouble(x, y + 1, cw, c->of);
             else
                 scr_text(x, y + 1, cw, scr_style(DK_DIM, DK_BG, 0), c->running == c->n ? "all are running" : "all is well");
+            spot(ON_DOCKER, 0, x, y + 1, cw, 1);
             continue;
         }
         spot(ON_LOAD, 0, x, y, cw, 2);

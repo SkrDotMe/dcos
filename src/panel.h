@@ -38,13 +38,16 @@ int panel_volume(int right, int y);
 
 /* What the mouse is on. */
 typedef enum { ON_NOTHING, ON_LOAD, ON_DOCKER, ON_SONG, ON_TOGGLE, ON_PREVIOUS, ON_NEXT, ON_TIME, ON_VOLUME, ON_PROGRAM } Spot;
-/* ref: the number of a program, or the second of the song. */
+/* ref: the number of a program, the second of the song, or see panel_container. */
 Spot panel_at(int x, int y, int *ref);
 /* Milliseconds until a long name of a song moves, or -1. */
 int panel_wait(uint64_t now);
 /* The bars that there is room for below the song, or 0. */
 int panel_levels(void);
 void panel_visualizer(bool on);
+void panel_busiest(int n); /* so many of the containers that use the processors the most, if there is room */
+/* The name of the container that ref of ON_DOCKER is, or NULL. */
+const char *panel_container(int ref);
 void panel_forget(void); /* it is not drawn: nothing is there */
 
 #endif

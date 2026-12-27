@@ -18,7 +18,9 @@ static char *answer;
 static size_t len, cap;
 static uint64_t asked_at;
 static void (*tell)(void);
+static void (*tell_news)(const char *text);
 static Containers now;
+static bool known; /* now is what the daemon has told, so what differs from it is new */
 
 const Containers *docker_get(void) { return &now; }
 
@@ -119,14 +121,27 @@ static bool failed(const char *status, int code)
            && (strstr(status, "second") || strstr(status, "minute") || strstr(status, "hour"));
 }
 
+static const Container *find(const char *id)
+{
+    for (int i = 0; i < now.n; i++)
+        if (strcmp(now.of[i].id, id) == 0)
+            return &now.of[i];
+    return NULL;
+}
+
 static void judge(Container *c, const char *state, const char *status, uint64_t t)
 {
     const char *p = strchr(status, '(');
     int code = p ? atoi(p + 1) : 0;
+    const Container *was = find(c->id);
     c->running = strcmp(state, "running") == 0 || strcmp(state, "paused") == 0;
-    for (int i = 0; i < now.n; i++)
-        if (strcmp(now.of[i].id, c->id) == 0)
-            c->restarting = now.of[i].restarting;
+    c->cpu = -1;
+    if (was) {
+        c->restarting = was->restarting;
+        c->cpu = c->running ? was->cpu : -1;
+        c->used = was->used;
+        c->measured = c->running ? was->measured : 0;
+    }
     if (strcmp(state, "restarting") == 0)
         c->restarting = t;
     if (strcmp(state, "dead") == 0) {
@@ -189,8 +204,37 @@ static bool read_list(const char *s, Containers *to)
     return true;
 }
 
-static void set(Containers to)
+/* Tells about the worst one of those that have got into trouble, or into a worse one. */
+static void tell_trouble(const Containers *to)
 {
+    static const char *const how[] = {[C_UNHEALTHY] = "is unhealthy", [C_RESTARTING] = "starts again and again",
+                                      [C_FAILED] = "is dead"};
+    const Container *worst = NULL;
+    char t[160], more[40] = "";
+    int n = 0;
+    for (int i = 0; i < to->bad; i++) {
+        const Container *was = find(to->of[i].id);
+        if (was && was->trouble >= to->of[i].trouble)
+            continue;
+        if (!n++)
+            worst = &to->of[i];
+    }
+    if (!n)
+        return;
+    if (n > 1)
+        snprintf(more, sizeof more, ", and %d more in trouble", n - 1);
+    if (strncmp(worst->what, "exited (", 8) == 0)
+        snprintf(t, sizeof t, "Container %s ended with code %d%s", worst->name, atoi(worst->what + 8), more);
+    else
+        snprintf(t, sizeof t, "Container %s %s%s", worst->name, how[worst->trouble], more);
+    tell_news(t);
+}
+
+static void set(Containers to, bool told)
+{
+    if (known && told)
+        tell_trouble(&to);
+    known = told;
     bool same = to.n == now.n && to.running == now.running && to.bad == now.bad;
     for (int i = 0; same && i < to.bad; i++)
         same = strcmp(to.of[i].name, now.of[i].name) == 0 && strcmp(to.of[i].what, now.of[i].what) == 0;
@@ -225,15 +269,16 @@ static void readable(void *ctx)
     Containers to = {0};
     answer[len] = 0;
     const char *body = strstr(answer, "\r\n\r\n");
-    if (n || strncmp(answer, "HTTP/1.", 7) != 0 || strncmp(answer + 8, " 200", 4) != 0 || !body || !read_list(body, &to)) {
+    bool good = !n && strncmp(answer, "HTTP/1.", 7) == 0 && strncmp(answer + 8, " 200", 4) == 0 && body && read_list(body, &to);
+    if (!good) {
         free(to.of);
         to = (Containers){0};
     }
     hang_up();
-    set(to);
+    set(to, good);
 }
 
-void docker_ask(void (*changed)(void))
+void docker_ask(void (*changed)(void), void (*news)(const char *text))
 {
     /* In HTTP/1.0 the answer comes in one piece, and its end is the end of the connection. */
     static const char ask[] = "GET /containers/json?all=1 HTTP/1.0\r\nHost: docker\r\n\r\n";
@@ -243,6 +288,7 @@ void docker_ask(void (*changed)(void))
     if (fd >= 0 && t - asked_at < SLOW) /* it is still on its way */
         return;
     tell = changed;
+    tell_news = news;
     asked_at = t;
     hang_up();
     if (find_socket(path, sizeof path) && strlen(path) < sizeof a.sun_path) {
@@ -255,5 +301,66 @@ void docker_ask(void (*changed)(void))
             close(fd);
         fd = -1;
     }
-    set((Containers){0});
+    set((Containers){0}, false);
+}
+
+/* ---- the use of the processors ----------------------------------------- */
+
+/* Microseconds that the processes of a container have used, or -1. */
+static double cpu_time(const char *id)
+{
+    /* As the daemon makes them with systemd, and without it. */
+    static const char *const places[] = {"%s/system.slice/docker-%s.scope/cpu.stat", "%s/docker/%s/cpu.stat"};
+    const char *top = getenv("DCOS_CGROUPS"); /* for the tests */
+    char path[PATH_SIZE], line[64];
+    double v = -1;
+    if (!*id || strspn(id, "0123456789abcdef") != strlen(id))
+        return -1;
+    for (int i = 0; i < LEN(places) && v < 0; i++) {
+        snprintf(path, sizeof path, places[i], top ? top : "/sys/fs/cgroup", id);
+        FILE *f = fopen(path, "re");
+        if (!f)
+            continue;
+        while (v < 0 && fgets(line, sizeof line, f))
+            if (strncmp(line, "usage_usec ", 11) == 0)
+                v = strtod(line + 11, NULL);
+        fclose(f);
+    }
+    return v;
+}
+
+void docker_measure(void)
+{
+    for (int i = 0; i < now.n; i++) {
+        Container *c = &now.of[i];
+        double v = c->running ? cpu_time(c->id) : -1;
+        uint64_t t = now_ms();
+        if (v < 0) {
+            c->cpu = -1;
+            c->measured = 0;
+            continue;
+        }
+        if (c->measured && t - c->measured < 500) /* too short to tell */
+            continue;
+        c->cpu = !c->measured ? -1 : v <= c->used ? 0 : (int)((v - c->used) / (double)(t - c->measured) + 0.5);
+        c->used = v;
+        c->measured = t;
+    }
+}
+
+int docker_busiest(const Container **out, int n)
+{
+    int found = 0;
+    for (int i = 0; i < now.n; i++) {
+        const Container *c = &now.of[i];
+        if (c->cpu < 0)
+            continue;
+        int at = found < n ? found++ : n;
+        for (; at > 0 && (out[at - 1]->cpu < c->cpu || (out[at - 1]->cpu == c->cpu && strcmp(out[at - 1]->name, c->name) > 0)); at--)
+            if (at < n)
+                out[at] = out[at - 1];
+        if (at < n)
+            out[at] = c;
+    }
+    return found;
 }

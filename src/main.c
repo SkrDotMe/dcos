@@ -38,7 +38,7 @@
 #include "sound.h"
 #include "term.h"
 
-#define VERSION "0.22.0"
+#define VERSION "0.23.0"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -111,7 +111,8 @@ static bool message_bad;
 
 static bool show_load = true;
 static Load load = {-1, -1};
-static bool visualizer = true;
+static bool visualizer = true, docker_news = true;
+static int docker_top = 3; /* so many of the busiest containers are on the panel */
 static bool show_song = true, show_git = true, dimmed = true, shiny = true, ascii_only;
 static int quiet_after = 10; /* seconds; 0: silence is not told */
 
@@ -2509,6 +2510,7 @@ static void draw_panel(void)
         draw_place();
     panel_forget();
     panel_visualizer(visualizer);
+    panel_busiest(docker_top);
     if (w) {
         scr_vline(W - w - 1, 1, rows(), scr_style(DK_LINE, DK_BG, 0));
         panel_side(W - w, 1, w, rows(), &f, &(Programs){npanes, draw_listed});
@@ -4183,11 +4185,34 @@ static bool show_running(const char *name)
     return false;
 }
 
-static void show_containers(void)
+/* name: the container to go to, or NULL. dcdocker takes it as its file since version 0.4,
+ * and one that runs cannot be told to go to another. */
+static void show_containers(const char *name)
 {
     App *a = app_named("dcdocker");
-    if (!show_running("dcdocker") && a)
+    int major = 0, minor = 0;
+    if (!a)
+        return;
+    if (name && a->path[0] && sscanf(a->version, "%d.%d", &major, &minor) == 2 && (major || minor >= 4)) {
+        for (int i = 0; i < npanes; i++)
+            if (panes[i]->pid && panes[i]->file && strcmp(panes[i]->name, a->name) == 0 && strcmp(panes[i]->file, name) == 0) {
+                show_pane(i);
+                return;
+            }
+        run_app(a, name);
+    } else if (!show_running(a->name)) {
         run_app(a, NULL);
+    }
+}
+
+static void container_news(const char *text)
+{
+    if (!docker_news)
+        return;
+    if (term_attached() && !saver)
+        complain("%s", text);
+    else
+        tell(NULL, NOTE_NONE, "%s", text);
 }
 
 static void panel_mouse(const Event *ev)
@@ -4220,7 +4245,7 @@ static void panel_mouse(const Event *ev)
         if (a)
             run_app(a, NULL);
         break;
-    case ON_DOCKER: show_containers(); break;
+    case ON_DOCKER: show_containers(panel_container(ref)); break;
     case ON_SONG:
         if (!show_running("dcamp"))
             say("dcamp runs outside this dcos");
@@ -4613,7 +4638,8 @@ static struct {
     {.key = "theme"}, {.key = "prefix"}, {.key = "tabs"}, {.key = "files"}, {.key = "panel"}, {.key = "panel_parts"},
     {"panel_width", NULL, &panel_width, 26, 20, 60, ""}, {"zoom_panel", &zoom_panel, NULL, 1, 0, 1, ""}, {"split", NULL, &split, 40, 15, 80, ""},
     {"hidden", &files.hidden, NULL, 0, 0, 1, ""}, {"load", &show_load, NULL, 1, 0, 1, ""},
-    {"song", &show_song, NULL, 1, 0, 1, ""}, {"visualizer", &visualizer, NULL, 1, 0, 1, ""}, {"git", &show_git, NULL, 1, 0, 1, ""},
+    {"song", &show_song, NULL, 1, 0, 1, ""}, {"visualizer", &visualizer, NULL, 1, 0, 1, ""},
+    {"docker_top", NULL, &docker_top, 3, 0, 9, ""}, {"docker_news", &docker_news, NULL, 1, 0, 1, ""}, {"git", &show_git, NULL, 1, 0, 1, ""},
     {"follow", &follow, NULL, 1, 0, 1, ""}, {"follow_shell", &follow_shell, NULL, 1, 0, 1, ""},
     {"shine", &shiny, NULL, 1, 0, 1, ""}, {"dim", &dimmed, NULL, 1, 0, 1, ""},
     {"quiet", NULL, &quiet_after, 10, 0, 86400, ""}, {"icons", &icons, NULL, 0, 0, 1, ""}, {"marks", &marks, NULL, 1, 0, 1, ""},
@@ -5011,6 +5037,8 @@ int main(int argc, char **argv)
             meters.net = net_read(t);
             if (l.cpu >= 0)
                 panel_remember(&(Facts){.load = l, .net = meters.net});
+            if (docker_top && side_panel() && panel_has(PART_DOCKER))
+                docker_measure();
             dirty |= panel_seen(); /* its graphs move */
         }
         bool songs = term_attached() && (song_on_panel() || (show_song && W >= WIDE));
@@ -5031,10 +5059,13 @@ int main(int argc, char **argv)
             sound_ask(redraw);
             sound_at = t + (sound_volume(&(bool){0}) == SOUND_UNKNOWN ? 10000 : 1000);
         }
-        bool containers = term_attached() && docker_on_panel();
+        /* Trouble is told also when the panel is not seen, and when nobody is here. */
+        bool on_panel = term_attached() && docker_on_panel(), containers = on_panel || docker_news;
+        if (on_panel && docker_at > t + 5000)
+            docker_at = t;
         if (containers && t >= docker_at) {
-            docker_ask(redraw);
-            docker_at = t + 5000;
+            docker_ask(redraw, container_news);
+            docker_at = t + (on_panel ? 5000 : 10000);
         }
         bool levels = panel_levels() && song_moves();
         if (levels && t >= levels_at) {
