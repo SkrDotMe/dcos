@@ -46,6 +46,7 @@ SIDE = "files = side\npanel = none\n"
 class T:
     def __init__(self, name):
         self.side = True
+        self.patience = 5
         self.home = tempfile.mkdtemp(prefix="dcos-test-")
         self.dir = self.home + "/work"
         self.bin = self.home + "/bin"
@@ -54,7 +55,8 @@ class T:
         self.sock = "dcos-" + os.path.basename(self.home)
         self.env = {"HOME": self.home, "PATH": self.bin + ":/usr/bin:/bin", "TERM": "xterm-256color",
                     "SHELL": "/bin/sh", "PS1": "$ ", "LANG": "C.UTF-8", "ASAN_OPTIONS": "detect_leaks=0",
-                    "DCOS_TMPDIR": self.home}
+                    "DCOS_TMPDIR": self.home,
+                    "DOCKER_HOST": f"unix://{self.home}/docker.sock"}   # not the real one
         for p in ("dcedit", "dcjson", "dctop"):
             self.program(p)
         for p in ("wpctl", "pactl"):     # not the real volume of this computer
@@ -108,8 +110,8 @@ class T:
     def screen(self, *a):
         return self.tmux("capture-pane", "-p", "-t", "t", *a)
 
-    def wait(self, ok, what, most=5):
-        end = time.time() + most
+    def wait(self, ok, what, most=None):
+        end = time.time() + (most or self.patience)
         while time.time() < end:
             if ok():
                 return
@@ -2148,6 +2150,120 @@ def play(t, levels, **more):
             c.close()
     threading.Thread(target=serve, daemon=True).start()
     return s, now, done, asked
+
+
+class Docker:
+    """Something that answers as the daemon of Docker does. of: name -> (state, status)"""
+    def __init__(self, t, of):
+        import json, socket, threading
+        self.of, self.asked, self.whole = of, [], True
+        t.patience = 12     # it is asked every 5 seconds
+        self.s = socket.socket(socket.AF_UNIX)
+        self.s.bind(t.home + "/docker.sock")
+        self.s.listen(20)
+        def serve():
+            while True:
+                try:
+                    c, _ = self.s.accept()
+                except OSError:
+                    return
+                data = b""
+                while b"\r\n\r\n" not in data:
+                    data += c.recv(1000)
+                self.asked.append(data.decode().split("\r\n")[0])
+                got = json.dumps([{"Id": self.id(n), "Names": ["/" + n, "/x/y"], "Labels": {"a": 'say "}]" \\', "State": "no", "n": [1, {}]},
+                                   "State": s, "Ports": [], "HostConfig": {"NetworkMode": "x"}, "Status": u, "Created": 1.5}
+                                  for n, (s, u) in self.of.items()])
+                c.sendall(("HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n" + (got if self.whole else got[:-20])).encode())
+                c.close()
+        threading.Thread(target=serve, daemon=True).start()
+
+    @staticmethod
+    def id(name):
+        return (name.encode().hex() + "0" * 64)[:64]
+
+
+WELL = {"web": ("running", "Up 3 minutes (healthy)"), "cache": ("running", "Up 2 hours"), "once": ("exited", "Exited (0) 5 minutes ago"),
+        "stopped": ("exited", "Exited (137) 5 minutes ago"), "ancient": ("exited", "Exited (1) 3 days ago")}
+
+
+def test_docker_on_the_panel(t):
+    d = Docker(t, dict(WELL))
+    t.program("dcdocker")
+    t.window()
+    t.start(h=40)
+    t.see("DOCKER               2/5")
+    assert d.asked[0] == "GET /containers/json?all=1 HTTP/1.0", d.asked
+    rows = side(t)
+    k = next(i for i, r in enumerate(rows) if "DOCKER" in r)
+    assert rows[k - 1].startswith("\u2500") and rows[k + 1].startswith("\u2500"), rows
+    d.of.update(api=("exited", "Exited (1) 2 minutes ago"), db=("running", "Up 1 hour (unhealthy)"),
+                worker=("restarting", "Restarting (2) 3 seconds ago"))
+    t.see("DOCKER               3/8")
+    assert [r.split() for r in side(t)[k + 1:k + 4]] == [["\u2717", "api", "exited", "(1)"], ["\u21bb", "worker", "restarting"],
+                                                        ["!", "db", "unhealthy"]], t.screen()
+    d.of["worker"] = ("running", "Up 1 second")       # between two attempts
+    d.of["a-container-with-a-very-long-name"] = ("dead", "Dead")
+    d.of["b"] = ("exited", "Exited (127) About an hour ago")
+    t.see("+2 more")
+    assert [r.split() for r in side(t)[k + 1:k + 5]] == [["\u2717", "a-container-with-a-very-lo"[:22]], ["\u2717", "api", "exited", "(1)"],
+                                                        ["\u2717", "b", "exited", "(127)"], ["+2", "more"]], t.screen()
+    click(t, *at(t, "DOCKER"))
+    t.see("dcdocker <>")
+    t.keys("C-Space", "1")
+    t.wait(lambda: "1 shell \u00d7" in tab_row(t), "not the shell")
+    click(t, *at(t, "+2 more"))                       # it is there already
+    t.wait(lambda: "2 dcdocker \u00d7" in tab_row(t) and "3 dc" not in tab_row(t), "not shown")
+    d.whole = False                                   # the answer is cut
+    t.gone("DOCKER")
+    d.whole = True
+    t.see("DOCKER")
+    d.of.clear()
+    t.gone("DOCKER")
+    d.s.close()
+
+
+def test_docker_on_two_lines(t):
+    d = Docker(t, dict(WELL))
+    t.program("dcdocker")
+    t.window("panel = low\n")
+    t.start(w=160)
+    t.see("2/5")
+    t.see("all is well")
+    t.tmux("resize-window", "-t", "t", "-x", "70", "-y", "30")
+    t.gone("DOCKER")                                  # the first ones take the room
+    d.of["api"] = ("exited", "Exited (1) 2 minutes ago")
+    t.see("DOCKER")
+    t.see("\u2717 api")
+    t.see("CPU")
+    click(t, *at(t, "\u2717 api"))
+    t.see("dcdocker <>")
+    d.s.close()
+
+
+def test_docker_can_be_left_out(t):
+    d = Docker(t, dict(WELL))
+    t.window("panel_parts = cpu programs\n")
+    t.start()
+    t.see("PROGRAMS")
+    time.sleep(1)
+    assert "DOCKER" not in t.screen() and not d.asked
+    d.s.close()
+
+
+def test_docker_in_ascii_and_a_low_window(t):
+    d = Docker(t, {"api": ("exited", "Exited (1) 2 minutes ago"), "web": ("running", "Up 1 minute"),
+                   "db": ("running", "Up 1 minute (unhealthy)"), "w": ("restarting", "Restarting (1) 1 second ago")})
+    t.window()
+    t.start("--ascii", h=30)
+    for s in ("x api", "! db", "~ w", "2/4"):
+        t.see(s)
+    assert t.screen().isascii(), t.screen()
+    t.tmux("resize-window", "-t", "t", "-x", "120", "-y", "12")
+    t.gone("! db")
+    t.see("DOCKER")
+    t.see("PROGRAMS")
+    d.s.close()
 
 
 def side(t):

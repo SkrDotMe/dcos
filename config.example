@@ -69,17 +69,18 @@ follow_shell = yes
 
 # ---- The panel ----------------------------------------------------------------
 
-# How the machine is doing, what dcamp plays and which programs there are: side, low or
-# none. At the side it needs a window of 90 columns, and low it takes two lines below
-# the programs. Ctrl+Space i changes this.
+# How the machine is doing, the containers of Docker, what dcamp plays and which programs
+# there are: side, low or none. At the side it needs a window of 90 columns, and low it
+# takes two lines below the programs. Ctrl+Space i changes this.
 panel = side
 
 # When a program has the whole window (Ctrl+Space z), show the panel low: yes or no.
 zoom_panel = yes
 
 # What there is on it, in this order. Leave out what you do not need. The battery is
-# shown if there is one, and the song when dcamp has one. Low there are no programs.
-panel_parts = cpu memory disk network battery song programs
+# shown if there is one, docker when there are containers, and the song when dcamp has
+# one. Low there are no programs.
+panel_parts = cpu memory disk network battery docker song programs
 
 # Columns of the panel at the side: 20-60, and at most a third of the window. dcos
 # writes this line itself when you move the border with the mouse or Ctrl+Space < and >.

@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "docker.h"
 #include "icons.h"
 #include "screen.h"
 #include "song.h"
@@ -11,8 +12,8 @@
 
 /* ---- what is shown ----------------------------------------------------- */
 
-static const char *const part_name[PARTS] = {"cpu", "memory", "disk", "network", "battery", "song", "programs"};
-static Part parts[PARTS] = {PART_CPU, PART_MEMORY, PART_DISK, PART_NETWORK, PART_BATTERY, PART_SONG, PART_PROGRAMS};
+static const char *const part_name[PARTS] = {"cpu", "memory", "disk", "network", "battery", "docker", "song", "programs"};
+static Part parts[PARTS] = {PART_CPU, PART_MEMORY, PART_DISK, PART_NETWORK, PART_BATTERY, PART_DOCKER, PART_SONG, PART_PROGRAMS};
 static int nparts = PARTS;
 
 bool panel_choose(const char *names)
@@ -232,6 +233,49 @@ static int net_text(int x, int y, int w, const Net *n)
     return scr_width(t);
 }
 
+/* ---- the containers ---------------------------------------------------- */
+
+enum { WORST = 3 }; /* so many of those in trouble are told by name */
+
+static int trouble_role(const Container *c) { return c->trouble == C_FAILED ? DK_BAD : c->trouble ? DK_WARN : DK_TEXT; }
+
+/* The name, and what is wrong if there is room for it too. */
+static void trouble(int x, int y, int w, const Container *c)
+{
+    const char *sign = c->trouble == C_FAILED ? plain ? "x" : icon_or(I_BAD, "\u2717")
+                       : c->trouble == C_RESTARTING ? plain ? "~" : icon_or(I_AGAIN, "\u21bb") : plain ? "!" : icon_or(I_WARN, "!");
+    scr_text(x, y, 1, scr_style(trouble_role(c), DK_BG, VA_BOLD), sign);
+    int n = 2 + scr_text(x + 2, y, w - 2, scr_style(DK_TEXT, DK_BG, 0), c->name);
+    if (n + 1 + scr_width(c->what) <= w)
+        at_right(x + n, y, w - n, scr_style(trouble_role(c), DK_BG, 0), c->what);
+}
+
+/* How many of all of them run. */
+static void docker_title(int x, int y, int w)
+{
+    const Containers *c = docker_get();
+    char t[32];
+    int n = label(x, y, w, I_DOCKER, DK_S3, "DOCKER");
+    snprintf(t, sizeof t, "%d/%d", c->running, c->n);
+    at_right(x + n, y, w - n, scr_style(c->bad ? trouble_role(c->of) : DK_TEXT, DK_BG, VA_BOLD), t);
+}
+
+static void side_docker(int x, int y, int w, int rows)
+{
+    const Containers *c = docker_get();
+    spot(ON_DOCKER, 0, x, y, w, rows);
+    docker_title(x, y++, w);
+    if (rows < 2)
+        return;
+    for (int i = 0; i < imin(c->bad, WORST); i++)
+        trouble(x, y++, w, &c->of[i]);
+    if (c->bad > WORST) {
+        char t[32];
+        snprintf(t, sizeof t, "+%d more", c->bad - WORST);
+        scr_text(x + 2, y, w - 2, scr_style(DK_DIM, DK_BG, 0), t);
+    }
+}
+
 /* ---- the song ---------------------------------------------------------- */
 
 /* A text that is too long goes slowly to its end and back while the song plays. */
@@ -356,11 +400,12 @@ static int rows_of(Part p, const Facts *f, int level, int programs)
     case PART_NETWORK: return f->net.down < 0 && npast > 2 ? 0 : level == ROOMY ? 2 : 1;
     case PART_SONG: return !s->on ? 0 : (s->duration > 0) + (level == ROOMY ? 3 + (s->artist[0] != 0) + (level_room && song_levels(&(int){0})) : 2);
     case PART_PROGRAMS: return programs ? programs + 1 : 0;
+    case PART_DOCKER: return !docker_get()->n ? 0 : level == TIGHT ? 1 : 1 + imin(docker_get()->bad, WORST + 1);
     default: return !meter(p, f, &m) ? 0 : level == TIGHT ? 1 : 2;
     }
 }
 
-static bool grouped(Part p) { return p == PART_SONG || p == PART_PROGRAMS; }
+static bool grouped(Part p) { return p == PART_DOCKER || p == PART_SONG || p == PART_PROGRAMS; }
 
 /* Is there a line between two parts? */
 static bool apart(Part a, Part b, int level) { return level != TIGHT && (grouped(a) || grouped(b)); }
@@ -445,6 +490,8 @@ void panel_side(int x, int y, int w, int h, const Facts *f, const Programs *p)
         Meter m;
         if (part == PART_SONG) {
             side_song(x, y, w, level);
+        } else if (part == PART_DOCKER) {
+            side_docker(x, y, w, r);
         } else if (part == PART_PROGRAMS) {
             label(x, y, w, I_LAYOUT, DK_ACCENT, "PROGRAMS");
             for (int k = 0; k < r - 1; k++) {
@@ -473,6 +520,12 @@ void panel_side(int x, int y, int w, int h, const Facts *f, const Programs *p)
 
 /* ---- on two lines ------------------------------------------------------ */
 
+static bool low_has(Part p, const Facts *f)
+{
+    Meter m;
+    return p == PART_NETWORK ? f->net.down >= 0 || npast <= 2 : p == PART_DOCKER ? docker_get()->n > 0 : meter(p, f, &m);
+}
+
 void panel_low(int y, int w, const Facts *f)
 {
     const Song *s = song_get();
@@ -487,14 +540,29 @@ void panel_low(int y, int w, const Facts *f)
         scr_text(i, y, 1, scr_style(DK_LINE, DK_BG, 0), plain ? "-" : "\u2500");
     y++;
     for (int i = 0; i < nparts && room / (n + 1) >= 16; i++) /* the first ones are the most useful */
-        if (parts[i] == PART_NETWORK ? f->net.down >= 0 || npast <= 2 : meter(parts[i], f, &m))
+        if (low_has(parts[i], f))
             show[n++] = parts[i];
+    bool told = !docker_get()->bad || !panel_has(PART_DOCKER);
+    for (int i = 0; i < n; i++)
+        told |= show[i] == PART_DOCKER;
+    if (!told && n) /* but trouble is more useful than the last of them */
+        show[n - 1] = PART_DOCKER;
     for (int i = 0; i < n; i++) {
         int x = room * i / n + 1, cw = room * (i + 1) / n - x - 1;
         if (i)
             scr_vline(x - 1, y, 2, scr_style(DK_LINE, DK_BG, 0));
         if (i)
             x++, cw--;
+        if (show[i] == PART_DOCKER) {
+            const Containers *c = docker_get();
+            spot(ON_DOCKER, 0, x, y, cw, 2);
+            docker_title(x, y, cw);
+            if (c->bad)
+                trouble(x, y + 1, cw, c->of);
+            else
+                scr_text(x, y + 1, cw, scr_style(DK_DIM, DK_BG, 0), c->running == c->n ? "all are running" : "all is well");
+            continue;
+        }
         spot(ON_LOAD, 0, x, y, cw, 2);
         if (show[i] == PART_NETWORK) {
             if (net_text(x, y, cw, &f->net) + 4 + 2 * icons_on() <= cw)

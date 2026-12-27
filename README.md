@@ -9,8 +9,8 @@ plain C with nothing but libc.
 - **The files when you need them:** `Ctrl+Space` `f` opens them in the middle, with a
   preview, and `Esc` closes them. The programs have the room the rest of the time.
 - **A panel that tells how it is going:** processor, memory, disk, network and battery, the
-  song in dcamp with its buttons, and what each program does. It is at the side or on two
-  lines below, and you choose what is on it.
+  containers of Docker, the song in dcamp with its buttons, and what each program does. It is
+  at the side or on two lines below, and you choose what is on it.
 - **Enter opens a file in the right program:** JSON in dcjson, Markdown in dcnotes,
   music in dcamp, captures in dcprobe, and any other text in dcedit.
 - **Up to nine programs at once**, as tabs. They go on running while you look at
@@ -267,12 +267,25 @@ as long as they are there.
 | `DISK` | how full the disk of the folder is |
 | `NET` | bytes in a second from the network and to it |
 | `BAT` | the battery, if there is one; `+` when it is charged |
+| `DOCKER` | how many of the containers run, and those in trouble by name |
 | `PLAYING` | the song in dcamp, also in one that runs elsewhere |
 | `PROGRAMS` | every program with its file, folder or command, how it is going, and its use of the processor |
 
 The per cent of a program is that of one processor, as in dctop and top, so 200% is two of
 them. It has in it all that the program has started, such as the commands of a shell. `CPU`
 above is the share of all processors.
+
+A container is in trouble when it has ended with an error in the last two days (`✗`), when it
+starts again and again (`↻`) and when its health check fails (`!`). The three worst ones are
+told by name. One that somebody has stopped is not in trouble, not even if it had to be killed
+(code 130, 137 or 143); so one that ran out of memory, which is 137 too, is not told. On the
+low panel the worst one takes the place of the last meter if there is no room for both. A
+click opens dcdocker.
+
+dcos asks the daemon itself every 5 seconds while the panel is seen, so dcdocker need not run.
+The socket is the same that dcdocker takes: `$DOCKER_HOST`, or else the usual places. Without
+Docker, without the right to use it (the group `docker`) and without containers the part is
+not there. dcos does not start a daemon that has been stopped, and leaves out Podman.
 
 While a song plays, a title or an artist that is too long for the panel moves slowly to its
 end and back. The last line of the song is a visualizer, from the low sounds to the high
@@ -481,7 +494,7 @@ prefix = ctrl-space   # or ctrl-a and so on, or f1 to f12
 files = tab           # or window: over the program; or side: always at the left
 panel = side          # or low: two lines below the programs, or none
 zoom_panel = yes      # no gives a program the whole window without the panel
-panel_parts = cpu memory disk network battery song programs   # in this order
+panel_parts = cpu memory disk network battery docker song programs   # in this order
 panel_width = 26      # columns (20-60); moving the border sets it
 visualizer = yes      # no leaves out the visualizer of the song
 split = 40            # width of the files, per cent (15-80); moving the border sets it
@@ -676,6 +689,7 @@ as its last argument.
 | `src/archive.c` | the names in zip and tar packages |
 | `src/reader.c` | what git and tar say to the preview, read in the background |
 | `src/load.c` | the load of the machine |
+| `src/docker.c` | the containers of Docker |
 | `src/song.c` | what dcamp plays |
 | `src/syntax.c` | colors for the preview, from dcedit |
 | `src/settings.c` | the settings file with its explanations |

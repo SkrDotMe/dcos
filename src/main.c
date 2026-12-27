@@ -19,6 +19,7 @@
 #include "dckit.h"
 
 #include "apps.h"
+#include "docker.h"
 #include "files.h"
 #include "find.h"
 #include "git.h"
@@ -37,7 +38,7 @@
 #include "sound.h"
 #include "term.h"
 
-#define VERSION "0.21.2"
+#define VERSION "0.22.0"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -2047,6 +2048,7 @@ static void (*refused)(void); /* or NULL */
 static bool load_shown(void) { return show_load && W >= WIDE && !panel_seen() && term_attached(); }
 static bool load_read_now(void) { return load_shown() || (panel_seen() && term_attached()); }
 static bool song_on_panel(void) { return panel_seen() && panel_has(PART_SONG); }
+static bool docker_on_panel(void) { return panel_seen() && panel_has(PART_DOCKER); }
 
 /* The last two minutes of the load, each step the mean of some readings. */
 enum { STEPS = 8, READINGS = 7 };
@@ -3218,6 +3220,7 @@ static void glance_mouse(const Event *ev)
 
 static uint64_t song_at; /* when to ask what dcamp plays */
 static uint64_t sound_at; /* and how loud the output is */
+static uint64_t docker_at; /* and how the containers are */
 
 static void tell_dcamp(const char *command)
 {
@@ -4169,14 +4172,22 @@ static void files_mouse(const Event *ev)
     follow_files(false);
 }
 
-static void show_dcamp(void)
+/* Shows a program that runs in a tab, or as the command of a shell. False if it does not. */
+static bool show_running(const char *name)
 {
     for (int i = 0; i < npanes; i++)
-        if (strcmp(panes[i]->name, "dcamp") == 0 || (panes[i]->job && strcmp(panes[i]->job_name, "dcamp") == 0)) {
+        if ((panes[i]->pid && strcmp(panes[i]->name, name) == 0) || (panes[i]->job && strcmp(panes[i]->job_name, name) == 0)) {
             show_pane(i);
-            return;
+            return true;
         }
-    say("dcamp runs outside this dcos");
+    return false;
+}
+
+static void show_containers(void)
+{
+    App *a = app_named("dcdocker");
+    if (!show_running("dcdocker") && a)
+        run_app(a, NULL);
 }
 
 static void panel_mouse(const Event *ev)
@@ -4209,7 +4220,11 @@ static void panel_mouse(const Event *ev)
         if (a)
             run_app(a, NULL);
         break;
-    case ON_SONG: show_dcamp(); break;
+    case ON_DOCKER: show_containers(); break;
+    case ON_SONG:
+        if (!show_running("dcamp"))
+            say("dcamp runs outside this dcos");
+        break;
     case ON_TOGGLE: tell_dcamp("toggle"); break;
     case ON_PREVIOUS: tell_dcamp("previous"); break;
     case ON_NEXT: tell_dcamp("next"); break;
@@ -5016,6 +5031,11 @@ int main(int argc, char **argv)
             sound_ask(redraw);
             sound_at = t + (sound_volume(&(bool){0}) == SOUND_UNKNOWN ? 10000 : 1000);
         }
+        bool containers = term_attached() && docker_on_panel();
+        if (containers && t >= docker_at) {
+            docker_ask(redraw);
+            docker_at = t + 5000;
+        }
         bool levels = panel_levels() && song_moves();
         if (levels && t >= levels_at) {
             song_ask_levels(panel_levels(), redraw);
@@ -5049,6 +5069,8 @@ int main(int argc, char **argv)
             wait = (int)(theme_at - t);
         if (sound && (wait < 0 || t + (uint64_t)wait > sound_at))
             wait = (int)(sound_at - t);
+        if (containers && (wait < 0 || t + (uint64_t)wait > docker_at))
+            wait = (int)(docker_at - t);
         if (levels && !song_no_levels() && (wait < 0 || t + (uint64_t)wait > levels_at))
             wait = (int)(levels_at - t);
         if (split_save_at && t >= split_save_at)

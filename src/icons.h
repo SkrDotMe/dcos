@@ -71,6 +71,7 @@
 #define I_VOLUME      "\uf028" /* fa-volume_up */
 #define I_MUTED       "\uf026" /* fa-volume_off */
 #define I_NETWORK     "\uf0ac" /* fa-globe */
+#define I_DOCKER      "\ue7b0" /* dev-docker */
 #define I_KEYS        "\uf11c" /* fa-keyboard_o */
 
 /* Whether they are drawn. Without a font that has them they are empty boxes. */
