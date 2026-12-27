@@ -246,9 +246,13 @@ borders. The `×` on the tab closes the program, and so does the middle button o
 hold `Shift`.
 
 To paste into a shell, use the keys of the terminal, such as `Ctrl+V` in Windows Terminal
-and `Ctrl+Shift+V` in most others. The right button pastes with two clicks: only the
-terminal can read the clipboard of your computer, so after the first click it has the mouse
-for five seconds. With `Shift` held one click is enough.
+and `Shift+Insert` in PuTTY and most others. Bitvise SSH Client has both, to be chosen in
+Properties of its terminal window. When the terminal does not paste with `Ctrl+V`, the key
+comes to the shell, and dcos tells what to try.
+
+The right button pastes with two clicks: only the terminal can read the clipboard of your
+computer, so after the first click it has the mouse for five seconds. With `Shift` held
+one click is enough in most terminals.
 
 ### Starting a program
 

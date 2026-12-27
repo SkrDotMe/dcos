@@ -38,7 +38,7 @@
 #include "sound.h"
 #include "term.h"
 
-#define VERSION "0.23.2"
+#define VERSION "0.23.3"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -3154,6 +3154,9 @@ static void send_key(const Event *ev)
     p->block = 0;
     p->job_took = 0; /* how it did has been seen */
     pane_send(p, b, (size_t)n);
+    /* The terminal does not paste with it. An editor has a use of its own for the key. */
+    if (ev->key == 'v' && ev->mods == MOD_CTRL && !p->vt->on_alt && p->vt->mouse == VM_NONE)
+        say("Ctrl+V does not paste in this terminal. Try Shift+Insert, or click twice with the right button");
 }
 
 static void open_palette(void);
@@ -4265,7 +4268,7 @@ static void panel_mouse(const Event *ev)
 /* Only the terminal can read the clipboard, and many paste with the right button:
  * after one click the terminal has the mouse for a while, so the next one pastes. */
 static uint64_t mouse_back; /* when dcos takes the mouse again, or 0 */
-static const char click_again[] = "Click again to paste, or press Ctrl+V or Ctrl+Shift+V, as your terminal has it";
+static const char click_again[] = "Click again to paste. Shift+Insert does it at once in most terminals";
 
 static void lend_mouse(void)
 {

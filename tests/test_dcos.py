@@ -3104,6 +3104,22 @@ def test_right_click_lends_the_mouse(t):
     assert "Click again" not in t.screen() and ours()
 
 
+def test_ctrl_v_that_does_not_paste(t):
+    t.start()
+    t.type("$")
+    t.see("Ctrl+Space")
+    t.keys("C-v")
+    t.see("Ctrl+V does not paste in this terminal. Try Shift+Insert")
+    t.type("x")
+    t.wait(lambda: "does not paste" not in t.screen(), "it stays")
+    t.keys("C-c")
+    t.type("printf '\\033[?1049h'; stty -echo; cat -v\r")
+    time.sleep(0.5)
+    t.keys("C-v", "C-v", "Enter")
+    t.see("^V")                         # the whole window is an editor's: only the key
+    assert "does not paste" not in t.screen()
+
+
 def test_paste_on_the_files(t):
     t.file("a.txt", "a")
     t.start()
