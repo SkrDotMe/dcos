@@ -38,7 +38,7 @@
 #include "sound.h"
 #include "term.h"
 
-#define VERSION "0.23.3"
+#define VERSION "0.23.4"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -3059,6 +3059,7 @@ static void toggle_two(bool side)
         slot[1] = low;
         beside = side;
         stacked = true;
+        show_pane(index_of(low)); /* the keys go to the one that came */
     }
     zoom = false;
     slot[0]->changed = true;

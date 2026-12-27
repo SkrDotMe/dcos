@@ -376,8 +376,28 @@ def test_two_programs(t):
     t.keys("C-Space", "s")              # the two that were used last
     t.see("dcjson <")
     t.see("dctop <>")
-    t.keys("C-Space", "s")
-    t.gone("dcjson <")
+    t.keys("C-Space", "s")              # the one that came had the keys, and stays
+    t.gone("dctop <>")
+    t.see("dcjson <")
+
+
+def test_keys_go_to_the_new_half(t):
+    with_top(t)
+    t.keys("C-Space", "$")
+    t.see("2 shell")
+    for key in "sv":
+        t.keys("C-Space", "1")
+        t.see("dctop <>")
+        t.type("k")
+        t.see("key k")
+        t.keys("C-Space", key)          # the shell runs already, and comes there
+        t.see("\u2502$")
+        t.type(f"echo in''to_{key}")
+        t.keys("Enter")
+        t.see(f"\u2502into_{key}")
+        t.see("dctop <>")
+        t.keys("C-Space", key)
+        t.gone("dctop <>")
 
 
 def test_two_programs_with_the_mouse(t):

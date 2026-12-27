@@ -379,10 +379,11 @@ command that runs in a shell.
 ### Two programs
 
 `Ctrl+Space` `s` shows the program you are in and the one before it, one above the other,
-and `Ctrl+Space` `v` shows them side by side. The same key again leaves one, and the other
-key turns them the other way. If there is only one program, a shell opens with it. Choosing another tab puts that one in the place of the
-program you are in, and closing one gives its room to the other. A line is between
-them, and the name on it is highlighted where the keys go. Drag the line, or use
+and `Ctrl+Space` `v` shows them side by side. If there is only one program, a shell opens
+with it. The keys go to the one that came, the lower or the right one. The same key again
+leaves the one you are in, and the other key turns them the other way. Choosing another tab
+puts that one in the place of the program you are in, and closing one gives its room to the
+other. A line is between them, and the name on it is highlighted where the keys go. Drag the line, or use
 `Ctrl+Space` `+` and `-`, to give one of them more room.
 
 ### What happened
