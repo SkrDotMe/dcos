@@ -38,7 +38,7 @@
 #include "sound.h"
 #include "term.h"
 
-#define VERSION "0.23.0"
+#define VERSION "0.23.1"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -4454,6 +4454,8 @@ static void mouse(const Event *ev)
     } else if (ev->act == MA_WHEEL) {
         p->view = iclamp(p->view - ev->wheel * 3, 0, vt_history(p->vt));
         p->changed = true;
+    } else if (ev->act == MA_DOWN && ev->btn == 3) { /* only the terminal can read the clipboard */
+        say("To paste: Shift+right click, Ctrl+V or Ctrl+Shift+V, as your terminal has it");
     }
 }
 

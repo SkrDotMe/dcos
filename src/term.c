@@ -25,6 +25,9 @@ static size_t queued, queue_cap;
 static char *in;
 static size_t in_len, in_cap;
 static char *paste;
+static uint64_t in_at;     /* when the last input came */
+static bool paste_open;    /* one was given without its end: the rest may come yet */
+enum { PASTE_WAIT = 1000 }; /* ms without input: the end of it was lost on the way */
 
 /* other files to wait for, such as the master side of a pseudo-terminal */
 typedef struct {
@@ -340,6 +343,16 @@ static int control_key(unsigned char c, int *mods)
     return c == 0 ? ' ' : c <= 26 ? 'a' + c - 1 : c + 64;
 }
 
+static void paste_event(Event *ev, const char *s, size_t len)
+{
+    paste = xrealloc(paste, len + 1);
+    memcpy(paste, s, len);
+    paste[len] = 0;
+    ev->type = EV_PASTE;
+    ev->text = paste;
+    ev->len = len;
+}
+
 /* Decodes one event from s. Returns the bytes used, or 0 if more are needed. */
 static size_t decode(const char *s, size_t n, Event *ev)
 {
@@ -408,12 +421,7 @@ static size_t decode(const char *s, size_t n, Event *ev)
             if (!end)
                 return 0;
             size_t len = (size_t)(end - (s + i));
-            paste = xrealloc(paste, len + 1);
-            memcpy(paste, s + i, len);
-            paste[len] = 0;
-            ev->type = EV_PASTE;
-            ev->text = paste;
-            ev->len = len;
+            paste_event(ev, s + i, len);
             return i + len + 6;
         }
         int m = p[1] > 1 ? p[1] - 1 : 0;
@@ -439,13 +447,36 @@ static size_t decode(const char *s, size_t n, Event *ev)
 
 static bool in_paste(void) { return in_len >= 6 && memcmp(in, "\x1b[200~", 6) == 0; }
 
+/* The rest of a paste must not become keys: a line end in it would run a command. */
+static void paste_goes_on(void)
+{
+    if (!paste_open)
+        return;
+    paste_open = false;
+    if (in[0] == 0x1b || (in_len <= 4 && !memchr(in, 0x1b, in_len)))
+        return; /* a key */
+    if (in_len + 6 > in_cap)
+        in = xrealloc(in, in_cap = in_len + 4096);
+    memmove(in + 6, in, in_len);
+    memcpy(in, "\x1b[200~", 6);
+    in_len += 6;
+}
+
 static bool take(Event *ev, bool timed_out)
 {
     while (in_len) {
         memset(ev, 0, sizeof *ev);
         size_t used = decode(in, in_len, ev);
         if (!used) {
-            if (!timed_out || in_paste())
+            if (in_paste()) {
+                if (now_ms() - in_at < PASTE_WAIT)
+                    return false;
+                paste_event(ev, in + 6, in_len - 6);
+                in_len = 0;
+                paste_open = true;
+                return true;
+            }
+            if (!timed_out)
                 return false;
             /* A lone Esc, or Alt+[ / Alt+O that looked like a sequence. */
             if (in[0] == 0x1b && in_len == 2) {
@@ -511,6 +542,11 @@ bool term_poll(Event *ev, int timeout)
         }
         if (partial) /* decides whether Esc was a key or the start of a sequence */
             wait = 30;
+        if (in_paste()) {
+            uint64_t gone = now_ms() - in_at;
+            int left = gone < PASTE_WAIT ? (int)(PASTE_WAIT - gone) : 0;
+            wait = wait < 0 ? left : imin(wait, left);
+        }
         struct pollfd p[3 + LEN(watches)] = {{in_fd, POLLIN, 0}, {wake_fd[0], POLLIN, 0}, {queued ? out_fd : -1, POLLOUT, 0}};
         int terminal = terminal_no;
         Watch w[LEN(watches)];
@@ -557,6 +593,8 @@ bool term_poll(Event *ev, int timeout)
             ssize_t n = read(in_fd, in + in_len, 4096);
             if (n > 0) {
                 in_len += (size_t)n;
+                in_at = now_ms();
+                paste_goes_on();
             } else if (p[0].revents & (POLLHUP | POLLERR | POLLNVAL)
                        || (n < 0 && errno != EINTR && errno != EAGAIN)) {
                 ev->type = EV_GONE;

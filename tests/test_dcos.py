@@ -3076,6 +3076,43 @@ def test_name_in_the_middle_of_the_last_line(t):
     assert last().startswith(" Ctrl+Space ")
 
 
+def test_right_click_tells_how_to_paste(t):
+    t.start()
+    t.type("$")
+    t.see("Ctrl+Space")
+    click(t, 60, 10, 2)
+    t.see("To paste: Shift+right click, Ctrl+V")
+    t.type("echo $((40+2))x\r")
+    t.see("42x")
+    t.type("printf '\\033[?1000h\\033[?1006h'; cat -v; printf '\\033[?1000l'\r")
+    time.sleep(0.5)
+    click(t, 60, 10, 2)
+    t.see("^[[<2;")                     # a program that uses the mouse gets it
+    assert "To paste" not in t.screen()
+
+
+def test_paste_that_loses_its_end(t):
+    t.env["SHELL"] = "/bin/bash"         # it waits for Enter after a paste
+    t.start()
+    t.type("$")
+    t.see("Ctrl+Space")
+    t.type("\x1b[200~echo one$((1+1))")
+    t.see("echo one$((1+1))")
+    t.type("3")                         # the keys work again
+    t.type("\r")
+    t.see("one23")
+    # The rest comes late: it is still a paste, and does not run by itself.
+    t.type("\x1b[200~echo four$((2+3))")
+    t.see("echo four$((2+3))")
+    t.type("six\recho seven$((3+5))\x1b[201~")
+    t.see("echo seven$((3+5))")
+    time.sleep(0.3)
+    assert "four5six" not in t.screen() and "seven8" not in t.screen()
+    t.type("\r")
+    t.see("four5six")
+    t.see("seven8")
+
+
 def test_shared_theme_from_another_program(t):
     conf = lambda text: (t.file(".config/dc/new", text, t.home),
                          os.replace(t.home + "/.config/dc/new", t.home + "/.config/dc/config"))
