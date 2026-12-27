@@ -41,6 +41,8 @@ static int nwatch;
 static const char on_seq[] =
     "\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[?2004h\x1b[2J";
 static const char mouse_seq[] = "\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1006h";
+static const char no_mouse_seq[] = "\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[?1000l";
+static bool has_mouse; /* dcos uses the mouse of this terminal */
 static const char off_seq[] =
     "\x1b[?2004l\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[?7h\x1b[0m\x1b[2J\x1b[?25h\x1b[?1049l";
 
@@ -192,9 +194,19 @@ bool term_attach(int from, int to, bool mouse)
     active = 1;
     tcsetattr(in_fd, TCSAFLUSH, &t);
     term_write(on_seq, sizeof on_seq - 1);
-    if (mouse)
-        term_write(mouse_seq, sizeof mouse_seq - 1);
+    has_mouse = mouse;
+    term_mouse(true);
     return true;
+}
+
+void term_mouse(bool on)
+{
+    if (out_fd < 0 || !has_mouse)
+        return;
+    if (on)
+        term_write(mouse_seq, sizeof mouse_seq - 1);
+    else
+        term_write(no_mouse_seq, sizeof no_mouse_seq - 1);
 }
 
 void term_resized(void) { got_winch = 1; }

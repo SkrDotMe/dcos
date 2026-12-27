@@ -38,7 +38,7 @@
 #include "sound.h"
 #include "term.h"
 
-#define VERSION "0.23.1"
+#define VERSION "0.23.2"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -4262,6 +4262,30 @@ static void panel_mouse(const Event *ev)
     }
 }
 
+/* Only the terminal can read the clipboard, and many paste with the right button:
+ * after one click the terminal has the mouse for a while, so the next one pastes. */
+static uint64_t mouse_back; /* when dcos takes the mouse again, or 0 */
+static const char click_again[] = "Click again to paste, or press Ctrl+V or Ctrl+Shift+V, as your terminal has it";
+
+static void lend_mouse(void)
+{
+    term_mouse(false);
+    mouse_back = now_ms() + 5000;
+    say("%s", click_again);
+}
+
+static void take_mouse(void)
+{
+    if (!mouse_back)
+        return;
+    mouse_back = 0;
+    term_mouse(true);
+    if (strcmp(message, click_again) == 0) {
+        message[0] = 0;
+        dirty = true;
+    }
+}
+
 static void mouse(const Event *ev)
 {
     static enum { NOT, SIDE, MIDDLE, PANEL } dragging;
@@ -4454,8 +4478,8 @@ static void mouse(const Event *ev)
     } else if (ev->act == MA_WHEEL) {
         p->view = iclamp(p->view - ev->wheel * 3, 0, vt_history(p->vt));
         p->changed = true;
-    } else if (ev->act == MA_DOWN && ev->btn == 3) { /* only the terminal can read the clipboard */
-        say("To paste: Shift+right click, Ctrl+V or Ctrl+Shift+V, as your terminal has it");
+    } else if (ev->act == MA_DOWN && ev->btn == 3) {
+        lend_mouse();
     }
 }
 
@@ -4472,6 +4496,8 @@ static void pasted(const Event *ev)
         char *s = vt_paste(pane()->vt, ev->text, ev->len, &n);
         pane_send(pane(), s, n);
         free(s);
+    } else if (mode == M_MAIN) {
+        complain("Nothing here takes a paste. Go to a shell or another program first");
     }
 }
 
@@ -5076,6 +5102,8 @@ int main(int argc, char **argv)
         }
         if (mode == M_PALETTE && finding)
             palette_work();
+        if (mouse_back && t >= mouse_back)
+            take_mouse();
         int wait = -1;
         /* Programs that write much are drawn 60 times a second, keys at once. */
         if (!term_attached() || term_pending()) {
@@ -5114,6 +5142,8 @@ int main(int argc, char **argv)
             wait = soon;
         if (turn_at && (wait < 0 || t + (uint64_t)wait > turn_at))
             wait = (int)(turn_at - t);
+        if (mouse_back && (wait < 0 || t + (uint64_t)wait > mouse_back))
+            wait = (int)(mouse_back - t);
         if (prefixed && hint_at > t && (wait < 0 || t + (uint64_t)wait > hint_at))
             wait = (int)(hint_at - t);
         int look = panes_wait(t);
@@ -5135,6 +5165,8 @@ int main(int argc, char **argv)
             continue;
         if (ev.type == EV_KEY || ev.type == EV_MOUSE || ev.type == EV_PASTE)
             touched = now_ms();
+        if (ev.type == EV_KEY || ev.type == EV_PASTE)
+            take_mouse();
         switch (ev.type) {
         case EV_KEY: key(&ev); dirty = true; break;
         case EV_MOUSE:

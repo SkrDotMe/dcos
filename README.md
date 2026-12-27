@@ -245,9 +245,10 @@ borders. The `×` on the tab closes the program, and so does the middle button o
 `yes` and `no` can be clicked. A click ends dcsaver. The mouse goes to a program that uses it. To select text with the terminal,
 hold `Shift`.
 
-To paste, hold `Shift` too and click with the right button: without it the click goes to
-dcos, which cannot read the clipboard of your computer. The keys of the terminal work as
-always, such as `Ctrl+V` in Windows Terminal and `Ctrl+Shift+V` in most others.
+To paste into a shell, use the keys of the terminal, such as `Ctrl+V` in Windows Terminal
+and `Ctrl+Shift+V` in most others. The right button pastes with two clicks: only the
+terminal can read the clipboard of your computer, so after the first click it has the mouse
+for five seconds. With `Shift` held one click is enough.
 
 ### Starting a program
 

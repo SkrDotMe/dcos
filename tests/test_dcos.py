@@ -3076,19 +3076,40 @@ def test_name_in_the_middle_of_the_last_line(t):
     assert last().startswith(" Ctrl+Space ")
 
 
-def test_right_click_tells_how_to_paste(t):
+def test_right_click_lends_the_mouse(t):
     t.start()
     t.type("$")
     t.see("Ctrl+Space")
+    ours = lambda: t.tmux("display-message", "-p", "-t", "t", "#{mouse_any_flag}").strip() == "1"
+    t.wait(ours, "dcos has no mouse")
     click(t, 60, 10, 2)
-    t.see("To paste: Shift+right click, Ctrl+V")
-    t.type("echo $((40+2))x\r")
+    t.see("Click again to paste")
+    t.wait(lambda: not ours(), "the terminal did not get the mouse")
+    t.type("\x1b[200~echo $((40+2))x\x1b[201~")
+    t.see("echo $((40+2))x")
+    t.wait(ours, "the mouse is not back after a paste")
+    assert "Click again" not in t.screen()
+    t.type("\r")
     t.see("42x")
-    t.type("printf '\\033[?1000h\\033[?1006h'; cat -v; printf '\\033[?1000l'\r")
+    click(t, 60, 10, 2)
+    t.see("Click again to paste")
+    t.wait(lambda: not ours(), "no second time")
+    time.sleep(3)
+    assert not ours()
+    t.wait(lambda: ours() and "Click again" not in t.screen(), "the mouse is not back by itself")
+    t.type("printf '\\033[?1000h\\033[?1006h'; cat -v\r")
     time.sleep(0.5)
     click(t, 60, 10, 2)
     t.see("^[[<2;")                     # a program that uses the mouse gets it
-    assert "To paste" not in t.screen()
+    assert "Click again" not in t.screen() and ours()
+
+
+def test_paste_on_the_files(t):
+    t.file("a.txt", "a")
+    t.start()
+    t.type("\x1b[200~q\x1b[201~")
+    t.see("Nothing here takes a paste")
+    t.see("a.txt")
 
 
 def test_paste_that_loses_its_end(t):
