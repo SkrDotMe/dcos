@@ -2832,6 +2832,23 @@ def test_theme(t):
         assert f.read() == "theme = gruvbox\n"
 
 
+def test_name_in_the_middle_of_the_last_line(t):
+    version = subprocess.run([DCOS, "--version"], env=t.env, text=True, capture_output=True).stdout.strip()
+    text = "Ctrl+Space " + version
+    assert re.fullmatch(r"dcos \d+\.\d+\.\d+", version), version
+    t.window()
+    t.start()
+    last = lambda: t.screen().split("\n")[29]
+    t.keys("C-Space", "a")
+    t.see("/ searches")
+    t.keys("Escape")
+    t.wait(lambda: last().find(text) == (120 - len(text)) // 2, "not in the middle")
+    t.tmux("resize-window", "-t", "t", "-x", "60", "-y", "30")
+    t.wait(lambda: 0 < last().find(text) <= (60 - len(text)) // 2, "not in a narrow window")
+    t.tmux("resize-window", "-t", "t", "-x", "40", "-y", "30")
+    t.wait(lambda: 0 < last().find(text) <= (40 - len(text)) // 2, "not in the narrowest window")
+
+
 def test_shared_theme_from_another_program(t):
     conf = lambda text: (t.file(".config/dc/new", text, t.home),
                          os.replace(t.home + "/.config/dc/new", t.home + "/.config/dc/config"))

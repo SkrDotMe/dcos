@@ -505,8 +505,8 @@ saver = 0             # minutes without a key before dcsaver starts, 0 never
 theme, and what dcos uses if you choose nothing. `Enter` keeps another one for dcos only,
 and `s` makes it the shared theme of all dc programs, writing that file if needed.
 A new shared theme is taken at once: when it is saved in dcos, a dcamp that is running changes
-too, and when it is saved in dcamp, so does dcos. This needs dcamp 1.7. The other programs take
-it when they are started again, and one that has a theme of its own keeps that.
+too, and when it is saved in dcamp, so does dcos. The other dc programs do the same in their
+versions since dckit 0.4, except dcsaver. One that has a theme of its own keeps that.
 
 ### Icons
 

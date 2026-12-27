@@ -37,7 +37,7 @@
 #include "sound.h"
 #include "term.h"
 
-#define VERSION "0.21.0"
+#define VERSION "0.21.1"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -2287,8 +2287,11 @@ static void draw_status(void)
         return;
     }
     if (in_program) {
-        draw_song(y, width, 60);
-        draw_hints(1, y, width - 2, (Hint[]){{prefix_name, "dcos"}}, 1);
+        /* In the middle of the line, or as near to it as what is at the right lets. */
+        static const char name[] = "dcos " VERSION;
+        int n = scr_width(prefix_name) + 1 + (int)sizeof name - 1;
+        width -= draw_song(y, width, 60);
+        draw_hints(imax(imin((W - n) / 2, width - n - 2), 1), y, width - 2, (Hint[]){{prefix_name, name}}, 1);
         return;
     }
     int marked = files_marked(&files);
