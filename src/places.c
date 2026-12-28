@@ -256,11 +256,13 @@ bool layout_read(const char *name, Layout *l)
             l->left = iclamp(atoi(v), 10, 90);
             l->beside = true;
         } else if (!strcmp(k, "program") && l->n < LAYOUT_MAX) {
-            l->program[l->n++] = (LayoutProgram){xstrdup(trim(v)), NULL, NULL};
+            l->program[l->n++] = (LayoutProgram){xstrdup(trim(v)), NULL, NULL, NULL};
         } else if (!strcmp(k, "file") && p && !p->file) {
             p->file = full(v);
         } else if (!strcmp(k, "in") && p && !p->dir) {
             p->dir = full(v);
+        } else if (!strcmp(k, "called") && p && !p->label) {
+            p->label = xstrdup(trim(v));
         } else if (!strcmp(k, "show")) {
             int a = 1, b = 0;
             sscanf(v, "%d %d", &a, &b);
@@ -303,6 +305,8 @@ bool layout_write(const char *name, const Layout *l)
         if (l->program[i].file)
             put(f, "file", l->program[i].file);
         put(f, "in", l->program[i].dir);
+        if (l->program[i].label)
+            fprintf(f, "called = %s\n", l->program[i].label);
     }
     if (l->n)
         fprintf(f, "\nshow = %d", l->above + 1);
@@ -318,6 +322,7 @@ void layout_free(Layout *l)
         free(l->program[i].name);
         free(l->program[i].file);
         free(l->program[i].dir);
+        free(l->program[i].label);
     }
     l->n = 0;
 }

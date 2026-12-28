@@ -1,4 +1,4 @@
-.TH DCOS 1 "December 2026" "dcos 0.28.0"
+.TH DCOS 1 "December 2026" "dcos 0.29.0"
 .SH NAME
 dcos \- the dc programs and your files in one terminal
 .SH SYNOPSIS
@@ -124,7 +124,21 @@ renames, also many marked files in the editor, and
 go back and forward. In a program every key goes to the program, except
 .BR Ctrl+Space ,
 which is followed by a command:
-.BR f " or " Tab " to the files, " i " for the place of the panel, " w " for all programs at a glance, " z " for the whole window, " a " for another program, " s " for two programs one above the other, " v " for two side by side, " o " to the other one, " x " to close, " [ " and " ] " for the commands of a shell, " y " to copy what one wrote, " , " for the settings, " d " to detach, " q " to quit."
+.BR f " or " Tab " to the files, " i " for the place of the panel, " w " for all programs at a glance, " z " for the whole window, " a " for another program, " s " for two programs one above the other, " v " for two side by side, " o " to the other one, " x " to close, " [ " and " ] " for the commands of a shell, " y " to copy what one wrote, " / " to find in what the program has written, " c " to choose text in it, " P " to paste what was copied, " r " to name the tab, " , " for the settings, " d " to detach, " q " to quit."
+.PP
+While text is found or chosen,
+.BR n " and " N
+go to the earlier and the later place,
+.B Space
+begins to mark,
+.B V
+marks whole lines and
+.B r
+a block,
+.B y
+copies and
+.B Esc
+goes back.
 .SH ORDERS
 .B dcos \-\-do
 works in a tab of the session and anywhere else where the same user is.
@@ -149,17 +163,38 @@ Go to a tab by its number or name, or to the
 .BR action " \fINAME\fR"
 Do an action of the user's own.
 .TP
+.BR send " \fITAB TEXT\fR"
+Type the text and Enter to a program.
+.TP
+.BR keys " \fITAB KEY\fR..."
+Press keys: a letter, enter, esc, up, f5, ctrl\-c, alt\-x and so on.
+.TP
+.BR read " \fITAB\fR [\fILINES\fR]"
+Print what is on its screen, so many of its last lines, or
+.BR all .
+.TP
+.BR wait " \fITAB\fR"
+Wait until the command of a shell is ready or another program has ended. The exit code is the one of it.
+.TP
+.BR name " \fITAB NAME\fR"
+Give a name to a tab.
+.TP
+.BR close " \fITAB\fR"
+Close a tab without asking.
+.TP
 .B list
 Print the tabs: number, name, state (idle, busy or ended), folder, and * for the chosen one, with tabs between them.
 .TP
 .B chosen
 Print the marked files, or else the one under the cursor.
 .PP
+.I TAB
+is the number or the name of a tab, or . for the chosen one.
 The exit code is 0 when it was done, 1 when it could not be, and 2 when the order was not understood.
 .SH FILES
 .TP
 .I ~/.config/dcos/config
-.BR theme ", " prefix ", " files " (tab, window or side), " panel " (side, low or none), " split " (15\-80, per cent), " hidden ", " load ", " song ", " visualizer ", " docker_news " and " git " (yes or no), " docker_top " (0\-9), " quiet " (seconds) and " saver " (minutes),"
+.BR theme ", " prefix ", " files " (tab, window or side), " panel " (side, low or none), " split " (15\-80, per cent), " hidden ", " load ", " song ", " visualizer ", " docker_news " and " git " (yes or no), " docker_top " (0\-9), " quiet " (seconds), " history " (lines) and " saver " (minutes),"
 and others, as
 .IR "key = value" .
 .B dcos \-\-config

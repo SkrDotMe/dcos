@@ -32,7 +32,9 @@ plain C with nothing but libc.
 - **Text in the files:** `F` finds it below this folder, and `Enter` opens the file at that line.
 - **Names to the shell:** `i` writes the chosen files to the command that you are typing.
 - **Your own actions:** a name, a key and a command of the shell, for the marked files.
-- **Scripts can use it:** `dcos --do` shows a message, opens a file at a line or runs a command in a new tab.
+- **Scripts can use it:** `dcos --do` shows a message, opens a file at a line, runs a command in a new tab,
+  waits for it and reads what it wrote.
+- **What was written is not lost:** find it, mark it with the keys or the mouse, and copy it.
 - **One search for everything:** `:` finds actions, programs, open tabs and the files
   in this folder and below it.
 - **Leave and come back:** `Ctrl+Space` `d` leaves everything running, and `dcos` comes
@@ -297,6 +299,10 @@ it, a panel shows what can follow, and a click on it does the same. The keys are
 | `<` `>` | the width of the panel, or of the list of files |
 | `+` `-` | the line between two programs |
 | `PgUp` `PgDn` | read what has scrolled away in a shell; also `Shift+PgUp` |
+| `/` | find in what the program has written |
+| `c` | choose text to copy with the keys |
+| `P` | paste what was copied last in dcos |
+| `r` | give a name to the tab |
 | `[` `]` | an earlier command of the shell, a later one |
 | `y` | copy what the chosen command wrote, or else the last one |
 | `x`, `q` | close the program, quit |
@@ -306,7 +312,8 @@ it, a panel shows what can follow, and a click on it does the same. The keys are
 
 The mouse works too: click a file, double-click to open it, click a tab, drag the
 borders. The `×` on the tab closes the program, and so does the middle button on any tab;
-`yes` and `no` can be clicked. A click ends dcsaver. The mouse goes to a program that uses it. To select text with the terminal,
+`yes` and `no` can be clicked. A click ends dcsaver. The mouse goes to a program that uses it. In others, such as a shell, dragging
+chooses text and copies it when the button is let go. To select text with the terminal instead,
 hold `Shift`.
 
 To paste into a shell, use the keys of the terminal, such as `Ctrl+V` in Windows Terminal
@@ -317,6 +324,36 @@ comes to the shell, and dcos tells what to try.
 The right button pastes with two clicks: only the terminal can read the clipboard of your
 computer, so after the first click it has the mouse for five seconds. With `Shift` held
 one click is enough in most terminals.
+
+### Finding and copying what was written
+
+`Ctrl+Space` `/` finds text in what the program in use has written, also what has scrolled away. The last
+place is shown first, and all the places on the screen have a color. Small letters find capital ones
+too, and a capital letter finds only itself. A long line that goes on in the next row is one line.
+
+`Ctrl+Space` `c` starts without a search. In both, the program goes on running, but the keys are:
+
+| Key | Action |
+|---|---|
+| `n` `N` | the place before this one, the one after it |
+| `/` | find something else |
+| arrows, `h` `j` `k` `l` | move; `PgUp` and `PgDn` a screen |
+| `w` `b` | the next word, the one before |
+| `Home` `End`, `g` `G` | the ends of the line, the first line of all, the last one |
+| `Space` or `v`, `V`, `r` | begin to mark: letters, whole lines, a block |
+| `y`, `Enter` | copy what is marked, or else the line, and go back |
+| `Esc`, `q` | go back |
+
+What is copied goes to the clipboard of your computer, if the terminal allows it (OSC 52), and
+`Ctrl+Space` `P` pastes it to a program in dcos in any case. A shell does not run it before `Enter`.
+
+3000 lines are kept of each program. `history = 10000` in the settings keeps more, for the
+programs that are started after that.
+
+### Names of tabs
+
+`Ctrl+Space` `r` gives a tab a name of its own, such as `server`, and an empty name takes it away. The
+name is kept in a layout, and `dcos --do` finds the tab by it.
 
 ### Starting a program
 
@@ -600,6 +637,7 @@ git = yes             # no leaves git alone
 follow = yes          # with files = side: no keeps the program when you move in them
 icons = no            # yes shows the icons of a Nerd Font
 tabs = round          # ends of the chosen tab with icons: round, slant, arrow, plain
+history = 3000        # lines kept of what a program writes (100-50000)
 marks = yes           # no leaves out how the commands in a shell ended
 follow_shell = yes    # no keeps the files where they are when you use cd in a shell
 shine = yes           # no leaves the names of the dc programs plain
@@ -787,13 +825,32 @@ dcos --do beside "tail -f server.log"
 | `split [COMMAND]`, `beside [COMMAND]` | the same below the program that is seen, or at its right side. Without a command it is a shell |
 | `show TAB` | goes to a tab by its number or name, or to the `files` |
 | `action NAME` | an action of your own |
+| `send TAB TEXT` | types the text and `Enter` to a program, such as a command to a shell |
+| `keys TAB KEY...` | presses keys: `a`, `enter`, `esc`, `up`, `f5`, `ctrl-c`, `alt-x` and so on |
+| `read TAB [LINES]` | prints what is on its screen, so many of its last lines, or `all` |
+| `wait TAB` | waits until the command in a shell is ready, or another program has ended. The exit code is the one of the command |
+| `name TAB NAME` | gives a name to a tab |
+| `close TAB` | closes a tab, without asking |
 | `list` | the tabs: number, name, state (`idle`, `busy` or `ended`), folder and `*` for the chosen one, with tabs between them |
 | `chosen` | the marked files, or else the one under the cursor, one on a line |
+
+`TAB` is the number or the name of a tab, or `.` for the chosen one. A script can start a server and
+run the tests when it answers:
+
+```sh
+dcos --do beside && dcos --do name . server
+dcos --do send server "npm start"
+until dcos --do read server | grep -q "Listening on"; do sleep 1; done
+npm test; dcos --do keys server ctrl-c
+```
+
+`wait` tells the exit code only if the shell tells it, as bash does (see
+[Commands in a shell](#commands-in-a-shell)), and otherwise 0.
 
 A command in quotes is read by the shell. Of many words each is taken as it is, as in
 `dcos --do run grep -n "two words" notes.txt`. The exit code is 0 when it was done, 1 when it could
 not be and 2 when the order was not understood. While a question or a list is open in dcos, only
-`say`, `warn`, `list` and `chosen` are done.
+`say`, `warn`, `list`, `chosen`, `send`, `keys`, `read`, `wait` and `name` are done.
 
 Only programs of the same user can give orders, through the socket that also brings you back to the
 session. A `dcos --new` has no session, so it does not get any.
@@ -852,6 +909,7 @@ session. A `dcos --new` has no session, so it does not get any.
 | `src/own.c` | the user's own actions |
 | `src/pane.c` | a program on a pseudo-terminal |
 | `src/vt.c` | the terminal emulator, from dc96 |
+| `src/text.c` | finding and copying in what a program has written |
 | `src/session.c` | the background process, its connection to a terminal, and orders to it |
 | `src/term.c` | keys, mouse and output of the real terminal, from dc96 |
 | `src/screen.c` | drawing, colors, sending only what changed |

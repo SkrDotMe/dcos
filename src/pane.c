@@ -14,7 +14,7 @@
 
 #include "term.h"
 
-enum { HISTORY = 3000 };
+int pane_history = 3000;
 
 static pid_t *closed; /* still to be waited for */
 static int nclosed;
@@ -184,7 +184,7 @@ Pane *pane_open(const char *name, const char *command, const char *file, char *c
     p->dir = xstrdup(dir);
     p->fd = m;
     p->pid = pid;
-    p->vt = vt_new(cols, rows, HISTORY);
+    p->vt = vt_new(cols, rows, pane_history);
     p->vt->reply = to_program;
     p->vt->clipboard = to_clipboard;
     p->vt->ctx = p;
@@ -335,6 +335,7 @@ void pane_close(Pane *p)
     free(p->file);
     free(p->dir);
     free(p->was_in);
+    free(p->later);
     free(p);
 }
 

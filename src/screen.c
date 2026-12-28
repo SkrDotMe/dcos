@@ -292,6 +292,19 @@ void scr_tint(int x, int y, int w, int to)
     }
 }
 
+void scr_mark(int x, int y, int w, bool chosen)
+{
+    for (int i = imax(x, 0); y >= 0 && y < H && i < imin(x + w, W); i++) {
+        VCell *c = &now[y * W + i];
+        if (chosen)
+            c->attr ^= VA_REVERSE;
+        else if (depth >= 8)
+            c->bg = dk_mix(rgb(c->bg, true), theme->c[DK_WARN], 0.45);
+        else
+            c->attr |= VA_UNDERLINE;
+    }
+}
+
 void scr_shine(int x, int y, int w, bool selected, double at)
 {
     for (int i = 0; i < w; i++) {

@@ -961,7 +961,7 @@ def test_every_setting_is_told(t):
     with open(top + "/src/main.c") as f:
         table = f.read().split("} settings[] = {")[1].split("};")[0]
     names = re.findall(r'\{(?:\.key = )?"(\w+)"', table)
-    assert len(names) == 24
+    assert len(names) == 25
     assert sorted(names) == sorted(re.findall(r"^#?(\w+) = ", said, re.M))
     # The values that are told to be the default ones are.
     usual = dict(re.findall(r'\{"(\w+)", \S+ \S+ (\d+)', table))
@@ -1995,8 +1995,9 @@ def test_size_of_folders(t):
     t.pick("large")
     t.type(" ")
     t.see("1 marked, 3.0 M")
-    t.keys("Escape")
     t.unfilter()
+    t.keys("Escape")
+    t.gone("marked")
     t.pick("small")
     t.type(" ")
     t.see("1 marked, 100 B")
@@ -3771,6 +3772,235 @@ def test_keys_that_dcos_uses_itself(t):
     assert used == said and len(used) > 30, used ^ said
 
 
+def a_shell(t):
+    bash(t)
+    t.start()
+    t.tmux("set-option", "-s", "set-clipboard", "on")
+    t.type("$")
+    t.see("\u2502$")
+
+
+def test_find_in_what_was_written(t):
+    a_shell(t)
+    t.type("seq -f 'Row %g.' 1 200\r")
+    t.see("Row 200.")
+    t.keys("C-Space")
+    t.type("/")
+    t.see("Find what was written:")
+    t.type("row 5")
+    t.keys("Enter")
+    t.see("Row 59.")                    # the last one first, whatever the case
+    t.see("lines back")
+    t.see("earlier, later")
+    t.type("n")
+    t.see("Row 58.")
+    for _ in range(9):
+        t.type("n")
+    t.see("Row 5.")
+    t.gone("Row 58.")
+    t.type("y")                         # the line of the cursor
+    t.see("Copied 1 line")
+    assert t.tmux("show-buffer") == "Row 5.\n"
+    t.see("Row 200.")
+    t.keys("C-Space")
+    t.type("/")
+    t.see("Find what was written:")
+    t.type("ROW")                       # a capital letter: just that
+    t.keys("Enter")
+    t.see("There is no earlier ROW")
+    t.type("echo back\r")               # the keys are the shell's again
+    t.see("\u2502back")
+
+
+def test_choose_text_to_copy(t):
+    a_shell(t)
+    t.type("clear; printf 'one two\\nthree four\\nfive  \\n'\r")
+    t.see("five")
+    t.gone("clear")
+    t.keys("C-Space")
+    t.type("c")
+    t.see("Space mark")
+    t.type("g")
+    t.type("w")                         # to "two"
+    t.type(" ")
+    t.see("Esc unmark")
+    t.type("j")
+    t.type("y")
+    t.see("Copied 2 lines")
+    assert t.tmux("show-buffer") == "two\nthree"
+    t.keys("C-Space")
+    t.type("cgVjy")                     # whole lines
+    t.wait(lambda: t.tmux("show-buffer") == "one two\nthree four\n", "no lines")
+    t.keys("C-Space")
+    t.type("cgrjlly")                   # a block
+    t.wait(lambda: t.tmux("show-buffer") == "one\nthr", "no block")
+    t.keys("C-Space")
+    t.type("P")                         # it waits for Enter
+    t.see("$ one")
+    t.keys("C-c")
+    t.keys("C-Space")
+    t.type("c")
+    t.see("Space mark")
+    t.keys("Escape")
+    t.gone("Space mark")
+    t.type("echo b$((1+1))\r")
+    t.see("b2")
+
+
+def test_text_that_goes_on_is_one_line(t):
+    a_shell(t)
+    t.type("clear; printf 'a%.0s' $(seq 100); echo END\r")
+    t.see("END")
+    t.gone("clear")
+    t.keys("C-Space")
+    t.type("/")
+    t.see("Find what was written:")
+    t.type("aaaend")
+    t.keys("Enter")
+    t.see("Space mark")
+    t.type("gV")
+    t.type("jy")
+    t.see("Copied 1 line")
+    assert t.tmux("show-buffer") == "a" * 100 + "END\n"
+
+
+def test_mouse_chooses_text(t):
+    a_shell(t)
+    t.type("clear; echo alpha beta gamma\r")
+    t.see("\u2502alpha")
+    t.gone("clear")
+    x, y = at(t, "beta")
+    click(t, x, y, up=False)
+    t.type(f"\x1b[<32;{x + 3};{y + 1}M")
+    t.type(f"\x1b[<32;{x + 4};{y + 1}M")
+    t.see("Esc unmark")
+    t.type(f"\x1b[<0;{x + 4};{y + 1}m")
+    t.see("Copied 1 line")
+    assert t.tmux("show-buffer") == "beta"
+    t.gone("Esc unmark")
+    click(t, x, y)                      # a click alone copies nothing
+    t.type("echo on\r")
+    t.see("\u2502on")
+    assert t.tmux("show-buffer") == "beta"
+
+
+def test_reading_stays_when_more_is_written(t):
+    a_shell(t)
+    t.type("clear; echo first; sleep 1.5; seq 300 400\r")
+    t.see("\u2502first")
+    t.keys("C-Space")
+    t.type("cg")
+    t.see("lines back")
+    t.see("first")
+    t.type("y")
+    t.see("Copied 1 line")
+    assert t.tmux("show-buffer") == "first\n"
+    t.see("400")
+
+
+def test_length_of_the_history(t):
+    settings(t, "history = 100\n")
+    a_shell(t)
+    t.type("seq 1000 1999\r")
+    t.see("1999")
+    t.keys("C-Space")
+    t.type("cg")
+    t.see(" 100 lines back")
+    t.close()
+
+
+def test_name_of_a_tab(t):
+    a_shell(t)
+    t.keys("C-Space")
+    t.type("r")
+    t.see("Name of the tab:")
+    t.type("server")
+    t.keys("Enter")
+    t.see("1 server")
+    assert "shell" not in tab_row(t)
+    t.keys("C-Space")
+    t.type("r")
+    t.see("Name of the tab: server")
+    t.keys("C-u")
+    t.type("7")
+    t.keys("Enter")
+    t.see("A tab cannot be called 7")
+    t.see("1 server")
+    assert do(t, "name", "server", "my log")[0] == 0
+    t.see("1 my log")
+    assert do(t, "list")[1].split("\t")[1] == "my log"
+    t.keys("C-Space")
+    t.type(":")
+    t.type("Save the layout")
+    t.keys("Enter")
+    t.see("Name")
+    t.keys("C-u")
+    t.type("lay")
+    t.keys("Enter")
+    t.wait(lambda: os.path.exists(t.home + "/.config/dcos/layouts/lay"), "no layout")
+    with open(t.home + "/.config/dcos/layouts/lay") as f:
+        assert "\ncalled = my log\n" in f.read()
+    assert do(t, "name", "my log", "")[0] == 0
+    t.see("1 shell")
+
+
+def test_orders_to_a_program(t):
+    a_shell(t)
+    code, out, err = do(t, "send", "shell", "(sleep 1; exit 7)")
+    assert (code, out, err) == (0, "", "")
+    began = time.time()
+    assert do(t, "wait", "1")[0] == 7
+    assert time.time() - began > 0.6
+    assert do(t, "wait", ".")[0] == 7  # it is over already
+    assert do(t, "send", "1", "echo", "a", "b$((1+1))")[0] == 0
+    assert do(t, "wait", "1")[0] == 0
+    lines = do(t, "read", "1")[1].split("\n")
+    assert "a b2" in lines, lines
+    assert do(t, "send", "1", "seq 500")[0] == 0
+    assert do(t, "wait", "1")[0] == 0
+    assert do(t, "read", "1", "3")[1].split("\n")[:2] == ["499", "500"]
+    everything = do(t, "read", "1", "all")[1].split("\n")
+    assert "1" in everything and "500" in everything and "a b2" in everything
+    assert do(t, "read", "1", "few")[0] == 2
+    assert do(t, "keys", "1", "x", "y", "ctrl-u", "e", "c", "h", "o", "space", "K", "enter")[0] == 0
+    t.see("\u2502K")
+    code, out, err = do(t, "keys", "1", "x", "hyper")
+    assert code == 2 and "there is no key hyper" in err
+    assert "$ x" not in t.screen()
+    code, out, err = do(t, "send", "nothing", "x")
+    assert code == 1 and "there is no tab nothing" in err
+
+
+def test_order_to_a_shell_that_is_starting(t):
+    a_shell(t)
+    assert do(t, "run", "bash -c 'read x; echo got $x; exit 3'")[0] == 0
+    assert do(t, "send", "2", "it")[0] == 0
+    assert do(t, "wait", "2")[0] == 3
+    assert "got it" in do(t, "read", "2")[1]
+    assert do(t, "send", "2", "it")[0] == 1
+    assert do(t, "close", "2")[0] == 0
+    assert len(tabs(t)) == 1
+    assert do(t, "split")[0] == 0
+    assert do(t, "send", "2", "echo n$((3+4))")[0] == 0
+    assert do(t, "wait", "2")[0] == 0
+    assert "n7" in do(t, "read", "2")[1]
+
+
+def test_wait_for_a_tab_that_is_closed(t):
+    a_shell(t)
+    assert do(t, "send", "1", "sleep 50")[0] == 0
+    p = subprocess.Popen([DCOS, "--do", "wait", "1"], env=t.env, text=True, stderr=subprocess.PIPE)
+    gone = subprocess.Popen([DCOS, "--do", "wait", "1"], env=t.env, text=True, stderr=subprocess.PIPE)
+    time.sleep(0.4)
+    assert p.poll() is None
+    gone.kill()                         # nobody waits any more
+    gone.communicate()
+    assert do(t, "close", "1")[0] == 0
+    said = p.communicate(timeout=5)[1]
+    assert p.returncode == 1 and "the tab was closed" in said
+    assert do(t, "list")[1] == ""
+
+
 def test_shell_and_history(t):
     t.start()
     t.type("$")
@@ -3992,9 +4222,11 @@ def test_theme(t):
         assert f.read() == "theme = gruvbox\n"
     assert "48;2;40;40;40" in t.screen("-e"), t.screen("-e")[:500]
     t.type("t")
+    t.see("solarized")
     t.keys("Down", "Down", "Escape")
     t.gone("solarized")
     t.type("t")
+    t.see("solarized")
     t.keys("Down", "Down", "Enter")
     t.see("Theme midnight, saved for this program")
     assert "\ntheme = midnight\n" in "\n" + t.config()

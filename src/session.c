@@ -223,7 +223,8 @@ static bool send_all(int fd, const char *s, size_t n)
 
 int order_give(int n, char *const *arg)
 {
-    char dir[90], cwd[PATH_SIZE], why[300], b[4096], how = 0;
+    char dir[90], cwd[PATH_SIZE], why[300], *all = NULL;
+    size_t got = 0, room = 0;
     if (!getcwd(cwd, sizeof cwd)) {
         fprintf(stderr, "dcos: this folder: %s\n", strerror(errno));
         return 1;
@@ -253,27 +254,33 @@ int order_give(int n, char *const *arg)
     to = stpcpy(to, cwd) + 1;
     for (int i = 0; i < n; i++)
         to = stpcpy(to, arg[i]) + 1;
-    struct timeval wait = {10, 0};
+    struct timeval wait = {strcmp(arg[0], "wait") ? 10 : 0, 0}; /* that may take any time */
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof wait);
     send_all(fd, s, sizeof head + size);
     free(s);
-    for (;;) {
-        ssize_t r = recv(fd, b, sizeof b, 0);
+    for (;;) { /* all of it first: the session does not wait for a slow reader */
+        if (room - got < 65536)
+            all = xrealloc(all, room = room * 2 + 131072);
+        ssize_t r = recv(fd, all + got, room - got - 1, 0);
         if (r < 0 && errno == EINTR)
             continue;
         if (r <= 0)
             break;
-        size_t from = how ? 0 : 1;
-        if (!how) {
-            how = b[0];
-            if (how != ORDER_DONE)
-                fputs("dcos: ", stderr);
-        }
-        fwrite(b + from, 1, (size_t)r - from, how == ORDER_DONE ? stdout : stderr);
+        got += (size_t)r;
     }
     close(fd);
+    all[got] = 0;
+    char how = got ? all[0] : 0;
+    int code = how == ORDER_CODE ? atoi(all + 1) : 0;
+    if (how == ORDER_DONE)
+        fwrite(all + 1, 1, got - 1, stdout);
+    else if (how && how != ORDER_CODE)
+        fprintf(stderr, "dcos: %s", all + 1);
+    free(all);
     if (how == ORDER_DONE)
         return fflush(stdout) == 0 ? 0 : 1;
+    if (how == ORDER_CODE)
+        return code;
     if (!how || how == SAY_OTHER_VERSION)
         fputs(how ? "the session is of another version of dcos\n" : "dcos: the session does not answer. It may be of an older version\n", stderr);
     else
@@ -314,6 +321,13 @@ static bool read_order(int fd, const char *had, size_t got, Order *o)
     return false;
 }
 
+void order_free(Order *o)
+{
+    free(o->text);
+    free(o->arg);
+    *o = (Order){0};
+}
+
 void order_answer(int fd, Order *o, char how, const char *text)
 {
     struct timeval wait = {1, 0};
@@ -321,9 +335,7 @@ void order_answer(int fd, Order *o, char how, const char *text)
     if (send_all(fd, &how, 1))
         send_all(fd, text, strlen(text));
     close(fd);
-    free(o->text);
-    free(o->arg);
-    *o = (Order){0};
+    order_free(o);
 }
 
 void session_say(int fd, char what)

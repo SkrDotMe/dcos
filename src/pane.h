@@ -11,6 +11,8 @@ typedef enum { NOTE_NONE, NOTE_BELL, NOTE_READY, NOTE_QUIET, NOTE_ENDED } Note;
 
 typedef struct {
     char name[32];
+    char label[32];  /* what the user calls it, or "" */
+    char *later;     /* to be typed to the shell when it is ready, or NULL */
     char *file;      /* what it was started with, or NULL */
     char *dir;
     bool plain;      /* started without a file */
@@ -42,6 +44,8 @@ typedef struct {
     int cpu;                       /* of one processor, in tenths of a per cent, or -1 */
     bool used_known;
 } Pane;
+
+extern int pane_history; /* lines that are kept of what new ones write */
 
 /* Runs a command of the shell with a file as its last argument, or without one
  * if file is NULL. With args, which end in a NULL, the command is run as it is and they

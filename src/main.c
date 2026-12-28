@@ -41,8 +41,9 @@
 #include "task.h"
 #include "sound.h"
 #include "term.h"
+#include "text.h"
 
-#define VERSION "0.28.0"
+#define VERSION "0.29.0"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -77,8 +78,16 @@ static const char do_usage[] =
     "  beside [COMMAND]     the same at its right side\n"
     "  show TAB             go to a tab by its number or name, or to the files\n"
     "  action NAME          do an action of your own\n"
+    "  send TAB TEXT        type the text and Enter to a program\n"
+    "  keys TAB KEY...      press keys: a letter, enter, esc, up, f5, ctrl-c, alt-x and so on\n"
+    "  read TAB [LINES]     print what is on its screen, or its last lines, or all\n"
+    "  wait TAB             wait until the command of a shell or the program has ended; the\n"
+    "                       exit code is that of it\n"
+    "  name TAB NAME        give a name to a tab\n"
+    "  close TAB            close a tab without asking\n"
     "  list                 print the tabs: number, name, state, folder, and * for the chosen one\n"
-    "  chosen               print the marked files, or else the one under the cursor\n";
+    "  chosen               print the marked files, or else the one under the cursor\n\n"
+    "TAB is the number or the name of a tab, or . for the chosen one.\n";
 
 enum { MAX_PANES = 9, WIDE = 80, MIN_W = 40, MIN_H = 10, UNDOS = 20 };
 
@@ -300,6 +309,31 @@ static void fit_panes(void)
 
 static void ask_git(void);
 
+/* What the user calls a tab, or the program in it. */
+static const char *called(const Pane *p) { return p->label[0] ? p->label : p->name; }
+
+/* The text of a program is being read, searched and copied with a cursor of ours. */
+static struct {
+    Pane *p; /* or NULL */
+    TextSpot at, mark;
+    bool marking;
+    TextKind kind;
+    bool alt;       /* it was on the other screen */
+    int cols, rows;
+    Needle sought;
+    char text[NAME_MAX + 1];
+} reading;
+
+static void stop_reading(void)
+{
+    if (index_of(reading.p) >= 0) {
+        reading.p->view = 0;
+        reading.p->changed = true;
+    }
+    reading.p = NULL;
+    dirty = true;
+}
+
 static void focus(bool program)
 {
     static const Pane *had; /* the program that knows it has the keys */
@@ -320,6 +354,8 @@ static void focus(bool program)
         viewing = false;
     else if (!windowed)
         zoom = false;
+    if (reading.p && now != reading.p)
+        stop_reading();
     fit_panes();
     dirty = true;
 }
@@ -851,9 +887,11 @@ static void open_current(void)
 
 static void list_picks(void);
 static bool names_dropped(const Pane *p);
+static void tell_waiters(const Pane *p, bool closed);
 
 static void drop_pane(int i)
 {
+    tell_waiters(panes[i], true);
     Pane *p = panes[i], *now = pane();
     bool files_next = names_dropped(p);
     if (stacked && (p == slot[0] || p == slot[1])) { /* the other one gets the room */
@@ -996,6 +1034,11 @@ static void look_after_panes(void)
     for (int i = 0; i < npanes; i++) {
         Pane *p = panes[i];
         bool looked = seen(p);
+        if (p->later && p->home) { /* it has shown its prompt */
+            pane_send(p, p->later, strlen(p->later));
+            free(p->later);
+            p->later = NULL;
+        }
         pane_flush(p);
         if (p->file && strcmp(p->file, own_config) == 0 && check_settings())
             unknown_setting();
@@ -1010,7 +1053,7 @@ static void look_after_panes(void)
             p->vt->bell = false;
             term_write("\a", 1);
             if (!looked && p->note != NOTE_BELL)
-                tell(p, NOTE_BELL, "%s rang the bell", p->name);
+                tell(p, NOTE_BELL, "%s rang the bell", called(p));
         }
         bool look = p->look_at && now_ms() >= p->look_at;
         bool keys = p->job && p->takes_keys, ended = pane_job_ended(p);
@@ -1029,22 +1072,22 @@ static void look_after_panes(void)
             else if (p->job_took < 1000 || (looked && keys))
                 p->job_took = 0;
             else if (!looked && p->job_status > 0)
-                tell(p, NOTE_READY, "%s failed in %s with code %d, after %s", p->job_name, p->name, p->job_status, took);
+                tell(p, NOTE_READY, "%s failed in %s with code %d, after %s", p->job_name, called(p), p->job_status, took);
             else if (!looked)
-                tell(p, NOTE_READY, "%s is ready in %s, after %s", p->job_name, p->name, took);
+                tell(p, NOTE_READY, "%s is ready in %s, after %s", p->job_name, called(p), took);
         }
         if (!looked && quiet_at(p) && now_ms() >= quiet_at(p)) {
             p->writing_since = 0;
-            tell(p, NOTE_QUIET, "%s is quiet", p->job ? p->job_name : p->name);
+            tell(p, NOTE_QUIET, "%s is quiet", p->job ? p->job_name : called(p));
         }
         if (p->told || !pane_ended(p))
             continue;
         bool well = WIFEXITED(p->status) && WEXITSTATUS(p->status) == 0;
         char how[100];
         if (WIFSIGNALED(p->status))
-            snprintf(how, sizeof how, "%s was ended by signal %d", p->name, WTERMSIG(p->status));
+            snprintf(how, sizeof how, "%s was ended by signal %d", called(p), WTERMSIG(p->status));
         else
-            snprintf(how, sizeof how, "%s ended with code %d", p->name, WEXITSTATUS(p->status));
+            snprintf(how, sizeof how, "%s ended with code %d", called(p), WEXITSTATUS(p->status));
         if (naming_in(p)) {
             names_edited(well);
             drop_pane(i--);
@@ -1680,7 +1723,7 @@ static int draw_name(int x, int y, int w, const Pane *p, Style st, int bg, bool 
     bool busy_shell = p->job && p->takes_keys && !p->told; /* shell: top */
     snprintf(number, sizeof number, " %d ", index_of(p) + 1);
     if (!tight)
-        snprintf(name, sizeof name, "%s%s%s", p->name, busy_shell ? ": " : "", busy_shell ? p->job_name : "");
+        snprintf(name, sizeof name, "%s%s%s", called(p), busy_shell ? ": " : "", busy_shell ? p->job_name : "");
     const char *icon = icons_on() ? pane_icon(p, &hue) : "";
     int at = (int)strlen(number), begin = at + (*icon ? tight ? 1 : 2 : 0); /* of the icon and the name */
     int n = begin + scr_width(name), k = scr_width(state), all = n + k + (crossed ? 3 : 1);
@@ -1694,7 +1737,7 @@ static int draw_name(int x, int y, int w, const Pane *p, Style st, int bg, bool 
     if (shiny && shines(p)) {
         bool own = dc_named(p->name);
         int from = own || tight ? at : n - scr_width(p->job_name);
-        int to = own && busy_shell && !tight ? begin + scr_width(p->name) : n;
+        int to = own && busy_shell && !tight ? begin + scr_width(called(p)) : n;
         scr_shine(x + from, y, imin(to, w) - from, bg == DK_SEL_BG, gleam_place(to - from));
     }
     /* The colors of states have not been chosen for the selected row. */
@@ -1899,6 +1942,9 @@ static bool step_block(int by)
     return p->block != 0;
 }
 
+static void copy(char *s, size_t n, int lines);
+static void ask(const char *label, const char *text, void (*done)(const char *), void (*changed)(void));
+
 /* What the chosen command wrote, or else the last one, to the clipboard. */
 static void copy_block(void)
 {
@@ -1932,15 +1978,263 @@ static void copy_block(void)
             count++;
         }
     }
-    if (n > CLIPBOARD_MAX) {
-        complain("That is too long for the clipboard: %d lines", count);
-    } else if (count) {
-        term_set_clipboard(s, n);
-        say("Copied %d line%s", count, count == 1 ? "" : "s");
+    if (count) {
+        copy(s, n, count);
     } else {
         say("The command wrote nothing");
+        free(s);
     }
+}
+
+/* ---- reading what has been written -------------------------------------- */
+
+static char *copied; /* the last thing that was copied in dcos */
+static size_t ncopied;
+
+/* Takes the text. */
+static void copy(char *s, size_t n, int lines)
+{
+    free(copied);
+    copied = s;
+    ncopied = n;
+    if (n > CLIPBOARD_MAX) {
+        complain("That is too long for the clipboard: %d lines. %s P pastes it in dcos", lines, prefix_name);
+        return;
+    }
+    term_set_clipboard(s, n);
+    say("Copied %d line%s", lines, lines == 1 ? "" : "s");
+}
+
+/* The text may have changed: keeps the spots in it. */
+static bool settle_reading(void)
+{
+    const Vt *v = reading.p->vt;
+    if (v->on_alt != reading.alt) {
+        stop_reading();
+        return false;
+    }
+    if (v->cols != reading.cols || v->rows != reading.rows)
+        reading.marking = false;
+    reading.cols = v->cols;
+    reading.rows = v->rows;
+    for (int i = 0; i < 2; i++) {
+        TextSpot *s = i ? &reading.mark : &reading.at;
+        int64_t first = text_first(v), last = text_last(v);
+        s->y = s->y < first ? first : s->y > last ? last : s->y;
+        s->x = iclamp(s->x, 0, v->cols - 1);
+    }
+    return true;
+}
+
+static void start_reading(Pane *p)
+{
+    const Vt *v = p->vt;
+    reading.p = p;
+    reading.alt = v->on_alt;
+    reading.cols = v->cols;
+    reading.rows = v->rows;
+    reading.marking = false;
+    reading.kind = TEXT_RUN;
+    reading.sought.n = 0;
+    reading.at = (TextSpot){(int64_t)v->pushed + imin(v->y, v->rows - 1 - p->view), p->view ? 0 : v->x};
+    if (p->view)
+        reading.at.y = (int64_t)v->pushed + v->rows - 1 - p->view;
+    p->block = 0;
+    p->seen = v->pushed;
+    p->changed = true;
+    prefixed = false;
+    message[0] = 0;
+}
+
+/* The program that has the keys, or gets them now. */
+static Pane *to_be_read(void)
+{
+    if (!npanes) {
+        complain("Start a program first");
+        return NULL;
+    }
+    if (viewing || !in_program)
+        show_pane(cur);
+    return pane();
+}
+
+static void read_text(void)
+{
+    Pane *p = to_be_read();
+    if (p && reading.p != p)
+        start_reading(p);
+}
+
+/* Scrolls so that the cursor is seen. After a search it is not at the very edge. */
+static void see_reading(bool far)
+{
+    Pane *p = reading.p;
+    int y = (int)(reading.at.y - (int64_t)p->vt->pushed) + p->view, rows_seen = p->vt->rows, edge = far ? rows_seen / 3 : 0;
+    if (y < 0)
+        p->view += edge - y;
+    else if (y >= rows_seen)
+        p->view -= y - rows_seen + 1 + edge;
+    p->view = iclamp(p->view, 0, vt_history(p->vt));
+    p->changed = true;
+}
+
+static void find_next(int by)
+{
+    if (!reading.sought.n) {
+        complain("Look for something first, with /");
+        return;
+    }
+    if (text_find(reading.p->vt, &reading.sought, &reading.at, by))
+        see_reading(true);
+    else
+        complain("There is no %s %s", by < 0 ? "earlier" : "later", reading.text);
+}
+
+static void sought_text(const char *text)
+{
+    Pane *p = text[0] ? to_be_read() : NULL;
+    if (!p)
+        return;
+    bool fresh = reading.p != p;
+    if (fresh) {
+        start_reading(p);
+        reading.at = p->view ? reading.at : (TextSpot){text_last(p->vt), p->vt->cols}; /* the last one is found first */
+    }
+    snprintf(reading.text, sizeof reading.text, "%s", text);
+    needle_set(&reading.sought, text);
+    find_next(-1);
+    if (fresh && message[0])
+        stop_reading();
+}
+
+static void ask_text(void)
+{
+    if (to_be_read())
+        ask("Find what was written:", "", sought_text, NULL);
+}
+
+static void copy_reading(void)
+{
+    size_t n;
+    int lines;
+    char *s = text_copy(reading.p->vt, reading.mark, reading.at, reading.kind, &n, &lines);
+    stop_reading();
+    if (n) {
+        copy(s, n, lines);
+    } else {
+        free(s);
+        say("There was nothing to copy");
+    }
+}
+
+/* What was copied in dcos the last time, to a program. The clipboard is only in the
+ * terminal, and not every terminal lets programs use it. */
+static void paste_copied(void)
+{
+    Pane *p = ncopied ? to_be_read() : NULL;
+    size_t n = ncopied, all;
+    if (!ncopied)
+        complain("Nothing has been copied in dcos");
+    if (!p || p->told)
+        return;
+    while (n && copied[n - 1] == '\n') /* it does not run by itself */
+        n--;
+    char *s = vt_paste(p->vt, copied, n, &all);
+    p->view = 0;
+    pane_send(p, s, all);
     free(s);
+}
+
+static void reading_key(const Event *ev)
+{
+    if (!settle_reading())
+        return;
+    Pane *p = reading.p;
+    const Vt *v = p->vt;
+    TextSpot *at = &reading.at;
+    int page = imax(v->rows - 1, 1);
+    message[0] = 0;
+    if (ev->mods & MOD_CTRL && ev->key != 'c')
+        return;
+    switch (ev->key) {
+    case K_LEFT: case 'h':
+        at->x--;
+        if (at->x > 0 && at->x < text_line(v, at->y)->n && text_line(v, at->y)->c[at->x].attr & VA_RIGHT)
+            at->x--;
+        break;
+    case K_RIGHT: case 'l':
+        at->x++;
+        if (at->x < text_line(v, at->y)->n && text_line(v, at->y)->c[at->x].attr & VA_RIGHT)
+            at->x++;
+        break;
+    case K_UP: case 'k': at->y--; break;
+    case K_DOWN: case 'j': at->y++; break;
+    case K_PGUP: at->y -= page; p->view += page; break;
+    case K_PGDN: at->y += page; p->view -= page; break;
+    case K_HOME: case '0': at->x = 0; break;
+    case K_END: case '$': {
+        const VLine *l = text_line(v, at->y);
+        at->x = l->n - 1;
+        while (at->x > 0 && l->c[at->x].ch <= ' ' && !(l->c[at->x].attr & VA_RIGHT))
+            at->x--;
+        break;
+    }
+    case 'g': *at = (TextSpot){text_first(v), 0}; break;
+    case 'G': *at = (TextSpot){(int64_t)v->pushed + v->y, 0}; break;
+    case 'w': text_word(v, at, 1); break;
+    case 'b': text_word(v, at, -1); break;
+    case ' ': case 'v': case 'V': case 'r': {
+        TextKind kind = ev->key == 'V' ? TEXT_LINES : ev->key == 'r' ? TEXT_BLOCK : TEXT_RUN;
+        if (!reading.marking)
+            reading.mark = *at;
+        reading.marking = !reading.marking || kind != reading.kind;
+        reading.kind = kind;
+        break;
+    }
+    case 'y': case K_ENTER:
+        if (!reading.marking) { /* the line of the cursor */
+            reading.mark = *at;
+            reading.kind = TEXT_LINES;
+        }
+        copy_reading();
+        return;
+    case '/': case '?': ask_text(); return;
+    case 'n': find_next(-1); return;
+    case 'N': find_next(1); return;
+    case K_ESC:
+        if (reading.marking) {
+            reading.marking = false;
+            break;
+        }
+        stop_reading();
+        return;
+    case 'q': case 'c': stop_reading(); return;
+    default: return;
+    }
+    if (settle_reading())
+        see_reading(false);
+}
+
+static void draw_reading(const Pane *p, Area a)
+{
+    if (reading.p != p || !settle_reading())
+        return;
+    const Vt *v = p->vt;
+    int64_t top = (int64_t)v->pushed - p->view;
+    int from, to;
+    bool *hit = xcalloc((size_t)a.w + 1, sizeof *hit);
+    for (int y = 0; y < imin(a.h, v->rows); y++) {
+        text_hits(v, &reading.sought, top + y, hit, a.w);
+        for (int x = 0; x < a.w; x++)
+            if (hit[x])
+                scr_mark(a.x + x, a.y + y, 1, false);
+        if (reading.marking && text_part(v, reading.mark, reading.at, reading.kind, top + y, &from, &to))
+            scr_mark(a.x + from, a.y + y, imin(to + 1, a.w) - from, true);
+    }
+    free(hit);
+    int y = (int)(reading.at.y - top);
+    if (mode == M_MAIN && y >= 0 && y < a.h)
+        scr_cursor(a.x + imin(reading.at.x, a.w - 1), a.y + y, true);
 }
 
 static int name_cross[2]; /* where the ones on the names of two programs begin */
@@ -1949,7 +2243,7 @@ static void draw_program(Pane *p)
 {
     Area a = area(p);
     Vt *v = p->vt;
-    if (p->view && v->pushed != p->seen) /* stay at the same text */
+    if ((p->view || reading.p == p) && v->pushed != p->seen) /* stay at the same text */
         p->view += (int)(v->pushed - p->seen);
     p->view = iclamp(p->view, 0, vt_history(v));
     p->seen = v->pushed;
@@ -1976,7 +2270,8 @@ static void draw_program(Pane *p)
     if (dimmed && !(p == pane() && in_program))
         scr_dim(a.x, a.y, a.w, a.h);
     p->changed = false;
-    if (p == pane() && in_program && mode == M_MAIN && !p->view && v->show_cursor && !p->told)
+    draw_reading(p, a);
+    if (reading.p != p && p == pane() && in_program && mode == M_MAIN && !p->view && v->show_cursor && !p->told)
         scr_cursor(a.x + imin(v->x, a.w - 1), a.y + imin(v->y, a.h - 1), true);
 }
 
@@ -2234,6 +2529,10 @@ static const Hint help[] = {
     {"PgUp PgDn", "read what has scrolled away in a shell"},
     {"[ ]", "choose an earlier or a later command of the shell"},
     {"y", "copy what the chosen command wrote, or else the last one"},
+    {"/", "find in what the program has written"},
+    {"c", "choose text to copy: Space marks, y copies"},
+    {"P", "paste what was copied last in dcos"},
+    {"r", "give a name to the tab"},
     {"d", "detach: leave everything running; dcos comes back"},
     {"x  t  q", "close the program, theme, quit"},
 };
@@ -2330,6 +2629,10 @@ static const struct {
     {"Two programs side by side, or one", "v", IN_PROGRAM, 'v', I_SPLIT},
     {"Earlier command of the shell", "[", IN_PROGRAM, '[', I_HISTORY},
     {"Copy what the command wrote", "y", IN_PROGRAM, 'y', I_COPY},
+    {"Find in what the program has written", "/", IN_PROGRAM, '/', I_SEARCH},
+    {"Choose text to copy", "c", IN_PROGRAM, 'c', I_CHECK},
+    {"Paste what was copied last in dcos", "P", IN_PROGRAM, 'P', I_PASTE},
+    {"Name the tab", "r", IN_PROGRAM, 'r', I_EDIT},
     {"Close the program", "x", IN_PROGRAM, 'x', I_CLOSE},
 };
 
@@ -2615,7 +2918,7 @@ static void marked_text(char *out, size_t size, int marked)
 static void draw_status(void)
 {
     static const Hint after[] = {{"f", "files"}, {"i", "panel"}, {"w", "all"}, {"z", "zoom"}, {"a", "programs"}, {":", "find"}, {"1-9", "choose"},
-                                 {"s", "split"}, {"x", "close"}, {"d", "detach"}, {"?", "help"}, {"q", "quit"}, {"o", "other"}, {"<>+-", "borders"},
+                                 {"s", "split"}, {"x", "close"}, {"d", "detach"}, {"?", "help"}, {"q", "quit"}, {"o", "other"}, {"/", "text"}, {"c", "copy"}, {"r", "name"}, {"<>+-", "borders"},
                                  {"Esc", "back"}};
     char t[300];
     int y = H - 1;
@@ -2651,6 +2954,14 @@ static void draw_status(void)
     }
     if (prefixed) {
         draw_hints(1, y, width - 2, after, LEN(after));
+        return;
+    }
+    if (reading.p && !message[0]) {
+        if (reading.marking)
+            draw_hints(1, y, width - 2, (Hint[]){{"y", "copy"}, {"arrows w b", "move"}, {"V", "whole lines"}, {"r", "block"}, {"Esc", "unmark"}}, 5);
+        else
+            draw_hints(1, y, width - 2, (Hint[]){{"Space", "mark"}, {"/", "find"}, {"n N", "earlier, later"}, {"y", "copy the line"},
+                                                 {"arrows w b g G", "move"}, {"Esc", "back"}}, 6);
         return;
     }
     if (song_on_panel() && mode != M_GLANCE)
@@ -2700,6 +3011,7 @@ static const struct { const char *key, *text; int press; bool program; const cha
     {"< >", "width", 0, true, I_WIDTH}, {"+ -", "line between the two", 0, true, I_MOVE}, {"PgUp", "read back", K_PGUP, true, I_UP},
     {"a", "start a program", 'a', false, I_START}, {"$", "shell", '$', false, I_SHELL}, {":", "find anything", ':', false, I_SEARCH},
     {"[ ]", "commands of a shell", '[', true, I_HISTORY}, {"y", "copy its output", 'y', true, I_COPY},
+    {"/", "find in its text", '/', true, I_SEARCH}, {"c", "choose text to copy", 'c', true, I_CHECK}, {"P", "paste the copy", 'P', true, I_PASTE}, {"r", "name the tab", 'r', true, I_EDIT},
     {"x", "close", 'x', true, I_CLOSE}, {"d", "detach", 'd', false, I_DETACH}, {"t", "theme", 't', false, I_THEME}, {",", "settings", ',', false, I_SETTINGS}, {"?", "help", '?', false, I_ASK},
     {"q", "quit", 'q', false, I_ENDED},
 };
@@ -2832,7 +3144,7 @@ static void draw_listed(int i, int x, int y, int w)
     int room = end;
     end -= imin(scr_width(state), w / 2);
     scr_text(end, y, room - end, scr_style(role, bg, 0), state);
-    at += scr_text(at, y, end - at, st, p->name) + 1;
+    at += scr_text(at, y, end - at, st, called(p)) + 1;
     /* The tab tells the name alone. */
     const char *what = keys || working(p) ? p->job_name : p->file ? path_base(p->file) : "";
     if (!*what && strcmp(p->name, "shell") == 0) {
@@ -2976,7 +3288,11 @@ static const char *pick_name(const Pick *p, char *buf, size_t size)
 {
     const App *a;
     switch (p->kind) {
-    case P_TAB: return panes[p->ref]->name;
+    case P_TAB:
+        if (!panes[p->ref]->label[0])
+            return panes[p->ref]->name;
+        snprintf(buf, size, "%s  %s", panes[p->ref]->label, panes[p->ref]->name);
+        return buf;
     case P_ACTION: return actions[p->ref].name;
     case P_OWN: return own_actions[p->ref].name;
     case P_FILE: return found[p->ref];
@@ -3500,7 +3816,7 @@ static void quit(void)
     for (int i = 0; i < npanes; i++)
         if (!panes[i]->told) {
             size_t k = strlen(names);
-            snprintf(names + k, sizeof names - k, "%s%s", k ? ", " : "", panes[i]->name);
+            snprintf(names + k, sizeof names - k, "%s%s", k ? ", " : "", called(panes[i]));
             n++;
         }
     if (job_running())
@@ -3534,7 +3850,7 @@ static void ask_close_of(int i)
         return;
     }
     closing = panes[i];
-    confirm(close_asked, "Close %s? What is not saved may be lost", closing->name);
+    confirm(close_asked, "Close %s? What is not saved may be lost", called(closing));
 }
 
 static void ask_close(void)
@@ -3543,6 +3859,45 @@ static void ask_close(void)
         complain("The preview is always there. Choose a program first");
     else
         ask_close_of(cur);
+}
+
+static void set_label(Pane *p, const char *s)
+{
+    size_t n = 0;
+    while (*s == ' ')
+        s++;
+    for (; s[n] && n < sizeof p->label - 1; n++)
+        p->label[n] = (unsigned char)s[n] < ' ' || s[n] == 0x7f ? ' ' : s[n];
+    while (s[n] && n && ((unsigned char)s[n] & 0xc0) == 0x80) /* not a part of a letter */
+        n--;
+    while (n && p->label[n - 1] == ' ')
+        n--;
+    p->label[n] = 0;
+    dirty = true;
+}
+
+static bool good_label(const char *s)
+{
+    return strcmp(s, ".") && strcmp(s, "files") && !(s[0] >= '0' && s[0] <= '9' && !s[1]);
+}
+
+static const Pane *labelled;
+
+static void label_done(const char *text)
+{
+    int i = index_of(labelled);
+    if (i >= 0 && good_label(text))
+        set_label(panes[i], text);
+    else if (i >= 0)
+        complain("A tab cannot be called %s", text);
+}
+
+static void ask_label(void)
+{
+    if (!npanes)
+        return;
+    labelled = pane();
+    ask("Name of the tab:", pane()->label, label_done, NULL);
 }
 
 static void toggle_zoom(void)
@@ -3809,11 +4164,17 @@ static void prefix_command(const Event *ev)
             send_key(ev);
         return;
     }
+    if (reading.p && ev->key != '/' && ev->key != 'c' && ev->key != K_ESC)
+        stop_reading();
     if (ev->key >= '1' && ev->key <= '9') {
         show_pane(ev->key - '1');
         return;
     }
     switch (ev->key) {
+    case '/': ask_text(); break;
+    case 'c': read_text(); break;
+    case 'P': paste_copied(); break;
+    case 'r': ask_label(); break;
     case K_TAB: focus(!in_program); break;
     case 'f': focus(windowed && !in_program); break;
     case 'i': next_panel(); break;
@@ -4639,7 +5000,7 @@ static void save_layout(void)
         snprintf(dir, sizeof dir, "%s", p->dir);
         if (strcmp(p->name, "shell") == 0)
             pane_dir(p, dir, sizeof dir);
-        l.program[l.n++] = (LayoutProgram){xstrdup(p->name), p->file ? xstrdup(p->file) : NULL, xstrdup(dir)};
+        l.program[l.n++] = (LayoutProgram){xstrdup(p->name), p->file ? xstrdup(p->file) : NULL, xstrdup(dir), p->label[0] ? xstrdup(p->label) : NULL};
     }
     if (l.above < 0) { /* it was not a program of the list */
         l.above = imax(l.below, 0);
@@ -4727,6 +5088,8 @@ static void open_layout(const char *name)
         got[i] = running_one(p, got, i);
         if (!got[i] && command && run_in(p->name, command, p->file, p->dir))
             got[i] = pane();
+        if (got[i] && p->label && good_label(p->label))
+            set_label(got[i], p->label);
         missing += !got[i];
     }
     Pane *a = l.n ? got[l.above] : NULL, *b = l.n && l.below >= 0 ? got[l.below] : NULL;
@@ -5039,6 +5402,8 @@ static void take_key(const Event *ev)
         prefixed = true;
         hint_at = now_ms() + 500;
         message[0] = 0;
+    } else if (reading.p) {
+        reading_key(ev);
     } else if (in_program) {
         if (now_ms() >= notice_until)
             message[0] = 0;
@@ -5242,6 +5607,8 @@ static void mouse(const Event *ev)
 {
     static enum { NOT, SIDE, MIDDLE, PANEL } dragging;
     static const Pane *held; /* a button was pressed on it */
+    static const Pane *pressed; /* the same, if the mouse chooses text there */
+    static TextSpot press;
     if (saver) {
         if (ev->act == MA_DOWN)
             end_dcsaver(saver);
@@ -5423,6 +5790,29 @@ static void mouse(const Event *ev)
                      iclamp(ev->y - a.y, 0, a.h - 1), b);
     if (n) {
         pane_send(p, b, (size_t)n);
+    } else if (ev->btn == 1 && ev->act == MA_DOWN) {
+        pressed = p;
+        press = (TextSpot){(int64_t)p->vt->pushed - p->view + iclamp(ev->y - a.y, 0, a.h - 1), iclamp(ev->x - a.x, 0, a.w - 1)};
+        if (reading.p == p) {
+            reading.at = press;
+            reading.marking = false;
+        }
+    } else if (ev->act == MA_MOVE && ev->btn && pressed == p && p == pane() && in_program) {
+        TextSpot to = {(int64_t)p->vt->pushed - p->view + iclamp(ev->y - a.y, 0, a.h - 1), iclamp(ev->x - a.x, 0, a.w - 1)};
+        if (reading.p != p && to.y == press.y && to.x == press.x)
+            return;
+        if (reading.p != p)
+            start_reading(p);
+        p->view = iclamp(p->view + (ev->y < a.y) - (ev->y >= a.y + a.h), 0, vt_history(p->vt)); /* it goes on beyond the edge */
+        reading.mark = press;
+        reading.at = to;
+        reading.marking = true;
+        reading.kind = ev->mods & MOD_ALT ? TEXT_BLOCK : TEXT_RUN;
+        p->changed = true;
+    } else if (ev->act == MA_UP && pressed == p) {
+        pressed = NULL;
+        if (reading.p == p && reading.marking && settle_reading())
+            copy_reading();
     } else if (ev->act == MA_WHEEL && p->vt->on_alt && p->vt->mouse == VM_NONE) {
         n = vt_key(p->vt, ev->wheel < 0 ? K_UP : K_DOWN, 0, b); /* as terminals do for pagers */
         for (int i = 0; i < 3; i++)
@@ -5444,6 +5834,8 @@ static void pasted(const Event *ev)
         if (prompt.changed)
             prompt.changed();
     } else if (mode == M_MAIN && in_program && !pane()->told) {
+        if (reading.p)
+            stop_reading();
         size_t n;
         char *s = vt_paste(pane()->vt, ev->text, ev->len, &n);
         pane_send(pane(), s, n);
@@ -5584,18 +5976,207 @@ static void order_split(const char *cwd, char **arg, int n, bool side)
     focus(true);
 }
 
+/* A tab by its number or name, or . for the chosen one; or -1. */
+static int tab_named(const char *what)
+{
+    if (strcmp(what, ".") == 0)
+        return npanes ? cur : -1;
+    if (what[0] >= '1' && what[0] <= '9' && !what[1])
+        return what[0] - '1' < npanes ? what[0] - '1' : -1;
+    for (int i = 0; i < npanes; i++)
+        if (panes[i]->label[0] && strcmp(panes[i]->label, what) == 0)
+            return i;
+    for (int i = 0; i < npanes; i++)
+        if (strcmp(panes[i]->name, what) == 0)
+            return i;
+    return -1;
+}
+
+static bool is_shell(const Pane *p) { return strcmp(p->name, "shell") == 0 && !p->once; }
+
+static char order_send(FILE *f, Pane *p, char **arg, int n)
+{
+    size_t size = 2;
+    for (int i = 0; i < n; i++)
+        size += strlen(arg[i]) + 1;
+    char *s = xcalloc(size, 1), *to = s;
+    for (int i = 0; i < n; i++) {
+        to = stpcpy(to, i ? " " : "");
+        to = stpcpy(to, arg[i]);
+    }
+    for (char *c = s; *c; c++)
+        if (*c == '\n')
+            *c = '\r';
+    strcpy(to, "\r");
+    if (is_shell(p) && !p->home) { /* before its prompt it could not be told from what it runs */
+        if (p->later) {
+            fprintf(f, "%s is just starting", called(p));
+            free(s);
+            return ORDER_FAILED;
+        }
+        p->later = s;
+        return ORDER_DONE;
+    }
+    p->view = 0;
+    pane_send(p, s, strlen(s));
+    free(s);
+    return ORDER_DONE;
+}
+
+/* A key by its name, such as ctrl-c, f5 or x. */
+static bool key_named(const char *s, int *k, int *mods)
+{
+    static const struct { const char *name; int key; } names[] = {
+        {"enter", K_ENTER}, {"tab", K_TAB}, {"backspace", K_BACKSPACE}, {"esc", K_ESC}, {"escape", K_ESC}, {"space", ' '}, {"up", K_UP},
+        {"down", K_DOWN}, {"left", K_LEFT}, {"right", K_RIGHT}, {"home", K_HOME}, {"end", K_END}, {"pgup", K_PGUP}, {"pgdn", K_PGDN}, {"del", K_DEL},
+    };
+    *mods = 0;
+    for (;; s = strchr(s, '-') + 1)
+        if (strncasecmp(s, "ctrl-", 5) == 0)
+            *mods |= MOD_CTRL;
+        else if (strncasecmp(s, "alt-", 4) == 0)
+            *mods |= MOD_ALT;
+        else if (strncasecmp(s, "shift-", 6) == 0)
+            *mods |= MOD_SHIFT;
+        else
+            break;
+    uint32_t c;
+    size_t n = strlen(s);
+    if (n && (size_t)utf8_decode(s, n, &c) == n && c >= ' ') {
+        *k = (int)c;
+        if (*mods & MOD_CTRL && c >= 'A' && c <= 'Z')
+            *k += 32;
+        return true;
+    }
+    for (int i = 0; i < LEN(names); i++)
+        if (strcasecmp(names[i].name, s) == 0) {
+            *k = names[i].key;
+            return true;
+        }
+    int f = (*s | 32) == 'f' && s[1] && !s[1 + strspn(s + 1, "0123456789")] ? atoi(s + 1) : 0;
+    *k = K_F1 + f - 1;
+    return f >= 1 && f <= 12;
+}
+
+static char order_keys(FILE *f, Pane *p, char **arg, int n)
+{
+    int k, mods;
+    char b[32];
+    for (int i = 0; i < n; i++)
+        if (!key_named(arg[i], &k, &mods)) {
+            fprintf(f, "there is no key %s", arg[i]);
+            return ORDER_WRONG;
+        }
+    p->view = 0;
+    for (int i = 0; i < n; i++) {
+        key_named(arg[i], &k, &mods);
+        pane_send(p, b, (size_t)vt_key(p->vt, k, mods, b));
+    }
+    return ORDER_DONE;
+}
+
+static char order_read(FILE *f, const Pane *p, const char *lines)
+{
+    const Vt *v = p->vt;
+    int64_t last = text_last(v), first = (int64_t)v->pushed;
+    /* The empty end of the screen is not what the program has written. */
+    for (; last > text_first(v); last--) {
+        const VLine *l = text_line(v, last);
+        int i = 0;
+        while (i < l->n && l->c[i].ch <= ' ')
+            i++;
+        if (i < l->n)
+            break;
+    }
+    if (lines && strcmp(lines, "all") == 0) {
+        first = text_first(v);
+    } else if (lines) {
+        long n = strtol(lines, NULL, 10);
+        if (!*lines || lines[strspn(lines, "0123456789")] || n < 1) {
+            fputs("read wants a number of lines, or all", f);
+            return ORDER_WRONG;
+        }
+        first = n > last - text_first(v) ? text_first(v) : last - n + 1;
+    }
+    size_t n;
+    int count;
+    char *s = text_copy(v, (TextSpot){first, 0}, (TextSpot){imax((int)(last - first), 0) + first, v->cols - 1}, TEXT_LINES, &n, &count);
+    fwrite(s, 1, n, f);
+    free(s);
+    return ORDER_DONE;
+}
+
+static int ended_code(const Pane *p) { return WIFSIGNALED(p->status) ? 128 + WTERMSIG(p->status) : WEXITSTATUS(p->status); }
+
+/* Has the program ended, or the command of a shell? */
+static bool is_over(const Pane *p, int *code)
+{
+    if (!p->pid) {
+        *code = ended_code(p);
+        return true;
+    }
+    const VCommand *c = vt_command(p->vt, p->vt->prompts);
+    if (!is_shell(p) || p->later || p->entered || p->job || !pane_idle(p) || (c && c->state == VT_RUNS))
+        return false;
+    *code = p->tells || p->vt->prompt_told ? imax(p->vt->prompt_status, 0) : 0;
+    return true;
+}
+
+static struct { int fd; const Pane *p; } waiters[16]; /* those who wait; p NULL: not in use */
+
+static void waiter_gone(void *ctx)
+{
+    int i = (int)(intptr_t)ctx;
+    char b[16];
+    ssize_t n = recv(waiters[i].fd, b, sizeof b, MSG_DONTWAIT);
+    if (n > 0 || (n < 0 && (errno == EAGAIN || errno == EINTR)))
+        return;
+    term_unwatch(waiters[i].fd);
+    close(waiters[i].fd);
+    waiters[i].p = NULL;
+}
+
+/* p: only those who wait for it, or NULL for all. */
+static void tell_waiters(const Pane *p, bool closed)
+{
+    for (int i = 0; i < LEN(waiters); i++) {
+        int code = 0;
+        const Pane *q = waiters[i].p;
+        if (!q || (p && q != p))
+            continue;
+        bool over = closed ? !q->pid : is_over(q, &code);
+        if (!over && !closed)
+            continue;
+        if (closed && over)
+            code = ended_code(q);
+        char t[16];
+        snprintf(t, sizeof t, "%d", code);
+        term_unwatch(waiters[i].fd);
+        order_answer(waiters[i].fd, &(Order){0}, over ? ORDER_CODE : ORDER_FAILED, over ? t : "the tab was closed");
+        waiters[i].p = NULL;
+    }
+}
+
+/* The answer comes later. */
+static bool order_wait(int fd, const Pane *p)
+{
+    for (int i = 0; i < LEN(waiters); i++)
+        if (!waiters[i].p) {
+            if (!term_watch(fd, waiter_gone, (void *)(intptr_t)i))
+                return false;
+            waiters[i].fd = fd;
+            waiters[i].p = p;
+            return true;
+        }
+    return false;
+}
+
 static void order_show(const char *what)
 {
-    int i = strlen(what) == 1 && what[0] >= '1' && what[0] <= '9' ? what[0] - '1' : 0;
-    if (strcmp(what, "files") == 0) {
+    if (strcmp(what, "files") == 0)
         focus(false);
-        return;
-    }
-    if (!i && strcmp(what, "1") != 0)
-        while (i < npanes && strcmp(panes[i]->name, what) != 0)
-            i++;
-    if (i < npanes)
-        show_pane(i);
+    else if (tab_named(what) >= 0)
+        show_pane(tab_named(what));
     else
         complain("There is no tab %s", what);
 }
@@ -5609,7 +6190,7 @@ static void order_list(FILE *f)
         for (char *s = dir; *s; s++)
             if ((unsigned char)*s < ' ' || *s == 0x7f)
                 *s = '?';
-        fprintf(f, "%d\t%s\t%s\t%s\t%s\n", i + 1, p->name,
+        fprintf(f, "%d\t%s\t%s\t%s\t%s\n", i + 1, called(p),
                 p->told ? "ended" : strcmp(p->name, "shell") == 0 && pane_idle(p) ? "idle" : "busy", dir,
                 in_program && p == pane() ? "*" : "");
     }
@@ -5617,12 +6198,13 @@ static void order_list(FILE *f)
 
 /* Does an order. What it prints goes to f, and what goes wrong to the message, as when the
  * user does it. */
-static char obey(FILE *f, const Order *o)
+static char obey(int fd, FILE *f, const Order *o)
 {
-    enum { SAY, WARN, OPEN, RUN, SPLIT, BESIDE, SHOW, ACTION, LIST, CHOSEN };
+    enum { SAY, WARN, OPEN, RUN, SPLIT, BESIDE, SHOW, ACTION, LIST, CHOSEN, SEND, KEYS, READ, WAIT, NAME, CLOSE };
     static const struct { const char *name; int least, most; } orders[] = {
         {"say", 1, 9999}, {"warn", 1, 9999}, {"open", 1, 1}, {"run", 1, 9999}, {"split", 0, 9999}, {"beside", 0, 9999},
-        {"show", 1, 1}, {"action", 1, 1}, {"list", 0, 0}, {"chosen", 0, 0},
+        {"show", 1, 1}, {"action", 1, 1}, {"list", 0, 0}, {"chosen", 0, 0}, {"send", 2, 9999}, {"keys", 2, 9999},
+        {"read", 1, 2}, {"wait", 1, 1}, {"name", 2, 2}, {"close", 1, 1},
     };
     const char *cwd = o->arg[0], *name = o->n > 1 ? o->arg[1] : "";
     char **arg = o->arg + 2;
@@ -5655,8 +6237,38 @@ static char obey(FILE *f, const Order *o)
         notice(what == WARN, "%s", t);
         return ORDER_DONE;
     }
-    if (mode != M_MAIN || !W) { /* it would be done under what the user is answering to */
-        fprintf(f, W ? "a question or a list is open in dcos" : "the session is just starting");
+    Pane *p = NULL;
+    if (what >= SEND) {
+        int i = tab_named(arg[0]);
+        if (i < 0) {
+            fprintf(f, "there is no tab %s", arg[0]);
+            return ORDER_FAILED;
+        }
+        p = panes[i];
+        if ((what == SEND || what == KEYS) && !p->pid) {
+            fprintf(f, "%s has ended", called(p));
+            return ORDER_FAILED;
+        }
+    }
+    switch (what) {
+    case SEND: return order_send(f, p, arg + 1, n - 1);
+    case KEYS: return order_keys(f, p, arg + 1, n - 1);
+    case READ: return order_read(f, p, n > 1 ? arg[1] : NULL);
+    case WAIT:
+        if (order_wait(fd, p))
+            return 0;
+        fputs("too many are waiting already", f);
+        return ORDER_FAILED;
+    case NAME:
+        if (!good_label(arg[1])) {
+            fprintf(f, "a tab cannot be called %s", arg[1]);
+            return ORDER_WRONG;
+        }
+        set_label(p, arg[1]);
+        return ORDER_DONE;
+    }
+    if (mode != M_MAIN || reading.p || !W) { /* it would be done under what the user is answering to */
+        fprintf(f, W ? reading.p ? "text is being chosen in dcos" : "a question or a list is open in dcos" : "the session is just starting");
         return ORDER_FAILED;
     }
     char was[sizeof message];
@@ -5669,6 +6281,7 @@ static char obey(FILE *f, const Order *o)
     case RUN: order_run(cwd, arg, n); break;
     case SPLIT: case BESIDE: order_split(cwd, arg, n, what == BESIDE); break;
     case SHOW: order_show(arg[0]); break;
+    case CLOSE: drop_pane(index_of(p)); break;
     case ACTION:
         if (!load_own())
             break;
@@ -5695,8 +6308,13 @@ static void take_order(int fd, Order *o)
         order_answer(fd, o, ORDER_FAILED, strerror(errno));
         return;
     }
-    char how = obey(f, o);
+    char how = obey(fd, f, o);
     fclose(f);
+    if (!how) { /* answered later */
+        order_free(o);
+        free(text);
+        return;
+    }
     order_answer(fd, o, how, text);
     free(text);
     dirty = true;
@@ -5825,6 +6443,7 @@ static struct {
     {"follow", &follow, NULL, 1, 0, 1, ""}, {"follow_shell", &follow_shell, NULL, 1, 0, 1, ""},
     {"shine", &shiny, NULL, 1, 0, 1, ""}, {"dim", &dimmed, NULL, 1, 0, 1, ""},
     {"quiet", NULL, &quiet_after, 10, 0, 86400, ""}, {"icons", &icons, NULL, 0, 0, 1, ""}, {"marks", &marks, NULL, 1, 0, 1, ""},
+    {"history", NULL, &pane_history, 3000, 100, 50000, ""},
     {"saver", NULL, &saver_after, 0, 0, 1440, ""},
 };
 static int applied; /* how many settings got another value */
@@ -6177,6 +6796,7 @@ int main(int argc, char **argv)
     while (running) {
         look_after_panes();
         look_after_own();
+        tell_waiters(NULL, false);
         look_after_saver();
         if (W && !begun) {
             begun = true;

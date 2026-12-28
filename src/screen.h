@@ -46,6 +46,8 @@ void scr_ends(int x, int y, int w, uint32_t left, uint32_t right, int outside);
 /* Moves what has been drawn towards the background. */
 void scr_dim(int x, int y, int w, int h);
 /* Moves the background towards a color. */
+/* Cells that are chosen, or that have what was looked for. */
+void scr_mark(int x, int y, int w, bool chosen);
 void scr_tint(int x, int y, int w, int to);
 bool scr_plain(void); /* there are no colors */
 /* Gives text that has been drawn the accent colors of the theme, from one to the

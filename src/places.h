@@ -21,6 +21,7 @@ enum { LAYOUT_MAX = 9 };
 typedef struct {
     char *name;       /* as in the list of programs, or "shell" or "editor" */
     char *file, *dir; /* file may be NULL */
+    char *label;      /* the name that the user has given to the tab, or NULL */
 } LayoutProgram;
 
 typedef struct {
