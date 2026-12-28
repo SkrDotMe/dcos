@@ -87,7 +87,7 @@ const char *login_shell(void)
     return s && *s && access(s, X_OK) == 0 ? s : "/bin/sh";
 }
 
-static void child(const char *command, const char *file, const char *dir, const char *slave)
+static void child(const char *command, const char *file, char *const *args, const char *dir, const char *slave)
 {
     setsid();
     int s = open(slave, O_RDWR);
@@ -130,13 +130,27 @@ static void child(const char *command, const char *file, const char *dir, const 
         _exit(127);
     setenv("PWD", dir, 1);
 
+    if (args) {
+        int n = 0;
+        while (args[n])
+            n++;
+        const char **argv = xcalloc((size_t)n + 5, sizeof *argv);
+        argv[0] = "sh";
+        argv[1] = "-c";
+        argv[2] = command;
+        argv[3] = "dcos";
+        memcpy(argv + 4, args, (size_t)n * sizeof *argv);
+        execv("/bin/sh", (char *const *)(uintptr_t)argv);
+        dprintf(2, "%s\r\n", strerror(errno)); /* too many files for one command */
+        _exit(127);
+    }
     char line[PATH_SIZE + 100];
     snprintf(line, sizeof line, "%s \"$@\"", command);
     execl("/bin/sh", "sh", "-c", line, "dcos", file, (char *)NULL); /* file may be NULL: the end */
     _exit(127);
 }
 
-Pane *pane_open(const char *name, const char *command, const char *file, const char *dir, int cols, int rows)
+Pane *pane_open(const char *name, const char *command, const char *file, char *const *args, const char *dir, int cols, int rows)
 {
     int m = posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC);
     char slave[128];
@@ -150,7 +164,7 @@ Pane *pane_open(const char *name, const char *command, const char *file, const c
     ioctl(m, TIOCSWINSZ, &ws); /* not in the child: it could undo a later change */
     pid_t pid = fork();
     if (pid == 0)
-        child(command, file, dir, slave);
+        child(command, file, args, dir, slave);
     Pane *p = xcalloc(1, sizeof *p);
     p->cpu = -1;
     if (pid < 0 || fcntl(m, F_SETFL, O_NONBLOCK) != 0 || !term_watch(m, readable, p)) {

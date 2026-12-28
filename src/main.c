@@ -27,6 +27,7 @@
 #include "icons.h"
 #include "jobs.h"
 #include "load.h"
+#include "own.h"
 #include "pane.h"
 #include "panel.h"
 #include "places.h"
@@ -41,7 +42,7 @@
 #include "sound.h"
 #include "term.h"
 
-#define VERSION "0.27.0"
+#define VERSION "0.28.0"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -50,6 +51,8 @@ static const char usage[] =
     "      --prefix KEY     the key that calls dcos from a program, such as ctrl-space,\n"
     "                       ctrl-a or f12 (default ctrl-space)\n"
     "      --new            do not go back to the session that is running\n"
+    "      --do COMMAND     tell the session to do something, such as say, open, run or\n"
+    "                       split; --do help tells more\n"
     "      --check          show the start-up check even if nothing has changed\n"
     "      --list           print which programs there are, and exit\n"
     "      --config         print the settings file with every setting explained, and exit\n"
@@ -61,7 +64,21 @@ static const char usage[] =
     "and to the folder if one is given. @layout opens a folder and programs that were\n"
     "saved with that name, and @ alone lists the names.\n\n"
     "Settings are in ~/.config/dcos/config and the shared ones in ~/.config/dc/config.\n"
-    "Programs of your own are in ~/.config/dcos/apps. See man dcos.\n";
+    "Programs of your own are in ~/.config/dcos/apps, and actions of your own in\n"
+    "~/.config/dcos/actions. See man dcos.\n";
+
+static const char do_usage[] =
+    "Usage: dcos --do COMMAND, in a tab of the session or anywhere else\n\n"
+    "  say TEXT             show the text on the last line\n"
+    "  warn TEXT            the same as something that went wrong\n"
+    "  open FILE[:LINE]     open a file in its program, or show a folder\n"
+    "  run COMMAND          run a program, or a command of the shell, in a new tab\n"
+    "  split [COMMAND]      the same below the program that is seen; without a command a shell\n"
+    "  beside [COMMAND]     the same at its right side\n"
+    "  show TAB             go to a tab by its number or name, or to the files\n"
+    "  action NAME          do an action of your own\n"
+    "  list                 print the tabs: number, name, state, folder, and * for the chosen one\n"
+    "  chosen               print the marked files, or else the one under the cursor\n";
 
 enum { MAX_PANES = 9, WIDE = 80, MIN_W = 40, MIN_H = 10, UNDOS = 20 };
 
@@ -111,6 +128,7 @@ static int glance;         /* the program chosen of all of them */
 static int W, H;
 static char message[600];
 static bool message_bad;
+static uint64_t notice_until; /* a key to a program does not take the message away before this */
 
 static bool show_load = true;
 static Load load = {-1, -1};
@@ -664,6 +682,29 @@ static int running_plain(const char *name)
     return -1;
 }
 
+/* A new tab. args: see pane_open. */
+static bool start_pane(const char *name, const char *command, const char *file, char *const *args, const char *dir)
+{
+    if (npanes == MAX_PANES) {
+        complain("%d programs are open already. Close one first", MAX_PANES);
+        return false;
+    }
+    Area a = area(pane());
+    Pane *p = pane_open(name, command, file, args, dir, a.w, a.h);
+    if (!p) {
+        complain("%s could not be started: %s", name, strerror(errno));
+        return false;
+    }
+    p->plain = !file && !args;
+    p->once = args != NULL;
+    npanes++;
+    panes[npanes - 1] = p;
+    message[0] = 0;
+    place_used(dir);
+    show_pane(npanes - 1);
+    return true;
+}
+
 /* Starts a program, or shows it if it runs already. False if there is none. */
 static bool run_in(const char *name, const char *command, const char *file, const char *dir)
 {
@@ -671,23 +712,21 @@ static bool run_in(const char *name, const char *command, const char *file, cons
         show_pane(running_plain(name));
         return true;
     }
-    if (npanes == MAX_PANES) {
-        complain("%d programs are open already. Close one first", MAX_PANES);
-        return false;
-    }
-    Area a = area(pane());
-    Pane *p = pane_open(name, command, file, dir, a.w, a.h);
-    if (!p) {
-        complain("%s could not be started: %s", name, strerror(errno));
-        return false;
-    }
-    p->plain = !file;
-    npanes++;
-    panes[npanes - 1] = p;
-    message[0] = 0;
-    place_used(dir);
-    show_pane(npanes - 1);
-    return true;
+    return start_pane(name, command, file, NULL, dir);
+}
+
+/* A command with its arguments, under a name that may be of any length. */
+static bool run_once(const char *name, const char *command, char *const *args, const char *dir)
+{
+    static char *const none[] = {NULL};
+    char t[sizeof panes[0]->name];
+    size_t n = 0;
+    for (; name[n] && n < sizeof t - 1; n++)
+        t[n] = (unsigned char)name[n] < ' ' || name[n] == 0x7f ? ' ' : name[n];
+    while (name[n] && n && ((unsigned char)name[n] & 0xc0) == 0x80) /* not a part of a letter */
+        n--;
+    t[n] = 0;
+    return start_pane(t, command, NULL, args ? args : none, dir);
 }
 
 static void run(const char *name, const char *command, const char *file) { run_in(name, command, file, files.dir); }
@@ -879,6 +918,30 @@ static void tell(Pane *p, Note note, const char *f, ...)
     snprintf(news[nnews++].text, sizeof news->text, "%s", t);
 }
 
+/* What the user should see also when keys are just being pressed, or later if nobody is
+ * here. */
+static void notice(bool bad_one, const char *f, ...) __attribute__((format(printf, 2, 3)));
+static void notice(bool bad_one, const char *f, ...)
+{
+    char t[sizeof message];
+    va_list ap;
+    va_start(ap, f);
+    vsnprintf(t, sizeof t, f, ap);
+    va_end(ap);
+    for (char *s = t; *s; s++)
+        if ((unsigned char)*s < ' ' || *s == 0x7f)
+            *s = ' ';
+    if (!term_attached() || saver) {
+        tell(NULL, NOTE_NONE, "%s", t);
+        return;
+    }
+    if (bad_one)
+        complain("%s", t);
+    else
+        say("%s", t);
+    notice_until = now_ms() + 4000;
+}
+
 static void time_text(char out[32], uint64_t ms)
 {
     int sec = (int)(ms / 1000);
@@ -925,6 +988,8 @@ static void follow_cd(Pane *p)
 
 static bool naming_in(const Pane *p);
 
+static bool load_own(void);
+
 static void look_after_panes(void)
 {
     char took[32];
@@ -934,6 +999,8 @@ static void look_after_panes(void)
         pane_flush(p);
         if (p->file && strcmp(p->file, own_config) == 0 && check_settings())
             unknown_setting();
+        if (p->file && strcmp(p->file, own_file) == 0)
+            load_own();
         if (looked) {
             p->note = NOTE_NONE;
             if (p->wrote + 1000 < now_ms())
@@ -1105,7 +1172,7 @@ static bool start_saver(void)
         complain("dcsaver is not installed");
         return false;
     }
-    if (!saver && !(saver = pane_open("dcsaver", a->command, NULL, "/", W, H)))
+    if (!saver && !(saver = pane_open("dcsaver", a->command, NULL, NULL, "/", W, H)))
         complain("dcsaver could not be started: %s", strerror(errno));
     dirty = true;
     return saver != NULL;
@@ -2143,6 +2210,7 @@ static const Hint help[] = {
     {"b", "bookmark this folder, or take the bookmark away"},
     {":", "find an action, a folder, a program or a file; Ctrl+P"},
     {"a  t  q", "programs, theme, quit"},
+    {"own keys", "those of your own actions, which : lists too"},
     {"w", "all programs at a glance"},
     {"0", "the preview, in the place of the program"},
     {"J  K", "scroll the preview; Shift+PgDn, Shift+PgUp"},
@@ -2193,10 +2261,10 @@ static void draw_help(void)
 }
 
 /* The palette: one search for everything. */
-typedef enum { P_TAB, P_LAYOUT, P_FOLDER, P_ACTION, P_APP, P_FILE } PickKind;
+typedef enum { P_TAB, P_LAYOUT, P_FOLDER, P_OWN, P_ACTION, P_APP, P_FILE } PickKind;
 typedef struct { PickKind kind; int ref, score; } Pick;
 
-enum { OWN_LOAD = 1, OWN_SAVE, OWN_SAVER, OWN_IDLE, OWN_SHELL, OWN_RUN, OWN_ICONS, OWN_WINDOW, OWN_PLAY, OWN_NEXT, OWN_PREVIOUS };
+enum { OWN_LOAD = 1, OWN_SAVE, OWN_SAVER, OWN_IDLE, OWN_SHELL, OWN_RUN, OWN_ICONS, OWN_WINDOW, OWN_ACTIONS, OWN_PLAY, OWN_NEXT, OWN_PREVIOUS };
 
 static const struct {
     const char *name, *key;
@@ -2237,6 +2305,7 @@ static const struct {
     {"Shell in this folder", "$", IN_FILES, '$', I_SHELL},
     {"Theme", "t", IN_FILES, 't', I_THEME},
     {"Settings: edit the file", ",", IN_FILES, ',', I_SETTINGS},
+    {"Your own actions: edit the file", "", OWN, OWN_ACTIONS, I_SETTINGS},
     {"Bookmark this folder, or not", "b", IN_FILES, 'b', I_BOOKMARK},
     {"Save the layout: this folder and its programs", "", OWN, OWN_SAVE, I_SAVE},
     {"Show or hide the load", "", OWN, OWN_LOAD, I_LOAD},
@@ -2909,6 +2978,7 @@ static const char *pick_name(const Pick *p, char *buf, size_t size)
     switch (p->kind) {
     case P_TAB: return panes[p->ref]->name;
     case P_ACTION: return actions[p->ref].name;
+    case P_OWN: return own_actions[p->ref].name;
     case P_FILE: return found[p->ref];
     case P_LAYOUT: return layouts[p->ref];
     case P_FOLDER: path_short(buf, size, pick_folder(p->ref)); return buf;
@@ -2927,6 +2997,7 @@ static const char *pick_icon(const Pick *p, const char *name, int *role)
     switch (p->kind) {
     case P_TAB: return pane_icon(panes[p->ref], role);
     case P_ACTION: *role = DK_DIM; return actions[p->ref].icon;
+    case P_OWN: return I_PLAY;
     case P_LAYOUT: return I_LAYOUT;
     case P_FOLDER: return p->ref < nbookmarks ? I_BOOKMARK : I_HISTORY;
     case P_APP: icon = icon_app(apps[p->ref].name, role); return icon ? icon : I_WINDOW;
@@ -2970,6 +3041,11 @@ static void draw_palette(void)
                      actions[p->ref].key);
             side = t;
             break;
+        case P_OWN:
+            t[own_actions[p->ref].key ? utf8_encode(own_actions[p->ref].key, t) : 0] = 0;
+            side = t[0] ? t : "yours";
+            fg = DK_ACCENT2;
+            break;
         case P_APP: side = "program"; fg = DK_ACCENT2; break;
         case P_LAYOUT: side = "layout"; fg = DK_WARN; break;
         case P_FOLDER: side = p->ref < nbookmarks ? "bookmark" : "used"; fg = DK_ACCENT; break;
@@ -2978,7 +3054,7 @@ static void draw_palette(void)
                 side = "folder", fg = DK_ACCENT;
             break;
         }
-        int row = y + 2 + i, sw = (int)strlen(side);
+        int row = y + 2 + i, sw = scr_width(side);
         Style s = sel ? scr_selected() : scr_style(fg, DK_PANEL, 0);
         if (sel)
             scr_fill(x, row, w, 1, s);
@@ -3393,23 +3469,25 @@ static void open_apps(const char *file)
 }
 
 /* The settings in the editor, with every one of them explained. */
-static void open_settings(void)
+static void open_settings_file(const char *path, bool (*make)(const char *))
 {
-    if (!own_config[0]) {
+    if (!path[0]) {
         complain("There is no home folder for the settings");
         return;
     }
-    if (!settings_document(own_config)) {
+    if (!make(path)) {
         complain("The settings cannot be opened: %s", strerror(errno));
         return;
     }
     for (int i = 0; i < npanes; i++)
-        if (!panes[i]->told && panes[i]->file && strcmp(panes[i]->file, own_config) == 0) {
+        if (!panes[i]->told && panes[i]->file && strcmp(panes[i]->file, path) == 0) {
             show_pane(i);
             return;
         }
-    edit(own_config, 0);
+    edit(path, 0);
 }
+
+static void open_settings(void) { open_settings_file(own_config, settings_document); }
 
 static void open_shell(void) { run("shell", login_shell(), NULL); }
 
@@ -3479,6 +3557,17 @@ static void toggle_zoom(void)
 
 static void open_shell(void);
 
+static bool room_for_two(bool side)
+{
+    if (!side && rows() < 9)
+        complain("The window is too low for two programs");
+    else if (side && program_span().w < BESIDE_MIN)
+        complain("The window is too narrow for two programs side by side");
+    else
+        return true;
+    return false;
+}
+
 static void toggle_two(bool side)
 {
     if (!npanes) {
@@ -3488,11 +3577,7 @@ static void toggle_two(bool side)
     if (stacked && beside == side) {
         stacked = false;
         slot[0] = pane();
-    } else if (!side && rows() < 9) {
-        complain("The window is too low for two programs");
-        return;
-    } else if (side && program_span().w < BESIDE_MIN) {
-        complain("The window is too narrow for two programs side by side");
+    } else if (!room_for_two(side)) {
         return;
     } else if (stacked) { /* the same two in the other way */
         beside = side;
@@ -4077,6 +4162,120 @@ static void shell_here(void)
     show_pane(index_of(p));
 }
 
+/* ---- the user's own actions -------------------------------------------- */
+
+/* The keys of files_key. A test sees to it that none is missing. */
+static const char files_keys[] = "JKmgiy[]M+-F,kjlh~ */.srcxvdunNRzeoab:$!w0t?q";
+
+static struct { pid_t pid; int fd; char name[64], said[300]; } behind_us[8]; /* in the background */
+
+/* False if a mistake was found in the file just now: it is told before anything is run. */
+static bool load_own(void)
+{
+    static bool before;
+    bool good = true;
+    if (own_load(files_keys)) {
+        good = !own_problem[0];
+        if (!good)
+            complain("%s", own_problem);
+        else if (before)
+            say(nown == 1 ? "%d action of yours is in use" : "%d actions of yours are in use", nown);
+    }
+    before = true;
+    return good;
+}
+
+static void edit_own(void) { open_settings_file(own_file, own_document); }
+
+static void own_said(void *ctx)
+{
+    int i = (int)(intptr_t)ctx;
+    char b[4096];
+    size_t have = strlen(behind_us[i].said);
+    ssize_t n = read(behind_us[i].fd, b, sizeof b);
+    if (n > 0) {
+        snprintf(behind_us[i].said + have, sizeof behind_us[i].said - have, "%.*s", (int)n, b);
+    } else if (n == 0 || (errno != EAGAIN && errno != EINTR)) {
+        term_unwatch(behind_us[i].fd);
+        close(behind_us[i].fd);
+        behind_us[i].fd = -1;
+    }
+}
+
+/* It is over when the command itself has ended: what it left running may go on. */
+static void look_after_own(void)
+{
+    for (int i = 0; i < LEN(behind_us); i++) {
+        int status = 0;
+        if (!behind_us[i].pid || waitpid(behind_us[i].pid, &status, WNOHANG) == 0)
+            continue;
+        if (behind_us[i].fd >= 0) /* the last words */
+            own_said((void *)(intptr_t)i);
+        if (behind_us[i].fd >= 0) {
+            term_unwatch(behind_us[i].fd);
+            close(behind_us[i].fd);
+        }
+        behind_us[i].pid = 0;
+        stale = true;
+        char *why = behind_us[i].said;
+        why[strcspn(why, "\r\n")] = 0; /* the first line tells enough */
+        if (WIFSIGNALED(status))
+            notice(true, "%s was ended by signal %d", behind_us[i].name, WTERMSIG(status));
+        else if (WEXITSTATUS(status))
+            notice(true, "%s failed with code %d%s%s", behind_us[i].name, WEXITSTATUS(status), *why ? ": " : "", why);
+        else
+            notice(false, "%s: ready", behind_us[i].name);
+    }
+}
+
+static void run_behind(const OwnAction *a, char *const *paths, int n)
+{
+    int i = 0;
+    while (i < LEN(behind_us) && behind_us[i].pid)
+        i++;
+    if (i == LEN(behind_us)) {
+        complain("%d actions are running already", i);
+        return;
+    }
+    const char **argv = xcalloc((size_t)n + 5, sizeof *argv);
+    argv[0] = "sh";
+    argv[1] = "-c";
+    argv[2] = a->command;
+    argv[3] = "dcos";
+    for (int k = 0; k < n; k++)
+        argv[4 + k] = paths[k];
+    int fd = child_start(files.dir, argv, 2, &behind_us[i].pid);
+    free(argv);
+    if (fd < 0) {
+        behind_us[i].pid = 0;
+        complain("%s could not be started: %s", a->name, strerror(errno));
+        return;
+    }
+    behind_us[i].said[0] = 0;
+    snprintf(behind_us[i].name, sizeof behind_us[i].name, "%s", a->name);
+    behind_us[i].fd = fd;
+    if (!term_watch(fd, own_said, (void *)(intptr_t)i)) {
+        close(fd);
+        behind_us[i].fd = -1;
+    }
+    say("%s: running", a->name);
+}
+
+static void run_own(int i)
+{
+    int n;
+    char **paths = chosen(&n);
+    paths = xrealloc(paths, (size_t)(n + 1) * sizeof *paths);
+    paths[n] = NULL;
+    if (own_actions[i].tab)
+        run_once(own_actions[i].name, own_actions[i].command, paths, files.dir);
+    else
+        run_behind(&own_actions[i], paths, n);
+    for (int k = 0; k < n; k++)
+        free(paths[k]);
+    free(paths);
+}
+
 static void files_key(const Event *ev)
 {
     static const char *const order[] = {"name", "size", "time", "kind"};
@@ -4231,6 +4430,10 @@ static void files_key(const Event *ev)
         else
             quit();
         break;
+    default:
+        if (load_own() && ev->key > 0 && own_of_key((uint32_t)ev->key) >= 0)
+            run_own(own_of_key((uint32_t)ev->key));
+        break;
     }
 }
 
@@ -4333,7 +4536,7 @@ static void add_pick(PickKind kind, int ref, int extra)
 static void list_picks(void)
 {
     Pick was = npicks && pick ? picks[pick] : (Pick){P_FILE, -1, 0};
-    picks = xrealloc(picks, (size_t)(MAX_PANES + LEN(actions) + napps + nfound + nlayouts + nbookmarks + nrecent) * sizeof *picks);
+    picks = xrealloc(picks, (size_t)(MAX_PANES + LEN(actions) + napps + nfound + nown + nlayouts + nbookmarks + nrecent) * sizeof *picks);
     npicks = 0;
     for (int i = 0; i < npanes; i++)
         add_pick(P_TAB, i, 120);
@@ -4349,6 +4552,8 @@ static void list_picks(void)
         add_pick(P_FOLDER, i, i < nbookmarks ? 100 : 60);
         some += i >= nbookmarks;
     }
+    for (int i = 0; i < nown; i++)
+        add_pick(P_OWN, i, 110);
     for (int i = 0; i < LEN(actions); i++)
         if (actions[i].where != IN_PROGRAM || npanes)
             add_pick(P_ACTION, i, 90);
@@ -4381,6 +4586,7 @@ static void open_palette(void)
     finding = find_step(15);
     places_load();
     layouts_load();
+    load_own();
     npicks = 0;
     palette_changed();
 }
@@ -4418,11 +4624,11 @@ static void save_layout(void)
 {
     static Layout l;
     char dir[PATH_SIZE];
-    l = (Layout){.split = split, .upper = upper, .left = leftmost, .beside = beside, .below = -1, .in_program = in_program};
+    l = (Layout){.split = split, .upper = upper, .left = leftmost, .beside = beside, .above = -1, .below = -1, .in_program = in_program};
     snprintf(l.dir, sizeof l.dir, "%s", files.dir);
     for (int i = 0; i < npanes; i++) {
         Pane *p = panes[i];
-        if (p->told)
+        if (p->told || p->once)
             continue;
         if (stacked ? p == slot[0] : p == pane())
             l.above = l.n;
@@ -4434,6 +4640,10 @@ static void save_layout(void)
         if (strcmp(p->name, "shell") == 0)
             pane_dir(p, dir, sizeof dir);
         l.program[l.n++] = (LayoutProgram){xstrdup(p->name), p->file ? xstrdup(p->file) : NULL, xstrdup(dir)};
+    }
+    if (l.above < 0) { /* it was not a program of the list */
+        l.above = imax(l.below, 0);
+        l.below = -1;
     }
     for (int i = 0; i < l.n; i++)
         if (strchr(l.program[i].dir, '\n') || (l.program[i].file && strchr(l.program[i].file, '\n')))
@@ -4467,7 +4677,7 @@ static Pane *running_one(const LayoutProgram *p, Pane *const *used, int n)
     char dir[PATH_SIZE];
     for (int i = 0; i < npanes; i++) {
         Pane *q = panes[i];
-        bool taken = q->told || strcmp(q->name, p->name) != 0 || !q->file != !p->file
+        bool taken = q->told || q->once || strcmp(q->name, p->name) != 0 || !q->file != !p->file
                      || (p->file && strcmp(p->file, q->file) != 0);
         for (int k = 0; k < n && !taken; k++)
             taken = used[k] == q;
@@ -4622,6 +4832,7 @@ static void do_own(int what)
     case OWN_RUN: toggle_run(); break;
     case OWN_ICONS: toggle_icons(); break;
     case OWN_WINDOW: next_files_place(); break;
+    case OWN_ACTIONS: edit_own(); break;
     case OWN_PLAY: tell_dcamp("toggle"); break;
     case OWN_NEXT: tell_dcamp("next"); break;
     case OWN_PREVIOUS: tell_dcamp("previous"); break;
@@ -4664,6 +4875,7 @@ static void do_pick(bool show)
     switch (p.kind) {
     case P_TAB: show_pane(p.ref); break;
     case P_APP: run_app(&apps[p.ref], NULL); break;
+    case P_OWN: run_own(p.ref); break;
     case P_LAYOUT: open_layout(path); break;
     case P_FOLDER:
         focus(false);
@@ -4828,7 +5040,8 @@ static void take_key(const Event *ev)
         hint_at = now_ms() + 500;
         message[0] = 0;
     } else if (in_program) {
-        message[0] = 0;
+        if (now_ms() >= notice_until)
+            message[0] = 0;
         send_key(ev);
     } else {
         files_key(ev);
@@ -5292,14 +5505,216 @@ static void client_ready(void *ctx)
         term_resized();
 }
 
+/* ---- orders ------------------------------------------------------------ */
+
+static void order_open(const char *cwd, const char *what)
+{
+    char path[PATH_SIZE];
+    struct stat st;
+    long line = 0;
+    if (!(what[0] == '/' ? fmt(path, sizeof path, "%s", what) : path_join(path, sizeof path, cwd, what))) {
+        complain("The path is too long");
+        return;
+    }
+    bool there = stat(path, &st) == 0;
+    for (int i = 0; i < 2 && !there; i++) { /* FILE:LINE or FILE:LINE:COLUMN, as compilers write */
+        char *c = strrchr(path, ':');
+        if (!c || !c[1] || c[1 + strspn(c + 1, "0123456789")])
+            break;
+        line = strtol(c + 1, NULL, 10);
+        *c = 0;
+        there = stat(path, &st) == 0;
+    }
+    char *real = there ? realpath(path, NULL) : NULL;
+    if (!real) {
+        complain("%s: %s", what, strerror(there ? errno : ENOENT));
+        return;
+    }
+    if (S_ISDIR(st.st_mode)) {
+        focus(false);
+        go(real, NULL);
+    } else if (S_ISREG(st.st_mode) && (line > 0 || can_run(real))) {
+        if (is_text(real)) /* nothing is run by opening it */
+            edit(real, (int)(line < 100000000 ? line : 100000000));
+        else
+            complain("%s is not text", what);
+    } else {
+        open_path(real);
+    }
+    free(real);
+}
+
+static bool order_run(const char *cwd, char **arg, int n)
+{
+    if (!n || (n == 1 && strcmp(arg[0], "shell") == 0))
+        return start_pane("shell", login_shell(), NULL, NULL, cwd);
+    App *a = n == 1 ? app_named(arg[0]) : NULL;
+    if (a && a->path[0] && app_needs_root(a)) {
+        run_app(a, NULL);
+        return true;
+    }
+    if (a && a->path[0])
+        return run_in(a->name, a->command, NULL, cwd);
+    char name[64];
+    const char *word = arg[0] + strspn(arg[0], " \t");
+    snprintf(name, sizeof name, "%.*s", n == 1 ? (int)strcspn(word, " \t\n;&|<>()") : 60, word);
+    return run_once(*path_base(name) ? path_base(name) : "command", n == 1 ? arg[0] : "\"$@\"", n == 1 ? NULL : arg, cwd);
+}
+
+static void order_split(const char *cwd, char **arg, int n, bool side)
+{
+    Pane *top = pane();
+    if (npanes && !room_for_two(side))
+        return;
+    if (stacked) {
+        beside = side;
+        show_pane(index_of(slot[1])); /* the new one comes in its place */
+    }
+    bool two = stacked;
+    if (!order_run(cwd, arg, n) || two || !top || pane() == top)
+        return;
+    Pane *low = pane();
+    slot[0] = top;
+    slot[1] = low;
+    beside = side;
+    stacked = true;
+    show_pane(index_of(low));
+    zoom = false;
+    top->changed = true;
+    focus(true);
+}
+
+static void order_show(const char *what)
+{
+    int i = strlen(what) == 1 && what[0] >= '1' && what[0] <= '9' ? what[0] - '1' : 0;
+    if (strcmp(what, "files") == 0) {
+        focus(false);
+        return;
+    }
+    if (!i && strcmp(what, "1") != 0)
+        while (i < npanes && strcmp(panes[i]->name, what) != 0)
+            i++;
+    if (i < npanes)
+        show_pane(i);
+    else
+        complain("There is no tab %s", what);
+}
+
+static void order_list(FILE *f)
+{
+    char dir[PATH_SIZE];
+    for (int i = 0; i < npanes; i++) {
+        Pane *p = panes[i];
+        pane_dir(p, dir, sizeof dir);
+        for (char *s = dir; *s; s++)
+            if ((unsigned char)*s < ' ' || *s == 0x7f)
+                *s = '?';
+        fprintf(f, "%d\t%s\t%s\t%s\t%s\n", i + 1, p->name,
+                p->told ? "ended" : strcmp(p->name, "shell") == 0 && pane_idle(p) ? "idle" : "busy", dir,
+                in_program && p == pane() ? "*" : "");
+    }
+}
+
+/* Does an order. What it prints goes to f, and what goes wrong to the message, as when the
+ * user does it. */
+static char obey(FILE *f, const Order *o)
+{
+    enum { SAY, WARN, OPEN, RUN, SPLIT, BESIDE, SHOW, ACTION, LIST, CHOSEN };
+    static const struct { const char *name; int least, most; } orders[] = {
+        {"say", 1, 9999}, {"warn", 1, 9999}, {"open", 1, 1}, {"run", 1, 9999}, {"split", 0, 9999}, {"beside", 0, 9999},
+        {"show", 1, 1}, {"action", 1, 1}, {"list", 0, 0}, {"chosen", 0, 0},
+    };
+    const char *cwd = o->arg[0], *name = o->n > 1 ? o->arg[1] : "";
+    char **arg = o->arg + 2;
+    int what = 0, n = o->n - 2;
+    while (what < LEN(orders) && strcmp(orders[what].name, name) != 0)
+        what++;
+    if (what == LEN(orders) || n < orders[what].least || n > orders[what].most) {
+        fprintf(f, what == LEN(orders) ? "there is no command %s. Try dcos --do help" : "%s is not used like that. Try dcos --do help", name);
+        return ORDER_WRONG;
+    }
+    if (what == LIST) {
+        order_list(f);
+        return ORDER_DONE;
+    }
+    if (what == CHOSEN) {
+        char **paths = chosen(&n);
+        for (int i = 0; i < n; i++) {
+            fprintf(f, "%s\n", paths[i]);
+            free(paths[i]);
+        }
+        free(paths);
+        return ORDER_DONE;
+    }
+    if (what == SAY || what == WARN) {
+        char t[sizeof message] = "";
+        for (int i = 0; i < n; i++) {
+            size_t k = strlen(t);
+            snprintf(t + k, sizeof t - k, "%s%s", i ? " " : "", arg[i]);
+        }
+        notice(what == WARN, "%s", t);
+        return ORDER_DONE;
+    }
+    if (mode != M_MAIN || !W) { /* it would be done under what the user is answering to */
+        fprintf(f, W ? "a question or a list is open in dcos" : "the session is just starting");
+        return ORDER_FAILED;
+    }
+    char was[sizeof message];
+    bool was_bad = message_bad;
+    snprintf(was, sizeof was, "%s", message);
+    message[0] = 0;
+    message_bad = false;
+    switch (what) {
+    case OPEN: order_open(cwd, arg[0]); break;
+    case RUN: order_run(cwd, arg, n); break;
+    case SPLIT: case BESIDE: order_split(cwd, arg, n, what == BESIDE); break;
+    case SHOW: order_show(arg[0]); break;
+    case ACTION:
+        if (!load_own())
+            break;
+        if (own_named(arg[0]) >= 0)
+            run_own(own_named(arg[0]));
+        else
+            complain("There is no action %s", arg[0]);
+        break;
+    }
+    if (!message[0] || !message_bad)
+        return ORDER_DONE;
+    fputs(message, f); /* the one who asked hears it, and the user is not bothered */
+    snprintf(message, sizeof message, "%s", was);
+    message_bad = was_bad;
+    return ORDER_FAILED;
+}
+
+static void take_order(int fd, Order *o)
+{
+    char *text = NULL;
+    size_t size;
+    FILE *f = open_memstream(&text, &size);
+    if (!f) {
+        order_answer(fd, o, ORDER_FAILED, strerror(errno));
+        return;
+    }
+    char how = obey(f, o);
+    fclose(f);
+    order_answer(fd, o, how, text);
+    free(text);
+    dirty = true;
+}
+
 static void new_client(void *ctx)
 {
     static Hello h;
+    Order order;
     int tty[2];
     (void)ctx;
-    int fd = session_accept(listener, &h, tty);
+    int fd = session_accept(listener, &h, tty, &order);
     if (fd < 0)
         return;
+    if (order.n) {
+        take_order(fd, &order);
+        return;
+    }
     bool again = W > 0;
     leave_client(SAY_MOVED);
     bool ok = term_attach(tty[0], tty[1], h.mouse);
@@ -5582,6 +5997,10 @@ int main(int argc, char **argv)
         } else if (!strcmp(a, "-V") || !strcmp(a, "--version")) {
             puts("dcos " VERSION);
             return 0;
+        } else if (!strcmp(a, "--do")) {
+            if (!v || !strcmp(v, "help"))
+                fputs(do_usage, v ? stdout : stderr);
+            return !v ? 2 : !strcmp(v, "help") ? 0 : order_give(argc - i - 1, argv + i + 1);
         } else if (!strcmp(a, "--check")) {
             check = true;
         } else if (!strcmp(a, "--new")) {
@@ -5743,6 +6162,7 @@ int main(int argc, char **argv)
         say("%d of %d dc programs ready. %s f opens the files, and %s ? is help", apps_found(), apps_family(), prefix_name, prefix_name);
     else if (mode != M_BOOT)
         say("%d of %d dc programs ready. Press ? for help", apps_found(), apps_family());
+    load_own();
     if (apps_problem[0])
         complain("%s", apps_problem);
     else if (settings_problem)
@@ -5756,6 +6176,7 @@ int main(int argc, char **argv)
         term_size(&W, &H);
     while (running) {
         look_after_panes();
+        look_after_own();
         look_after_saver();
         if (W && !begun) {
             begun = true;

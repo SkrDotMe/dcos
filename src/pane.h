@@ -14,6 +14,7 @@ typedef struct {
     char *file;      /* what it was started with, or NULL */
     char *dir;
     bool plain;      /* started without a file */
+    bool once;       /* a command, not one of the programs */
     bool told;       /* the end of the program is written on its screen */
     Vt *vt;
     int fd;          /* master side of the pseudo-terminal, -1 when it is closed */
@@ -43,8 +44,9 @@ typedef struct {
 } Pane;
 
 /* Runs a command of the shell with a file as its last argument, or without one
- * if file is NULL. NULL and errno if it cannot be started. */
-Pane *pane_open(const char *name, const char *command, const char *file, const char *dir, int cols, int rows);
+ * if file is NULL. With args, which end in a NULL, the command is run as it is and they
+ * are its "$@". NULL and errno if it cannot be started. */
+Pane *pane_open(const char *name, const char *command, const char *file, char *const *args, const char *dir, int cols, int rows);
 void pane_size(Pane *p, int cols, int rows);
 void pane_send(Pane *p, const char *s, size_t n);
 void pane_flush(Pane *p);

@@ -17,6 +17,10 @@
 #include "term.h"
 
 #define MAGIC 0x64630401u
+#define ORDER_MAGIC 0x64630402u
+
+enum { ORDER_MAX = 60000 };
+typedef struct { uint32_t magic, size; } OrderHead;
 
 static struct sockaddr_un address;
 
@@ -203,7 +207,124 @@ int client_run(int fd, const Hello *h)
     return told ? 0 : 1;
 }
 
+static bool send_all(int fd, const char *s, size_t n)
+{
+    while (n) {
+        ssize_t r = send(fd, s, n, MSG_NOSIGNAL);
+        if (r < 0 && errno == EINTR)
+            continue;
+        if (r <= 0)
+            return false;
+        s += r;
+        n -= (size_t)r;
+    }
+    return true;
+}
+
+int order_give(int n, char *const *arg)
+{
+    char dir[90], cwd[PATH_SIZE], why[300], b[4096], how = 0;
+    if (!getcwd(cwd, sizeof cwd)) {
+        fprintf(stderr, "dcos: this folder: %s\n", strerror(errno));
+        return 1;
+    }
+    if (!find_dir(dir, sizeof dir, why, sizeof why)) {
+        fprintf(stderr, "dcos: %s\n", why);
+        return 1;
+    }
+    address.sun_family = AF_UNIX;
+    snprintf(address.sun_path, sizeof address.sun_path, "%s/session", dir);
+    int fd = session_connect();
+    if (fd < 0) {
+        fputs("dcos: no session is running\n", stderr);
+        return 1;
+    }
+    size_t size = strlen(cwd) + 1;
+    for (int i = 0; i < n; i++)
+        size += strlen(arg[i]) + 1;
+    if (size > ORDER_MAX) {
+        fputs("dcos: that is too long\n", stderr);
+        close(fd);
+        return 1;
+    }
+    OrderHead head = {ORDER_MAGIC, (uint32_t)size};
+    char *s = xmalloc(sizeof head + size), *to = s + sizeof head;
+    memcpy(s, &head, sizeof head);
+    to = stpcpy(to, cwd) + 1;
+    for (int i = 0; i < n; i++)
+        to = stpcpy(to, arg[i]) + 1;
+    struct timeval wait = {10, 0};
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof wait);
+    send_all(fd, s, sizeof head + size);
+    free(s);
+    for (;;) {
+        ssize_t r = recv(fd, b, sizeof b, 0);
+        if (r < 0 && errno == EINTR)
+            continue;
+        if (r <= 0)
+            break;
+        size_t from = how ? 0 : 1;
+        if (!how) {
+            how = b[0];
+            if (how != ORDER_DONE)
+                fputs("dcos: ", stderr);
+        }
+        fwrite(b + from, 1, (size_t)r - from, how == ORDER_DONE ? stdout : stderr);
+    }
+    close(fd);
+    if (how == ORDER_DONE)
+        return fflush(stdout) == 0 ? 0 : 1;
+    if (!how || how == SAY_OTHER_VERSION)
+        fputs(how ? "the session is of another version of dcos\n" : "dcos: the session does not answer. It may be of an older version\n", stderr);
+    else
+        fputc('\n', stderr);
+    return how == ORDER_WRONG ? 2 : 1;
+}
+
 /* ---- the session ------------------------------------------------------- */
+
+/* Its beginning has been read already. */
+static bool read_order(int fd, const char *had, size_t got, Order *o)
+{
+    OrderHead head;
+    memcpy(&head, had, sizeof head);
+    got -= sizeof head;
+    if (!head.size || head.size > ORDER_MAX || got > head.size)
+        return false;
+    o->text = xmalloc(head.size);
+    memcpy(o->text, had + sizeof head, got);
+    while (got < head.size) {
+        ssize_t n = recv(fd, o->text + got, head.size - got, 0);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+            break;
+        got += (size_t)n;
+    }
+    if (got == head.size && !o->text[got - 1]) {
+        for (size_t at = 0; at < got; at += strlen(o->text + at) + 1) {
+            o->arg = xrealloc(o->arg, (size_t)(o->n + 2) * sizeof *o->arg);
+            o->arg[o->n++] = o->text + at;
+            o->arg[o->n] = NULL;
+        }
+        return true;
+    }
+    free(o->text);
+    o->text = NULL;
+    return false;
+}
+
+void order_answer(int fd, Order *o, char how, const char *text)
+{
+    struct timeval wait = {1, 0};
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &wait, sizeof wait);
+    if (send_all(fd, &how, 1))
+        send_all(fd, text, strlen(text));
+    close(fd);
+    free(o->text);
+    free(o->arg);
+    *o = (Order){0};
+}
 
 void session_say(int fd, char what)
 {
@@ -211,12 +332,13 @@ void session_say(int fd, char what)
     (void)r;
 }
 
-int session_accept(int listener, Hello *h, int tty[2])
+int session_accept(int listener, Hello *h, int tty[2], Order *order)
 {
     int fd = accept4(listener, NULL, NULL, SOCK_CLOEXEC);
     struct ucred who;
     socklen_t len = sizeof who;
     tty[0] = tty[1] = -1;
+    *order = (Order){0};
     if (fd < 0)
         return -1;
     if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &who, &len) != 0 || who.uid != getuid()) {
@@ -240,8 +362,17 @@ int session_accept(int listener, Hello *h, int tty[2])
                 && cm->cmsg_len == CMSG_LEN(2 * sizeof(int)))
                 memcpy(tty, CMSG_DATA(cm), 2 * sizeof(int));
         got += (size_t)n;
-        if (got >= sizeof h->magic && h->magic != MAGIC)
+        if (got >= sizeof h->magic && h->magic != MAGIC && (h->magic != ORDER_MAGIC || got >= sizeof(OrderHead)))
             break; /* the rest may be of another size */
+    }
+    if (got >= sizeof(OrderHead) && h->magic == ORDER_MAGIC) {
+        for (int i = 0; i < 2; i++)
+            if (tty[i] >= 0)
+                close(tty[i]);
+        if (read_order(fd, (const char *)h, got, order))
+            return fd;
+        close(fd);
+        return -1;
     }
     bool other = got >= sizeof h->magic && h->magic != MAGIC;
     if (other || got < sizeof *h || tty[0] < 0) {

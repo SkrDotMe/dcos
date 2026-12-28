@@ -1,4 +1,4 @@
-.TH DCOS 1 "December 2026" "dcos 0.27.0"
+.TH DCOS 1 "December 2026" "dcos 0.28.0"
 .SH NAME
 dcos \- the dc programs and your files in one terminal
 .SH SYNOPSIS
@@ -66,6 +66,10 @@ and so on, or
 .B \-\-new
 Start a separate dcos even if a session is running. It cannot be detached.
 .TP
+.BR \-\-do " \fICOMMAND\fR"
+Tell the session that is running to do something. See
+.BR ORDERS .
+.TP
 .B \-\-check
 Show the check even if nothing has changed.
 .TP
@@ -121,6 +125,37 @@ go back and forward. In a program every key goes to the program, except
 .BR Ctrl+Space ,
 which is followed by a command:
 .BR f " or " Tab " to the files, " i " for the place of the panel, " w " for all programs at a glance, " z " for the whole window, " a " for another program, " s " for two programs one above the other, " v " for two side by side, " o " to the other one, " x " to close, " [ " and " ] " for the commands of a shell, " y " to copy what one wrote, " , " for the settings, " d " to detach, " q " to quit."
+.SH ORDERS
+.B dcos \-\-do
+works in a tab of the session and anywhere else where the same user is.
+.TP
+.BR say " \fITEXT\fR, " warn " \fITEXT\fR"
+Show a message on the last line, or when the user comes back.
+.TP
+.BR open " \fIFILE\fR[:\fILINE\fR]"
+Open a file in its program, or show a folder. The file is never run.
+.TP
+.BR run " \fICOMMAND\fR"
+Run a program, or a command of the shell, in a new tab.
+A command in quotes is read by the shell, and of many words each is taken as it is.
+.TP
+.BR split " [\fICOMMAND\fR], " beside " [\fICOMMAND\fR]"
+The same below the program that is seen, or at its right side. Without a command it is a shell.
+.TP
+.BR show " \fITAB\fR"
+Go to a tab by its number or name, or to the
+.BR files .
+.TP
+.BR action " \fINAME\fR"
+Do an action of the user's own.
+.TP
+.B list
+Print the tabs: number, name, state (idle, busy or ended), folder, and * for the chosen one, with tabs between them.
+.TP
+.B chosen
+Print the marked files, or else the one under the cursor.
+.PP
+The exit code is 0 when it was done, 1 when it could not be, and 2 when the order was not understood.
 .SH FILES
 .TP
 .I ~/.config/dcos/config
@@ -135,6 +170,12 @@ Programs of your own. A section
 .RI [ name ]
 has the lines
 .BR command ", " files " (extensions, and " text " for any text file) and " about .
+.TP
+.I ~/.config/dcos/actions
+Actions of your own. A section
+.RI [ name ]
+has the lines
+.BR command " (for sh, where \(dq$@\(dq stands for the marked files), " key " (one letter or sign, for the files) and " tab " (no: in the background)."
 .TP
 .I ~/.config/dcos/layouts/
 The layouts.

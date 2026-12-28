@@ -31,6 +31,8 @@ plain C with nothing but libc.
   file in the preview. One key lists only what has changed, to be looked through and staged.
 - **Text in the files:** `F` finds it below this folder, and `Enter` opens the file at that line.
 - **Names to the shell:** `i` writes the chosen files to the command that you are typing.
+- **Your own actions:** a name, a key and a command of the shell, for the marked files.
+- **Scripts can use it:** `dcos --do` shows a message, opens a file at a line or runs a command in a new tab.
 - **One search for everything:** `:` finds actions, programs, open tabs and the files
   in this folder and below it.
 - **Leave and come back:** `Ctrl+Space` `d` leaves everything running, and `dcos` comes
@@ -135,6 +137,7 @@ dcos ~/projects   # another one
 dcos @work        # a layout: a folder and its programs; @ alone lists them
 dcos --new        # not the session that is running already
 dcos --list       # which programs there are
+dcos --do say Hi  # tells the session to do something
 ```
 
 dcos starts with a shell in that folder.
@@ -742,10 +745,64 @@ before the dc programs. The section of a dc program changes that one, for exampl
 `[dcjson]` with another `files` line. The command is run by the shell, with the file
 as its last argument.
 
+### Your own actions
+
+`~/.config/dcos/actions`, which `:` and *Your own actions* opens with an explanation in it:
+
+```ini
+[Shrink the pictures]
+key = P
+command = mogrify -resize 50% "$@"
+tab = no
+
+[Commit what is staged]
+command = git commit
+```
+
+An action is in the search (`:`) by its name, and `key` gives it a key in the files. Any letter
+or sign that dcos does not use there itself will do. The command is run by `sh` in the folder that
+the files show, and `"$@"` stands for the marked files, or else the one under the cursor, with
+their whole paths. Keep the quotes, as they hold names with spaces together.
+
+It gets a tab of its own. With `tab = no` it runs in the background, and the last line tells when it
+is ready, or the first line of its complaint. Changes to the file are in use at once. Actions are
+read only from there and never from the folder you are in, so what you download cannot bring any.
+
+### Orders from scripts
+
+`dcos --do` tells the session that is running to do something. It works in a tab of the session, in
+another terminal, in a script and in a Makefile:
+
+```sh
+make && dcos --do say "The build is ready" || dcos --do warn "The build failed"
+dcos --do open src/main.c:120
+dcos --do beside "tail -f server.log"
+```
+
+| Command | |
+|---|---|
+| `say TEXT`, `warn TEXT` | a message on the last line, whichever tab is open. If nobody is there, it waits until you come back |
+| `open FILE[:LINE]` | opens a file in its program, or shows a folder. It never runs the file |
+| `run COMMAND` | a program, or a command of the shell, in a new tab |
+| `split [COMMAND]`, `beside [COMMAND]` | the same below the program that is seen, or at its right side. Without a command it is a shell |
+| `show TAB` | goes to a tab by its number or name, or to the `files` |
+| `action NAME` | an action of your own |
+| `list` | the tabs: number, name, state (`idle`, `busy` or `ended`), folder and `*` for the chosen one, with tabs between them |
+| `chosen` | the marked files, or else the one under the cursor, one on a line |
+
+A command in quotes is read by the shell. Of many words each is taken as it is, as in
+`dcos --do run grep -n "two words" notes.txt`. The exit code is 0 when it was done, 1 when it could
+not be and 2 when the order was not understood. While a question or a list is open in dcos, only
+`say`, `warn`, `list` and `chosen` are done.
+
+Only programs of the same user can give orders, through the socket that also brings you back to the
+session. A `dcos --new` has no session, so it does not get any.
+
 ### Files that dcos keeps
 
 | Path | Content |
 |---|---|
+| `~/.config/dcos/actions` | your own actions |
 | `~/.config/dcos/layouts/` | layouts, as text that can be edited |
 | `~/.config/dcos/bookmarks` | one folder on a line |
 | `~/.config/dcos/run` | the files that are run without asking, one on a line |
@@ -792,9 +849,10 @@ as its last argument.
 | `src/settings.c` | the settings file with its explanations |
 | `src/places.c` | bookmarks, folders used last, layouts |
 | `src/jobs.c` | copying, moving, trash and undo, in a process of their own |
+| `src/own.c` | the user's own actions |
 | `src/pane.c` | a program on a pseudo-terminal |
 | `src/vt.c` | the terminal emulator, from dc96 |
-| `src/session.c` | the background process and its connection to a terminal |
+| `src/session.c` | the background process, its connection to a terminal, and orders to it |
 | `src/term.c` | keys, mouse and output of the real terminal, from dc96 |
 | `src/screen.c` | drawing, colors, sending only what changed |
 | `src/dckit.h` | themes and settings common to the dc programs (a copy) |

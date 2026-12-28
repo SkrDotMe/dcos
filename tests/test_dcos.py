@@ -3445,6 +3445,332 @@ def test_mistake_in_own_programs(t):
     t.see("line 2: the keys are command, files and about")
 
 
+def do(t, *a, cwd=None, **env):
+    """An order from outside: the exit code, what it printed and what it complained."""
+    r = subprocess.run([DCOS, "--do", *a], env={**t.env, **env}, cwd=cwd or t.dir, text=True, capture_output=True, timeout=15)
+    return r.returncode, r.stdout, r.stderr
+
+
+def tabs(t):
+    return [r.split("\t") for r in do(t, "list")[1].splitlines()]
+
+
+def test_do_without_a_session(t):
+    assert do(t, "list") == (1, "", "dcos: no session is running\n")
+    assert not t.sessions()
+    code, out, err = do(t, "help")
+    assert code == 0 and "say TEXT" in out and not err
+    assert do(t)[0] == 2
+
+
+def test_do_say(t):
+    t.start()
+    assert do(t, "say", "it is", "ready\x1b[31m\n") == (0, "", "")
+    t.see("it is ready [31m")
+    t.type("$")
+    t.see("1 shell")
+    do(t, "say", "hello")
+    t.type("ab")                        # keys to a program do not take it away at once
+    t.see("$ ab")
+    t.see("hello")
+    time.sleep(4)
+    t.type("c")
+    t.gone("hello")
+    do(t, "warn", "x" * 5000)           # is cut
+    t.see("x" * 50)
+    assert do(t, "say", "y" * 70000) == (1, "", "dcos: that is too long\n")
+    t.keys("C-Space", "d")
+    t.see("code 0 done")
+    assert do(t, "say", "while you were away")[0] == 0
+    t.tmux("kill-server")
+    t.start(boot=False)
+    t.see("while you were away")
+
+
+def test_do_from_a_shell_of_the_session(t):
+    t.start()
+    t.type("$")
+    t.see("1 shell")
+    t.type(f"{DCOS} --do say from inside; echo code $?")
+    t.keys("Enter")
+    t.see("code 0")
+    t.see(" from inside")
+    t.type(f"{DCOS} --do run 'echo a; echo $((40+2))'")
+    t.keys("Enter")
+    t.see("2 echo")
+    t.see("42")
+    assert len(t.sessions()) == 1
+
+
+def test_do_wrong(t):
+    t.start()
+    assert do(t, "dance") == (2, "", "dcos: there is no command dance. Try dcos --do help\n")
+    for a in (("say",), ("open",), ("open", "a", "b"), ("list", "x"), ("show",)):
+        code, out, err = do(t, *a)
+        assert code == 2 and "not used like that" in err, err
+    code, out, err = do(t, "open", "nothing.txt")
+    assert code == 1 and "nothing.txt: No such file" in err
+    assert do(t, "show", "7")[2] == "dcos: There is no tab 7\n"
+    assert do(t, "action", "no")[2] == "dcos: There is no action no\n"
+    assert "No such file" not in t.screen() and "There is no" not in t.screen()
+    t.type("n")
+    t.see("New folder:")                # the folder does not change under a question
+    assert do(t, "open", "/") == (1, "", "dcos: a question or a list is open in dcos\n")
+    assert do(t, "say", "x")[0] == 0
+    t.see("New folder:")
+
+
+def test_do_with_an_older_session(t):
+    """Something else than this version answers, or nothing does."""
+    import socket, threading
+    os.mkdir(f"{t.home}/dcos-{os.getuid()}", 0o700)
+    s = socket.socket(socket.AF_UNIX)
+    s.bind(f"{t.home}/dcos-{os.getuid()}/session")
+    s.listen()
+    def answer():
+        for reply in (b"V", b""):
+            c = s.accept()[0]
+            c.recv(10000)
+            c.sendall(reply)
+            c.close()
+    threading.Thread(target=answer, daemon=True).start()
+    code, out, err = do(t, "list")
+    assert code == 1 and "another version" in err, err
+    code, out, err = do(t, "list")
+    assert code == 1 and "does not answer" in err, err
+
+
+def test_do_broken_orders(t):
+    import socket, struct
+    t.start()
+    for data in (struct.pack("II", 0x64630402, 0), struct.pack("II", 0x64630402, 0xffffffff) + b"x", struct.pack("II", 0x64630402, 3) + b"abc",
+                 struct.pack("II", 0x64630402, 3) + b"a\0b\0", struct.pack("II", 0x64630402, 1) + b"\0", struct.pack("I", 0x64630402)):
+        s = socket.socket(socket.AF_UNIX)
+        s.connect(f"{t.home}/dcos-{os.getuid()}/session")
+        s.sendall(data)
+        s.shutdown(socket.SHUT_WR)
+        s.settimeout(5)
+        try:
+            assert not s.recv(1000).startswith(b"+")
+        except ConnectionResetError:
+            pass
+    assert do(t, "list") == (0, "", "")
+
+
+def test_do_open(t):
+    t.file("sub/a b.txt", "x")
+    t.file("odd:12", "x")
+    t.file("bin.dat", "\0\1\2")
+    os.chmod(t.file("tool", "#!/bin/sh\ntouch ran\n"), 0o755)
+    shutil.copy("/bin/true", t.dir + "/binary")
+    t.start()
+    assert do(t, "open", "a b.txt:7", cwd=t.dir + "/sub")[0] == 0
+    t.see(f"dcedit <+7 {t.dir}/sub/a b.txt>")
+    assert do(t, "open", "sub/a b.txt:9:3")[0] == 0
+    t.see(f"dcedit <+9 {t.dir}/sub/a b.txt>")
+    assert do(t, "open", "odd:12")[0] == 0
+    t.see(f"dcedit <{t.dir}/odd:12>")
+    assert do(t, "open", "tool")[0] == 0    # a program is not run
+    t.see(f"dcedit <{t.dir}/tool>")
+    err = do(t, "open", "binary")[2]
+    assert "is not text" in err, err
+    assert do(t, "open", "sub")[0] == 0
+    t.see("work/sub")
+    assert do(t, "open", "..", cwd=t.dir + "/sub")[0] == 0
+    t.see("odd:12")
+    assert not os.path.exists(t.dir + "/ran") and len(tabs(t)) == 4
+
+
+def test_do_run_and_list(t):
+    os.mkdir(t.dir + "/sub")
+    t.start(w=200)
+    assert tabs(t) == []
+    assert do(t, "run", "pwd; echo $((6*7))", cwd=t.dir + "/sub")[0] == 0
+    t.see("work/sub")
+    t.see("42")
+    t.see("[pwd ended with code 0")
+    assert do(t, "run", "printf", "<%s>", "a  b", "$HOME")[0] == 0    # words are not read by a shell
+    t.see("<a  b><$HOME>")
+    assert do(t, "run", "dctop")[0] == 0
+    t.see("dctop <>")
+    assert do(t, "run", "dctop")[0] == 0    # it runs already
+    assert do(t, "run", "sleep 60")[0] == 0
+    assert do(t, "run", "sleep 61")[0] == 0 # another command of the same name
+    assert do(t, "run", "shell", cwd=t.dir + "/sub")[0] == 0
+    t.see("6 shell")
+    t.wait(lambda: tabs(t)[5][2] == "idle", "the shell is not idle")
+    assert [r[:3] + r[4:] for r in tabs(t)] == [["1", "pwd", "ended", ""], ["2", "printf", "ended", ""], ["3", "dctop", "busy", ""],
+                                               ["4", "sleep", "busy", ""], ["5", "sleep", "busy", ""], ["6", "shell", "idle", "*"]], tabs(t)
+    assert tabs(t)[5][3] == t.dir + "/sub"
+    assert do(t, "show", "dctop")[0] == 0 and tabs(t)[2][4] == "*"
+    assert do(t, "show", "5")[0] == 0 and tabs(t)[4][4] == "*"
+    assert do(t, "show", "files")[0] == 0 and not any(r[4] for r in tabs(t))
+    for i in range(3):
+        assert do(t, "run", "sleep 60")[0] == 0
+    assert "9 programs are open already" in do(t, "run", "sleep 60")[2]
+
+
+def test_do_split(t):
+    t.window()
+    t.start(w=140)
+    t.see("1 shell")
+    assert do(t, "split", "echo be''low; sleep 60")[0] == 0
+    t.see("below")
+    t.see(" 2 echo")
+    assert do(t, "beside", "echo ri''ght; sleep 60")[0] == 0    # comes in the place of the second one
+    t.see("right")
+    t.gone("below")
+    row = next(r for r in t.screen().split("\n") if "right" in r)
+    assert row.startswith("$"), row     # beside the shell
+    assert len(tabs(t)) == 3
+    assert do(t, "beside")[0] == 0
+    t.wait(lambda: [r[1] for r in tabs(t)] == ["shell", "echo", "echo", "shell"], "no shell")
+
+
+def test_do_split_in_a_small_window(t):
+    t.window()
+    t.start(w=60, h=10)
+    t.see("$")
+    assert "too low" in do(t, "split", "sleep 60")[2]
+    assert len(tabs(t)) == 1
+
+
+def test_commands_are_not_in_layouts(t):
+    t.start(w=140)
+    t.type("$")
+    t.see("1 shell")
+    do(t, "split", "sleep 60")
+    t.see("2 sleep")
+    t.keys("C-Space", ":")
+    t.type("save the layout")
+    t.keys("Enter")
+    t.see("Name of the layout:")
+    t.type("w")
+    t.keys("Enter")
+    t.see("Saved.")
+    with open(t.home + "/.config/dcos/layouts/w") as f:
+        s = f.read()
+    assert "sleep" not in s and "shell" in s, s
+
+
+OWN = """# mine
+[Show the names]
+key = P
+command = printf '<%s>\\n' "$@"; pwd
+
+[Count = in the background]
+key = ä
+command = cat -- "$@" >"$PWD/out"; echo fine
+tab = no
+
+[Fails]
+key = X
+command = echo "no way" >&2; echo more >&2; exit 4
+tab = no
+"""
+
+
+def test_own_actions(t):
+    t.file(".config/dcos/actions", OWN, t.home)
+    t.file("a b", "1")
+    t.file("c'd", "2")
+    t.file("e", "3")
+    t.start()
+    t.type("P")                         # the one under the cursor
+    t.see("1 Show the names")
+    t.see(f"<{t.dir}/a b>")
+    t.see("[Show the names ended with code 0")
+    t.keys("Enter")
+    t.see("1 of 3")
+    t.type("  ")
+    t.see("2 marked")
+    t.type("ä")
+    t.see("Count = in the background: ready")
+    t.wait(lambda: t.names() == ["a b", "c'd", "e", "out"] and t.read("out") == "12", "not run")
+    t.see(" out ")
+    t.type("X")
+    t.see("Fails failed with code 4: no way")
+    assert "more" not in t.screen()
+    t.type(":")
+    t.see(" Find ")
+    t.type("show the na")
+    t.see("P ")
+    t.keys("Enter")
+    t.see(f"<{t.dir}/c'd>")
+    assert do(t, "chosen")[1] == f"{t.dir}/a b\n{t.dir}/c'd\n"
+    os.remove(t.dir + "/out")
+    assert do(t, "action", "Count = in the background")[0] == 0
+    t.wait(lambda: "out" in t.names() and t.read("out") == "12", "not run")
+
+
+def test_own_action_that_leaves_something_running(t):
+    t.file(".config/dcos/actions", "[Go]\nkey = P\ncommand = sleep 3 & echo x >&2\ntab = no\n", t.home)
+    t.start()
+    t.patience = 2
+    t.type("P")
+    t.see("Go: ready")
+
+
+def test_own_actions_with_very_many_files(t):
+    t.file(".config/dcos/actions", "[Count]\nkey = P\ncommand = echo $# files\n[Behind]\nkey = B\ncommand = echo $# >out\ntab = no\n", t.home)
+    for i in range(3000):
+        open(f"{t.dir}/{i:04}-{'x' * 100}", "w").close()
+    t.start()
+    t.type("*")
+    t.see("3000 marked")
+    t.type("P")
+    t.see("3000 files")
+    t.keys("Enter")
+    t.type("B")
+    t.wait(lambda: "out" in t.names() and t.read("out") == "3000\n", "not run")
+
+
+def test_edit_own_actions(t):
+    t.program("dcedit", EDITOR % """printf '[Mine]\\nkey = P\\ncommand = echo made it\\n' >"$1" """)
+    t.start()
+    t.type(":")
+    t.type("your own actions")
+    t.keys("Enter")
+    t.see("1 dcedit")
+    with open(t.home + "/.config/dcos/actions") as f:
+        text = f.read()
+    assert "Take away the #" in text and all(r.startswith("#") for r in text.splitlines())
+    t.keys("Enter")
+    t.gone("1 dcedit")
+    t.type("P")
+    t.see("made it")
+
+
+def test_mistakes_in_own_actions(t):
+    for text, why in (("key = P\n", "line 1: a [name] has to come first"), ("[a\n", "line 1: a name in [ ]"),
+                      ("[a]\ncommand = x\nkey = c\n", "line 3: dcos uses that key itself"),
+                      ("[a]\ncommand = x\nkey = PP\n", "line 3: the key is one letter"), ("[a]\nkey = P\n", "a has no command"),
+                      ("[a]\ncommand = x\nkey = P\n[b]\ncommand = y\nkey = P\n", "line 6: another action has that key"),
+                      ("[a]\ncommand = x\ntab = maybe\n", "line 3: tab is yes or no"), ("[a]\ncolour = red\n", "line 2: the keys are"),
+                      ("[a]\ncommand\n", "line 2: KEY = VALUE")):
+        t.file(".config/dcos/actions", text, t.home)
+        if not t.sessions():
+            t.start()
+        else:
+            t.type("P")
+        t.see(why)
+    t.file("work/.config/dcos/actions", "[a]\nkey = P\ncommand = touch bad\n", t.home)  # that of a project is not read
+    t.file(".config/dcos/actions", "", t.home)
+    t.type("P")
+    time.sleep(0.3)
+    assert "bad" not in t.names()
+
+
+def test_keys_that_dcos_uses_itself(t):
+    with open(os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + "/src/main.c") as f:
+        s = f.read()
+    part = s[s.index("static void files_key(const Event *ev)\n{"):]
+    part = part[part.index("    switch (ev->key) {"):part.index("    default:\n        if (load_own()")]
+    used = set(re.findall(r"case '(.)'", part))
+    said = set(re.search(r'files_keys\[\] = "(.*)";', s).group(1))
+    assert used == said and len(used) > 30, used ^ said
+
+
 def test_shell_and_history(t):
     t.start()
     t.type("$")

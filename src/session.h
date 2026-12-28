@@ -30,14 +30,22 @@ int session_find(int *listener, char *why, size_t size);
 int session_connect(void);
 void session_remove(void); /* the socket, before the listener is closed */
 
+/* An order from a command line: dcos --do. arg[0] is the folder it was given in. */
+typedef struct { char *text, **arg; int n; } Order;
+enum { ORDER_DONE = '+', ORDER_FAILED = '-', ORDER_WRONG = '?' };
+/* Gives an order to the session, prints what it answers and returns the exit code. */
+int order_give(int n, char *const *arg);
+
 void hello_init(Hello *h);
 /* Lends the terminal until the session gives it back. Returns the exit code, or
  * -1 if the session ended before it took the terminal: then try again. */
 int client_run(int connection, const Hello *h);
 
 /* In the session: takes a client that is waiting. Gives the connection and the
- * input and output of its terminal, or -1. */
-int session_accept(int listener, Hello *h, int tty[2]);
+ * input and output of its terminal, or -1. If it has an order instead, the order has
+ * arguments, and wants an answer. */
+int session_accept(int listener, Hello *h, int tty[2], Order *order);
+void order_answer(int connection, Order *order, char how, const char *text); /* and that was it */
 void session_say(int connection, char what);
 
 #endif
