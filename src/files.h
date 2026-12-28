@@ -13,9 +13,13 @@ typedef struct {
     time_t mtime;
     mode_t mode;     /* of the target, when it is a link that works */
     bool dir, link, broken, marked;
+    bool gone;       /* only in a list that names it: it has been removed */
     bool opened;     /* a folder whose files are in the list */
     int parent, depth; /* the folder it is in, as an index of all, or -1 */
+    int line;        /* where the text that was looked for is, or 0 */
 } Entry;
+
+typedef struct { char *name; int line; } Row; /* a name as in Entry */
 
 typedef enum { SORT_NAME, SORT_SIZE, SORT_TIME, SORT_KIND, SORTS } Sort;
 
@@ -31,11 +35,21 @@ typedef struct {
     char filter[128];
     char **open;     /* the folders that are opened in place, as whole paths */
     int nopen;
+    bool flat;       /* the list has only these, from the folders below too */
+    Row *only;
+    int nonly;
 } Files;
 
 /* Reads a folder. If that fails, the old list stays and errno tells why. The
  * marks and the cursor stay when it is the same folder. */
 bool files_load(Files *f, const char *dir);
+/* Shows these instead of what is in the folder, or with NULL the folder again. The
+ * names are copied. Going to another folder shows all of that. */
+bool files_show_only(Files *f, const Row *rows, int n);
+/* How it is called in the list: with its folders, if they are not above it. */
+const char *files_label(const Files *f, const Entry *e);
+/* A file may be there many times, for each of its lines. */
+void files_mark(Files *f, const Entry *e, bool on);
 void files_arrange(Files *f); /* after a change of sort, hidden or filter */
 Entry *files_at(const Files *f, int row); /* NULL outside the list */
 Entry *files_current(const Files *f);

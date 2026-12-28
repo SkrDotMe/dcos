@@ -1,4 +1,4 @@
-.TH DCOS 1 "December 2026" "dcos 0.25.0"
+.TH DCOS 1 "December 2026" "dcos 0.26.0"
 .SH NAME
 dcos \- the dc programs and your files in one terminal
 .SH SYNOPSIS
@@ -101,7 +101,19 @@ scroll the preview,
 .B m
 shows in it the changes of a file or all of it, and
 .B g
-takes the shell to the folder of the cursor. In a program every key goes to the program, except
+takes the shell to the folder of the cursor.
+.B F
+finds text in the files of this folder and those below it,
+.B M
+lists only what git says has changed,
+.BR + " and " \-
+stage and unstage it,
+.B i
+writes the names of the files to the command line of a shell,
+.B y
+copies their paths, and
+.BR Alt+Left " and " Alt+Right
+go back and forward. In a program every key goes to the program, except
 .BR Ctrl+Space ,
 which is followed by a command:
 .BR f " or " Tab " to the files, " i " for the place of the panel, " w " for all programs at a glance, " z " for the whole window, " a " for another program, " s " for two programs one above the other, " v " for two side by side, " o " to the other one, " x " to close, " [ " and " ] " for the commands of a shell, " y " to copy what one wrote, " , " for the settings, " d " to detach, " q " to quit."

@@ -11,12 +11,13 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "child.h"
 #include "term.h"
 
 enum { ANSWER_MAX = 16 << 20 };
 
 /* whole: a folder that is unknown to git with everything in it */
-typedef struct { char *name; char mark; bool staged, whole; } Mark;
+typedef struct { char *name; char mark; bool staged, whole, listed; } Mark;
 
 static Mark *marks;
 static int nmarks;
@@ -89,6 +90,7 @@ static void add(const char *path, char mark, bool staged)
         Mark *m = nmarks && last[deep] < nmarks ? &marks[last[deep]] : NULL;
         if (m && strlen(m->name) == n && !strncmp(m->name, path, n)) {
             m->staged &= staged;
+            m->listed |= !below;
             if (rank(its) > rank(m->mark))
                 m->mark = its;
         } else {
@@ -98,7 +100,7 @@ static void add(const char *path, char mark, bool staged)
             memcpy(name, path, n);
             name[n] = 0;
             last[deep] = nmarks;
-            marks[nmarks++] = (Mark){name, its, staged, !below && path[n] == '/'};
+            marks[nmarks++] = (Mark){name, its, staged, !below && path[n] == '/', !below};
         }
         if (!below)
             return;
@@ -164,6 +166,7 @@ static void read_answer(void)
                 marks[k - 1].mark = marks[i].mark;
             marks[k - 1].staged &= marks[i].staged;
             marks[k - 1].whole |= marks[i].whole;
+            marks[k - 1].listed |= marks[i].listed;
             free(marks[i].name);
         } else {
             marks[k++] = marks[i];
@@ -293,6 +296,74 @@ char git_mark(const char *name, bool *staged)
     }
     *staged = m && m->staged;
     return m ? m->mark : 0;
+}
+
+bool git_changed(int i, const char **name)
+{
+    if (i >= nmarks)
+        return false;
+    *name = marks[i].listed ? marks[i].name : NULL;
+    return true;
+}
+
+bool git_asking(void) { return fd >= 0 && !about[0]; }
+
+/* ---- the next commit --------------------------------------------------- */
+
+static int stage_fd = -1;
+static pid_t stage_pid;
+static char stage_said[400];
+static void (*stage_finished)(bool, const char *);
+
+static void stage_readable(void *ctx)
+{
+    char b[4096];
+    size_t have = strlen(stage_said);
+    (void)ctx;
+    ssize_t n = read(stage_fd, b, sizeof b);
+    if (n < 0 && (errno == EAGAIN || errno == EINTR))
+        return;
+    if (n > 0) {
+        snprintf(stage_said + have, sizeof stage_said - have, "%.*s", (int)n, b);
+        return;
+    }
+    term_unwatch(stage_fd);
+    close(stage_fd);
+    stage_fd = -1;
+    int status = 0;
+    while (waitpid(stage_pid, &status, 0) < 0 && errno == EINTR)
+        ;
+    stage_said[strcspn(stage_said, "\r\n")] = 0; /* the first line tells enough */
+    stage_finished(WIFEXITED(status) && !WEXITSTATUS(status), stage_said);
+}
+
+bool git_stage(const char *dir, char *const *names, int n, bool in, void (*finished)(bool, const char *))
+{
+    if (stage_fd >= 0)
+        return false;
+    const char **argv = xcalloc((size_t)n + 8, sizeof *argv);
+    int k = 0;
+    argv[k++] = "git";
+    argv[k++] = "--literal-pathspecs";
+    argv[k++] = "-c";
+    argv[k++] = "core.fsmonitor=false";
+    argv[k++] = in ? "add" : "reset";
+    argv[k++] = in ? "-A" : "-q";
+    argv[k++] = "--";
+    for (int i = 0; i < n; i++)
+        argv[k++] = names[i];
+    stage_said[0] = 0;
+    stage_finished = finished;
+    argv = xrealloc(argv, (size_t)(k + 1) * sizeof *argv);
+    argv[k] = NULL;
+    stage_fd = child_start(dir, argv, 2, &stage_pid);
+    free(argv);
+    if (stage_fd >= 0 && !term_watch(stage_fd, stage_readable, NULL)) {
+        close(stage_fd);
+        stage_fd = -1;
+        child_left(stage_pid);
+    }
+    return stage_fd >= 0;
 }
 
 uint32_t git_state(void) { return state; }

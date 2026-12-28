@@ -19,6 +19,7 @@
 #include "dckit.h"
 
 #include "apps.h"
+#include "child.h"
 #include "docker.h"
 #include "files.h"
 #include "find.h"
@@ -30,8 +31,8 @@
 #include "panel.h"
 #include "places.h"
 #include "preview.h"
-#include "reader.h"
 #include "screen.h"
+#include "search.h"
 #include "session.h"
 #include "settings.h"
 #include "song.h"
@@ -39,7 +40,7 @@
 #include "sound.h"
 #include "term.h"
 
-#define VERSION "0.25.0"
+#define VERSION "0.26.0"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -332,13 +333,19 @@ static void watch_dir(void)
     if (notify_fd < 0)
         return;
     for (int i = -1; i < files.n && n < MOST; i++) {
-        if (i >= 0 && !files.all[i].opened)
+        const Entry *e = i >= 0 ? &files.all[i] : NULL;
+        char *slash;
+        if (e && !e->opened && !(files.flat && strchr(e->name, '/')))
             continue;
-        if (i >= 0 && !path_join(path, sizeof path, files.dir, files.all[i].name))
+        if (e && !path_join(path, sizeof path, files.dir, e->name))
             continue;
+        if (e && !e->opened && (slash = strrchr(path, '/'))) /* the folder that it is in */
+            *slash = 0;
         int w = inotify_add_watch(notify_fd, i < 0 ? files.dir : path,
                                   IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO | IN_CLOSE_WRITE | IN_ATTRIB
                                       | IN_DELETE_SELF | IN_MOVE_SELF | IN_ONLYDIR);
+        for (int k = 0; k < n && w >= 0; k++)
+            w = now[k] == w ? -1 : w;
         if (w >= 0)
             now[n++] = w;
     }
@@ -355,23 +362,110 @@ static void watch_dir(void)
 
 static void redraw(void) { dirty = true; }
 
+/* What the list of the files has in it: files.flat is set for the others than the first. */
+static enum { WHOLE_FOLDER, CHANGED_FILES, FOUND_LINES } listing;
+static char sought[NAME_MAX + 1]; /* the text whose lines are listed */
+
+static void list_only(int what, const Row *rows, int n)
+{
+    static const Row none;
+    listing = what;
+    if (!files_show_only(&files, rows ? rows : &none, n))
+        stale = true; /* the folder is gone */
+    watch_dir();
+    dirty = true;
+}
+
+static void list_changed(void)
+{
+    Row *rows = NULL;
+    const char *name;
+    int n = 0;
+    for (int i = 0; git_changed(i, &name); i++)
+        if (name) {
+            if (n % 64 == 0)
+                rows = xrealloc(rows, (size_t)(n + 64) * sizeof *rows);
+            rows[n++] = (Row){(char *)(uintptr_t)name, 0};
+        }
+    list_only(CHANGED_FILES, rows, n);
+    free(rows);
+}
+
+static void git_came(void)
+{
+    if (files.flat && listing == CHANGED_FILES)
+        list_changed();
+    dirty = true;
+}
+
+/* Puts the cursor on a file, or on the folder in the list that has it. */
+static void select_near(const char *file)
+{
+    char name[PATH_SIZE], *slash;
+    snprintf(name, sizeof name, "%s", file);
+    while (*name && !files_select(&files, name) && (slash = strrchr(name, '/')))
+        *slash = 0;
+}
+
+/* The whole folder again, with the cursor on the same file or on the folder that has it. */
+static void list_all(void)
+{
+    if (!files.flat)
+        return;
+    Entry *e = files_current(&files);
+    char *name = xstrdup(e ? e->name : "");
+    search_stop();
+    listing = WHOLE_FOLDER;
+    files.filter[0] = 0;
+    if (!files_show_only(&files, NULL, 0))
+        stale = true;
+    select_near(name);
+    free(name);
+    watch_dir();
+    dirty = true;
+}
+
 static void ask_git(void)
 {
     if (show_git && files.dir[0])
-        git_ask(files.dir, redraw);
+        git_ask(files.dir, git_came);
+}
+
+/* The folders before this one and after it, as in a browser, with the file that the
+ * cursor was on. */
+typedef struct { char *dir, *name; } Visit;
+enum { PLACES = 50 };
+static Visit behind[PLACES], ahead[PLACES];
+static int nbehind, nahead;
+static bool going_back; /* or forward: the places are kept as they are */
+
+static void push_place(Visit *to, int *n, const char *dir, const char *name)
+{
+    if (*n == PLACES) {
+        free(to[0].dir);
+        free(to[0].name);
+        memmove(to, to + 1, (size_t)--*n * sizeof *to);
+    }
+    to[(*n)++] = (Visit){xstrdup(dir), xstrdup(name)};
 }
 
 static bool go(const char *dir, const char *select)
 {
     static uint64_t came;
-    char old[PATH_SIZE];
+    char old[PATH_SIZE], was[PATH_SIZE];
+    const Entry *e = files_current(&files);
     snprintf(old, sizeof old, "%s", files.dir);
+    snprintf(was, sizeof was, "%s", e ? e->name : "");
+    if (strcmp(dir, old) == 0)
+        list_all();
     if (!files_load(&files, dir)) {
         complain("%s: %s", path_base(dir), strerror(errno));
         return false;
     }
+    if (!files.flat)
+        search_stop();
     if (select)
-        files_select(&files, select);
+        select_near(select);
     watch_dir();
     ask_git();
     loaded_at = now_ms();
@@ -379,9 +473,37 @@ static bool go(const char *dir, const char *select)
         if (came && loaded_at - came >= 10000) /* not only on the way to another */
             place_used(old);
         came = loaded_at;
+        if (!going_back) {
+            push_place(behind, &nbehind, old, was);
+            while (nahead) {
+                free(ahead[--nahead].dir);
+                free(ahead[nahead].name);
+            }
+        }
     }
     dirty = true;
     return true;
+}
+
+static void go_back(int by)
+{
+    Visit *from = by < 0 ? behind : ahead, *to = by < 0 ? ahead : behind;
+    int *nfrom = by < 0 ? &nbehind : &nahead, *nto = by < 0 ? &nahead : &nbehind;
+    if (!*nfrom) {
+        say(by < 0 ? "This is the first folder" : "This is the last folder");
+        return;
+    }
+    Visit p = from[--*nfrom];
+    char old[PATH_SIZE], was[PATH_SIZE];
+    const Entry *e = files_current(&files);
+    snprintf(old, sizeof old, "%s", files.dir);
+    snprintf(was, sizeof was, "%s", e ? e->name : "");
+    going_back = true;
+    if (go(p.dir, p.name)) /* or else it is gone, and forgotten */
+        push_place(to, nto, old, was);
+    going_back = false;
+    free(p.dir);
+    free(p.name);
 }
 
 static bool parent(char *dir)
@@ -411,6 +533,7 @@ static void reload(void)
     snprintf(dir, sizeof dir, "%s", files.dir);
     while (parent(dir)) /* the folder is gone: the nearest that is left */
         if (files_load(&files, dir)) {
+            search_stop();
             watch_dir();
             ask_git();
             complain("That folder is not there any more");
@@ -439,7 +562,7 @@ static void here(char *out, size_t size)
 {
     Entry *e = files_current(&files);
     snprintf(out, size, "%s", files.dir);
-    if (e && (e->opened || e->parent >= 0) && path_join(out, size, files.dir, e->name) && !e->opened)
+    if (e && (e->opened || e->parent >= 0 || files.flat) && path_join(out, size, files.dir, e->name) && !e->opened)
         parent(out);
 }
 
@@ -485,6 +608,10 @@ static bool fold_up(void)
     Entry *e = files_current(&files);
     if (e && e->opened) {
         fold(false);
+        return true;
+    }
+    if (files.flat && (!e || e->parent < 0)) {
+        list_all();
         return true;
     }
     if (!e || e->parent < 0)
@@ -590,13 +717,26 @@ static const char *other_editor(void)
     return e && *e && strlen(e) < 500 ? e : NULL;
 }
 
-static void edit(const char *path)
+/* The command of an editor that begins at a line, if it is one that can. */
+static const char *at_line(const char *command, int line)
+{
+    static const char *const can[] = {"dcedit", "nano", "vim", "nvim", "vi", "less", "emacs", "micro", "ne", "joe"};
+    static char t[600];
+    char word[100];
+    snprintf(word, sizeof word, "%.*s", (int)strcspn(command, " "), command);
+    for (int i = 0; line > 0 && i < LEN(can); i++)
+        if (strcmp(path_base(word), can[i]) == 0 && fmt(t, sizeof t, "%s +%d", command, line))
+            return t;
+    return command;
+}
+
+static void edit(const char *path, int line)
 {
     App *a = app_named("dcedit");
     if (a && a->path[0])
-        run_app(a, path);
+        run(a->name, at_line(a->command, line), path);
     else if (other_editor())
-        run("editor", other_editor(), path);
+        run("editor", at_line(other_editor(), line), path);
     else
         complain("There is no text editor. Install dcedit or set $EDITOR");
 }
@@ -649,7 +789,7 @@ static void open_path(const char *path)
         if (a)
             run_app(a, path);
         else if (is_text(path))
-            edit(path);
+            edit(path, 0);
         else
             complain("No program opens %s. Press o to choose one", name);
     }
@@ -658,7 +798,12 @@ static void open_path(const char *path)
 static void open_current(void)
 {
     char path[PATH_SIZE];
-    if (current_path(path, sizeof path))
+    const Entry *e = files_current(&files);
+    if (e && e->gone)
+        complain("%s has been removed", path_base(e->name));
+    else if (e && e->line && current_path(path, sizeof path))
+        edit(path, e->line);
+    else if (current_path(path, sizeof path))
         open_path(path);
     else if (files.nv)
         complain("The path is too long");
@@ -841,7 +986,7 @@ static void look_after_panes(void)
     }
     panes_reap();
     git_reap();
-    reader_reap();
+    child_reap();
     sound_reap();
 }
 
@@ -1061,7 +1206,9 @@ static char **chosen(int *n)
     *n = 0;
     for (int i = 0; i < files.nv; i++) {
         Entry *e = files_at(&files, i);
-        if ((m ? e->marked && !files_marked_above(&files, e) : i == files.cur) && path_join(path, sizeof path, files.dir, e->name))
+        if (!(m ? e->marked && !files_marked_above(&files, e) : i == files.cur) || !path_join(path, sizeof path, files.dir, e->name))
+            continue;
+        if (!*n || strcmp(out[*n - 1], path) != 0) /* a file may be there for many of its lines */
             out[(*n)++] = xstrdup(path);
     }
     return out;
@@ -1189,7 +1336,8 @@ static int draw_hints(int x, int y, int w, const Hint *h, int n)
 /* Columns before a name: lines of the folders above it, and the sign of a folder. */
 static int indent(const Entry *e, int w) { return imin(2 * e->depth + 2, imax(w / 2, 2)); }
 
-static int name_width(int w) { return w - 3 - 7 - (w >= 48 ? 13 : 0); }
+static bool dates_fit(int w) { return w >= 48 && !(files.flat && listing == FOUND_LINES); }
+static int name_width(int w) { return w - 3 - 7 - (dates_fit(w) ? 13 : 0); }
 
 /* "main +1 -2", or with icons a sign for a branch and arrows. */
 static const char *branch_text(void)
@@ -1226,9 +1374,14 @@ static void draw_files(void)
     path_short(path, sizeof path, files.dir);
     Style title = scr_style(on ? DK_ACCENT : DK_DIM, DK_PANEL, on ? VA_BOLD : 0);
     const char *branch = branch_text();
+    char only[NAME_MAX + 3];
+    if (files.flat) { /* the first thing to know is that the rest is not there */
+        snprintf(only, sizeof only, listing == CHANGED_FILES ? "changed" : "\"%s\"", sought);
+        branch = only;
+    }
     int bw = imin(scr_width(branch), s.w / 3);
     if (bw)
-        scr_text(s.x + s.w - bw - 1, s.y, bw, scr_style(on ? DK_ACCENT2 : DK_DIM, DK_PANEL, 0), branch);
+        scr_text(s.x + s.w - bw - 1, s.y, bw, scr_style(files.flat ? DK_WARN : on ? DK_ACCENT2 : DK_DIM, DK_PANEL, files.flat ? VA_BOLD : 0), branch);
     int room = s.w - (bw ? bw + 1 : 0), used = 0;
     if (icons_on()) {
         int hue = DK_ACCENT;
@@ -1245,8 +1398,9 @@ static void draw_files(void)
     files_scroll(&files, high);
     if (!files.nv)
         scr_text(s.x + 2, s.y + 2, s.w - 3, scr_style(DK_DIM, DK_BG, 0),
-                 files.filter[0] ? "Nothing matches" : files.n ? "Only hidden files. Press ." : "An empty folder");
-    bool dates = s.w >= 48;
+                 files.filter[0] ? "Nothing matches" : files.flat && listing == CHANGED_FILES ? "Nothing has changed since the last commit"
+                 : files.flat ? search_running() ? "Searching" : "It is not in these files" : files.n ? "Only hidden files. Press ." : "An empty folder");
+    bool dates = dates_fit(s.w);
     int name_w = name_width(s.w);
     time_t t = time(NULL);
     for (int i = 0; i < high && files.top + i < files.nv; i++) {
@@ -1279,9 +1433,19 @@ static void draw_files(void)
             x += 2;
             w -= 2;
         }
-        const char *label = path_base(e->name);
-        int k = scr_text(x, y, w, name, label);
-        if (scr_width(label) > w)
+        const char *label = files_label(&files, e), *own = path_base(label);
+        int k = 0;
+        if (own > label && scr_width(label) > w) { /* the end tells the most */
+            k = scr_tail(x, y, w, name, label);
+        } else if (own > label) {
+            char folder[PATH_SIZE];
+            snprintf(folder, sizeof folder, "%.*s", (int)(own - label), label);
+            k = scr_text(x, y, w, row == files.cur ? name : side, folder);
+            k += scr_text(x + k, y, w - k, name, own);
+        } else {
+            k = scr_text(x, y, w, name, label);
+        }
+        if (own == label && scr_width(label) > w)
             scr_text(x + w - 1, y, 1, side, "~");
         else if (k < w && (e->dir || e->link))
             scr_text(x + k, y, 1, side, e->dir ? "/" : icon_or(I_LINK, "@"));
@@ -1291,11 +1455,14 @@ static void draw_files(void)
             scr_text(s.x + 1 + name_w, y, 1, row == files.cur && on ? side
                      : scr_style(mark == 'U' ? DK_BAD : mark == '?' ? DK_DIM : staged ? DK_GOOD : DK_WARN,
                                  row == files.cur ? DK_PANEL : bg, VA_BOLD), git_sign(mark));
-        if (!e->dir) {
-            size_text(size, e->size);
+        if (!e->dir && !e->gone) {
+            if (e->line)
+                snprintf(size, sizeof size, "%d", e->line);
+            else
+                size_text(size, e->size);
             scr_text(s.x + 2 + name_w + 6 - (int)strlen(size), y, 6, side, size);
         }
-        if (dates) {
+        if (dates && !e->gone) {
             struct tm tm;
             localtime_r(&e->mtime, &tm);
             bool near = e->mtime <= t + 3600 && e->mtime > t - 300 * 86400;
@@ -1910,6 +2077,10 @@ static const Hint help[] = {
     {"n  R", "new folder, rename"},
     {"e  o", "edit as text, open with another program"},
     {"/  .  s", "filter, hidden files, order"},
+    {"F", "find text in the files of this folder and those below it"},
+    {"M", "only what git says has changed; + stages it, - unstages"},
+    {"i  y", "the name to the command line of a shell, copy the path"},
+    {"[  ]", "back to the folder before, forward; also Alt+\u2190 Alt+\u2192"},
     {"$", "a shell in this folder"},
     {"g", "take the shell to this folder"},
     {",", "the settings; also Ctrl+Space ,"},
@@ -1989,6 +2160,14 @@ static const struct {
     {"Edit as text", "e", IN_FILES, 'e', I_EDIT},
     {"Open with another program", "o", IN_FILES, 'o', I_START},
     {"Filter the list", "/", IN_FILES, '/', I_FILTER},
+    {"Find text in the files", "F", IN_FILES, 'F', I_SEARCH},
+    {"Only the files that git says have changed", "M", IN_FILES, 'M', I_CHANGES},
+    {"Stage: to the next commit", "+", IN_FILES, '+', I_PLUS},
+    {"Unstage: not to the next commit", "-", IN_FILES, '-', I_CLOSE},
+    {"Name of the file to the shell", "i", IN_FILES, 'i', I_SHELL},
+    {"Copy the path", "y", IN_FILES, 'y', I_COPY},
+    {"Back to the folder before this one", "[", IN_FILES, '[', I_LEFT},
+    {"Forward to the folder after this one", "]", IN_FILES, ']', I_RIGHT},
     {"Show or hide hidden files", ".", IN_FILES, '.', I_HIDDEN},
     {"Change the order", "s", IN_FILES, 's', I_SORT},
     {"Shell to the folder of the cursor", "g", IN_FILES, 'g', I_SHELL},
@@ -2751,7 +2930,7 @@ static void run_asked(void) { run_program(to_run); }
 static void run_answered(int k)
 {
     if (k == 'e') {
-        edit(to_run);
+        edit(to_run, 0);
         return;
     }
     int now = run_always(to_run) ? 1 : run_always_toggle(to_run), e = errno;
@@ -2960,7 +3139,7 @@ static void open_settings(void)
             show_pane(i);
             return;
         }
-    edit(own_config);
+    edit(own_config, 0);
 }
 
 static void open_shell(void) { run("shell", login_shell(), NULL); }
@@ -3345,22 +3524,238 @@ static void scroll_view(int by)
     preview_scroll(by);
 }
 
+/* A shell that waits for a command: the one that is used, or any other, or NULL. */
+static Pane *waiting_shell(void)
+{
+    if (pane() && strcmp(pane()->name, "shell") == 0 && pane_idle(pane()))
+        return pane();
+    for (int i = 0; i < npanes; i++)
+        if (strcmp(panes[i]->name, "shell") == 0 && pane_idle(panes[i]))
+            return panes[i];
+    return NULL;
+}
+
+/* A control character would be a command of its own there. */
+static bool can_be_typed(const char *s)
+{
+    for (; *s; s++)
+        if ((unsigned char)*s < ' ' || *s == 0x7f)
+            return false;
+    return true;
+}
+
+/* A word of the command line, in quotes only if it needs them. Returns its length. */
+static size_t shell_word(char *out, const char *s)
+{
+    size_t n = 0;
+    bool plain = *s;
+    for (const char *c = s; *c; c++)
+        plain &= (unsigned char)*c >= 0x80 || (*c >= '0' && *c <= '9') || ((*c | 32) >= 'a' && (*c | 32) <= 'z') || strchr("_./+,:@%-", *c);
+    if (!plain)
+        out[n++] = '\'';
+    for (; *s; s++) {
+        if (*s == '\'') {
+            memcpy(out + n, "'\\''", 4);
+            n += 4;
+        } else {
+            out[n++] = *s;
+        }
+    }
+    if (!plain)
+        out[n++] = '\'';
+    return n;
+}
+
+/* Writes the names of the chosen files where the user is writing a command. */
+static void names_to_shell(void)
+{
+    int n;
+    char dir[PATH_SIZE], **paths, *line = NULL;
+    Pane *p = waiting_shell();
+    if (!p) {
+        complain("No shell waits for a command. $ starts one");
+        return;
+    }
+    paths = chosen(&n);
+    pane_dir(p, dir, sizeof dir);
+    size_t len = 0, in = strcmp(dir, "/") ? strlen(dir) : 0;
+    bool good = n > 0;
+    const VLine *l = vt_line(p->vt, p->vt->y);
+    int x = p->vt->x;
+    line = xmalloc(1);
+    if (x > 0 && x <= l->n && l->c[x - 1].ch > ' ') /* not a part of the word before it */
+        line[len++] = ' ';
+    for (int i = 0; i < n; i++) {
+        const char *s = paths[i], *before = "";
+        good &= can_be_typed(s);
+        if (strncmp(s, dir, in) == 0 && s[in] == '/' && s[in + 1]) {
+            s += in + 1;
+            before = *s == '-' ? "./" : ""; /* it is not an option */
+        }
+        char *word = xmalloc(strlen(s) + 3);
+        sprintf(word, "%s%s", before, s);
+        line = xrealloc(line, len + 4 * strlen(word) + 4);
+        len += shell_word(line + len, word);
+        line[len++] = ' ';
+        free(word);
+        free(paths[i]);
+    }
+    free(paths);
+    if (good) {
+        size_t all;
+        char *s = vt_paste(p->vt, line, len, &all);
+        clear_marks();
+        leave_block(p);
+        pane_send(p, s, all);
+        free(s);
+        show_pane(index_of(p));
+    } else if (n) {
+        complain("That name cannot be typed to a shell");
+    }
+    free(line);
+}
+
+static void copy_paths(void)
+{
+    int n;
+    char **paths = chosen(&n), *s = NULL;
+    size_t len = 0;
+    for (int i = 0; i < n; i++) {
+        size_t k = strlen(paths[i]);
+        s = xrealloc(s, len + k + 1);
+        memcpy(s + len, paths[i], k);
+        s[len + k] = '\n';
+        len += k + 1;
+    }
+    if (len > CLIPBOARD_MAX) {
+        complain("That is too long for the clipboard");
+    } else if (n) {
+        term_set_clipboard(s, len - 1); /* nothing is run when it is pasted to a shell */
+        if (n == 1)
+            say("Copied %s", paths[0]);
+        else
+            say("Copied %d paths", n);
+        clear_marks();
+    }
+    for (int i = 0; i < n; i++)
+        free(paths[i]);
+    free(paths);
+    free(s);
+}
+
+/* ---- the files that have changed, and those with a text ----------------- */
+
+static bool git_here(void)
+{
+    if (!show_git)
+        complain("git is turned off in the settings");
+    else if (git_asking())
+        complain("git has not answered yet. Try again");
+    else if (!git_branch()[0])
+        complain("This folder is not in a git repository");
+    return show_git && git_branch()[0];
+}
+
+static void toggle_changed(void)
+{
+    if (files.flat && listing == CHANGED_FILES) {
+        list_all();
+    } else if (git_here()) {
+        list_all();
+        files.filter[0] = 0;
+        list_changed();
+    }
+}
+
+static int staged_now; /* the files that are on their way, or as a negative number away */
+
+static void stage_done(bool ok, const char *why)
+{
+    char count[48];
+    plural(count, abs(staged_now));
+    if (!ok)
+        complain("git: %s", *why ? why : "it did not work");
+    else
+        say("%s %s", staged_now > 0 ? "In the next commit:" : "Not in the next commit:", count);
+    ask_git();
+}
+
+static void stage(bool in)
+{
+    if (!git_here())
+        return;
+    int n, k = 0, already = 0;
+    char **paths = chosen(&n);
+    size_t skip = strcmp(files.dir, "/") ? strlen(files.dir) + 1 : 1;
+    for (int i = 0; i < n; i++) {
+        bool staged;
+        memmove(paths[i], paths[i] + skip, strlen(paths[i] + skip) + 1);
+        char mark = git_mark(paths[i], &staged);
+        already += mark && staged && in;
+        if (mark && !(staged && in)) /* git does not find one that has been removed and staged */
+            paths[k++] = paths[i];
+        else
+            free(paths[i]);
+    }
+    if (n && !k) {
+        say(already ? "That is in the next commit already" : "git knows of no change there");
+    } else if (k) {
+        staged_now = in ? k : -k;
+        if (git_stage(files.dir, paths, k, in, stage_done))
+            clear_marks();
+        else
+            complain("git could not be started, or it is still at work");
+    }
+    for (int i = 0; i < k; i++)
+        free(paths[i]);
+    free(paths);
+}
+
+static uint64_t listed_at;
+
+static void search_came(void)
+{
+    if (listing != FOUND_LINES || (search_running() && now_ms() - listed_at < 300))
+        return; /* reading the list again and again would take the time */
+    list_only(FOUND_LINES, hits, nhits);
+    listed_at = now_ms();
+    if (search_running())
+        return;
+    int in = 0;
+    for (int i = 0; i < nhits; i++)
+        in += !i || strcmp(hits[i].name, hits[i - 1].name) != 0;
+    if (nhits == SEARCH_MAX)
+        say("Only the first %d lines are shown", nhits);
+    else if (nhits)
+        say("%d line%s in %d file%s", nhits, nhits == 1 ? "" : "s", in, in == 1 ? "" : "s");
+    else
+        say("Not found: %s", sought);
+}
+
+static void search_done(const char *text)
+{
+    if (!*text)
+        return;
+    list_all();
+    files.filter[0] = 0;
+    snprintf(sought, sizeof sought, "%s", text);
+    listed_at = now_ms();
+    if (search_start(files.dir, text, show_git && git_branch()[0], files.hidden, search_came))
+        list_only(FOUND_LINES, NULL, 0);
+    else
+        complain("The search could not be started: %s", strerror(errno));
+}
+
 /* Takes a shell that waits for a command to the folder of the cursor. */
 static void shell_here(void)
 {
     char dir[PATH_SIZE], line[2 * PATH_SIZE];
-    Pane *p = NULL;
+    Pane *p = waiting_shell();
     here(dir, sizeof dir);
-    if (pane() && strcmp(pane()->name, "shell") == 0 && pane_idle(pane()))
-        p = pane();
-    for (int i = 0; i < npanes && !p; i++)
-        if (strcmp(panes[i]->name, "shell") == 0 && pane_idle(panes[i]))
-            p = panes[i];
-    for (const char *c = dir; *c; c++)
-        if ((unsigned char)*c < ' ' || *c == 0x7f) {
-            complain("The name of that folder cannot be typed to a shell");
-            return;
-        }
+    if (!can_be_typed(dir)) {
+        complain("The name of that folder cannot be typed to a shell");
+        return;
+    }
     if (!p) {
         run_in("shell", login_shell(), NULL, dir);
         return;
@@ -3396,9 +3791,13 @@ static void files_key(const Event *ev)
         }
         return;
     }
-    if (ev->mods & MOD_ALT)
+    if (ev->mods & MOD_ALT && ev->key != K_LEFT && ev->key != K_RIGHT)
         return;
     message[0] = 0;
+    if (ev->mods & MOD_ALT) {
+        go_back(ev->key == K_LEFT ? -1 : 1);
+        return;
+    }
     if (ev->mods & MOD_SHIFT) {
         int by = ev->key == K_UP ? -1 : ev->key == K_DOWN ? 1 : ev->key == K_PGUP ? 1 - preview_page()
                  : ev->key == K_PGDN ? preview_page() - 1 : ev->key == K_HOME ? -1000000 : ev->key == K_END ? 1000000 : 0;
@@ -3417,6 +3816,14 @@ static void files_key(const Event *ev)
             say(diffs ? "Changes are shown of files that git marks as changed" : "Files are shown as a whole");
         break;
     case 'g': shell_here(); break;
+    case 'i': names_to_shell(); break;
+    case 'y': copy_paths(); break;
+    case '[': go_back(-1); break;
+    case ']': go_back(1); break;
+    case 'M': toggle_changed(); break;
+    case '+': stage(true); break;
+    case '-': stage(false); break;
+    case 'F': ask("Find in the files:", "", search_done, NULL); break;
     case ',': open_settings(); break;
     case K_UP: case 'k': files_move(&files, -1); break;
     case K_DOWN: case 'j': files_move(&files, 1); break;
@@ -3435,12 +3842,17 @@ static void files_key(const Event *ev)
             break;
         go_up();
         break;
-    case K_BACKSPACE: go_up(); break;
+    case K_BACKSPACE:
+        if (files.flat)
+            list_all();
+        else
+            go_up();
+        break;
     case '~': if (getenv("HOME")) go(getenv("HOME"), NULL); break;
     case K_TAB: focus(true); break;
     case ' ':
         if (e)
-            e->marked = !e->marked;
+            files_mark(&files, e, !e->marked);
         files_move(&files, 1);
         break;
     case '*':
@@ -3451,6 +3863,8 @@ static void files_key(const Event *ev)
         if (files.filter[0]) {
             files.filter[0] = 0;
             files_arrange(&files);
+        } else if (files.flat && !files_marked(&files)) {
+            list_all();
         } else if (windowed && npanes && !files_marked(&files)) {
             focus(true); /* closes the window */
         } else {
@@ -3483,7 +3897,7 @@ static void files_key(const Event *ev)
         break;
     case 'e':
         if (e && S_ISREG(e->mode) && current_path(path, sizeof path))
-            edit(path);
+            edit(path, e->line);
         break;
     case 'o':
         if (e && !e->broken && current_path(path, sizeof path))
@@ -4175,7 +4589,7 @@ static void files_mouse(const Event *ev)
             else if (ev->btn == 1 && ev->clicks == 2)
                 open_current();
             else if (ev->btn == 3)
-                e->marked ^= true;
+                files_mark(&files, e, !e->marked);
         }
     }
     follow_files(false);
@@ -5220,6 +5634,7 @@ int main(int argc, char **argv)
         drop_pane(npanes - 1);
     close_saver();
     git_forget();
+    search_stop();
     sound_stop();
     leave_client(SAY_ENDED);
     term_detach();

@@ -34,6 +34,8 @@ static time_t mtime;
 static bool with_icons, hidden_too, diff, cut; /* cut: there is more than has been read */
 static uint32_t state;
 static size_t want;                /* bytes to read */
+static int target;                 /* the line that was looked for, or 0 */
+static bool go_there;
 /* What a command says is shown when it comes. */
 static enum { NOTHING, DIFF, TAR } waiting;
 static bool news;
@@ -286,7 +288,9 @@ static void show_facts(const char *path, const Entry *e)
     fact("Changed", when);
     snprintf(when, sizeof when, "%03o", (unsigned)(e->mode & 0777));
     fact("Mode", when);
-    if (e->broken)
+    if (e->gone)
+        addf(DK_BAD, "It has been removed");
+    else if (e->broken)
         addf(DK_BAD, "A link to something that is not there");
     else if (a)
         fact("Opens in", a->name);
@@ -359,8 +363,12 @@ out:
 void preview_load(const char *path, const Entry *e, bool hidden, bool changes, void (*changed)(void))
 {
     bool same = strcmp(path, shown) == 0;
+    int to = e ? e->line : 0;
     tell = changed;
-    if (same && (!e || (e->size == size && e->mtime == mtime)) && hidden == hidden_too && with_icons == icons_on() && changes == diff
+    if (to != target || !same)
+        go_there = to > 0;
+    target = to;
+    if (same && !(to > n && cut && want < MOST) && (!e || (e->size == size && e->mtime == mtime)) && hidden == hidden_too && with_icons == icons_on() && changes == diff
         && (!changes || state == git_state())) {
         if (news && waiting == TAR) {
             show_tar();
@@ -412,6 +420,11 @@ void preview_load(const char *path, const Entry *e, bool hidden, bool changes, v
         show_folder(path);
     else
         show_file(path, e);
+    while (target > n && cut && want < MOST) {
+        want *= 8;
+        clear();
+        show_file(path, e);
+    }
 }
 
 /* ---- showing ----------------------------------------------------------- */
@@ -438,7 +451,7 @@ void preview_title(char *out, size_t bytes)
     snprintf(out, bytes, "%s%s%s", path_base(shown), diff && n && line[0].color[0] == DK_S6 ? "  changes" : "", part);
 }
 
-static void draw_line(int x, int y, int w, const Line *l)
+static void draw_line(int x, int y, int w, const Line *l, bool found)
 {
     char part[1700];
     int from = x, all = w;
@@ -448,7 +461,7 @@ static void draw_line(int x, int y, int w, const Line *l)
         memcpy(part, l->text + i, k);
         part[k] = 0;
         /* Without colors the words of the language are told apart by weight. */
-        int used = scr_text(x, y, w, scr_style(l->color[i], DK_BG, scr_plain() && l->color[i] == DK_S3 ? VA_BOLD : 0), part);
+        int used = scr_text(x, y, w, scr_style(l->color[i], DK_BG, found || (scr_plain() && l->color[i] == DK_S3) ? VA_BOLD : 0), part);
         x += used;
         w -= used;
     }
@@ -459,11 +472,18 @@ static void draw_line(int x, int y, int w, const Line *l)
 void preview_draw(int x, int y, int w, int h)
 {
     page = imax(h, 1);
+    if (go_there)
+        top = target - 1 - page / 2;
+    go_there = false;
     top = iclamp(top, 0, imax(n - page, 0));
     if (n > page) {
         w -= 2;
         scr_bar(x + w + 1, y, h, n, top, page, scr_style(DK_DIM, DK_BG, 0));
     }
-    for (int i = 0; i < h && top + i < n; i++)
-        draw_line(x, y + i, w, &line[top + i]);
+    for (int i = 0; i < h && top + i < n; i++) {
+        bool found = top + i == target - 1;
+        draw_line(x, y + i, w, &line[top + i], found);
+        if (found)
+            scr_tint(x, y + i, w, DK_WARN);
+    }
 }

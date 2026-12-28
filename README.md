@@ -28,7 +28,9 @@ plain C with nothing but libc.
 - **Folders open in their place**, as a tree, and the list of files goes along when you
   use `cd` in the shell.
 - **Git** marks in the list of files, the branch above it, and the changed lines of a
-  file in the preview.
+  file in the preview. One key lists only what has changed, to be looked through and staged.
+- **Text in the files:** `F` finds it below this folder, and `Enter` opens the file at that line.
+- **Names to the shell:** `i` writes the chosen files to the command that you are typing.
 - **One search for everything:** `:` finds actions, programs, open tabs and the files
   in this folder and below it.
 - **Leave and come back:** `Ctrl+Space` `d` leaves everything running, and `dcos` comes
@@ -157,6 +159,11 @@ window over the program, and a click beside it closes it.
 | `n`, `R` | new folder, rename |
 | `e`, `o` | edit as text, open with another program |
 | `/` `.` `s` | filter, hidden files, order |
+| `F` | find text in the files of this folder and those below it |
+| `M` | only what git says has changed, and back |
+| `+` `-` | stage: to the next commit, or not |
+| `i`, `y` | the name to the command line of a shell, copy the path |
+| `Alt+←` `Alt+→` | back to the folder before this one, forward; also `[` `]` |
 | `b` | bookmark this folder, or take the bookmark away |
 | `:`, `Ctrl+P` | find an action, a folder, a layout, a program or a file |
 | `$` | a shell in this folder |
@@ -178,6 +185,36 @@ cursor.
 there and `g` takes the shell there. On an opened folder it is that folder itself. The filter
 finds files in the opened folders too. Folders stay open when you go elsewhere and
 come back.
+
+### Only what has changed
+
+`M` lists the files that git says have changed, from this folder and all those below it, with the
+folders in their names. The preview shows the changed lines, so going down the list goes through
+everything before a commit. `+` puts the changes of a file to the next commit (`git add`) and `-`
+takes them out of it (`git reset`); the mark of a file is green when all of it is there. The
+file itself is never changed. A removed file is there too, and a folder that is all new is one
+line, which `→` opens. The list follows what happens. `M`, `Esc` or `Backspace` shows the
+folder again, with the cursor where that file is.
+
+### Text in the files
+
+`F` asks for a text and lists every line that has it, in this folder and those below it. The
+preview is at that line, and `Enter` opens the file there in dcedit, nano, vim, less and other
+editors that take `+LINE`. Capital letters matter only if you write one. The text is taken as
+it is: `a.b` does not find `axb`.
+
+In a git repository the files that git ignores are left out (`git grep`), elsewhere the hidden
+ones if they are not shown (`grep`). Files that are not text are left out always. The first 5000
+lines are listed. `Esc` or `Backspace` shows the folder again.
+
+### Names to the shell
+
+Begin a command in a shell, such as `tar czf old.tgz `, go to the files, mark some and press `i`:
+their names are written to the command, in quotes if they need them, and the keys go to the
+shell. Nothing is run before you press `Enter`. The names are from the folder of the shell on, or
+whole paths if the files are elsewhere. It needs a shell that waits for a command.
+
+`y` copies the whole paths to the clipboard, one on each line.
 
 ### Running a file
 
@@ -715,7 +752,9 @@ as its last argument.
 | `src/files.c` | the list of files |
 | `src/find.c` | the files below a folder, and matching |
 | `src/icons.c` | icons for files, programs and actions |
-| `src/git.c` | what git says about the files |
+| `src/git.c` | what git says about the files, and staging |
+| `src/search.c` | text in the files, with grep or git |
+| `src/child.c` | a command that is run in the background |
 | `src/preview.c` | the file or folder under the cursor |
 | `src/archive.c` | the names in zip and tar packages |
 | `src/reader.c` | what git and tar say to the preview, read in the background |

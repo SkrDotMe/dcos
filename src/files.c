@@ -61,7 +61,8 @@ static int compare(const void *pa, const void *pb)
     case SORT_KIND: c = a->dir ? 0 : strcasecmp(path_ext(path_base(a->name)), path_ext(path_base(b->name))); break;
     default: break;
     }
-    return c ? c : by_name(a->name, b->name);
+    c = c ? c : by_name(a->name, b->name);
+    return c ? c : a->line - b->line;
 }
 
 Entry *files_at(const Files *f, int row)
@@ -71,14 +72,31 @@ Entry *files_at(const Files *f, int row)
 
 Entry *files_current(const Files *f) { return files_at(f, f->cur); }
 
-bool files_select(Files *f, const char *name)
+/* line 0: any of them */
+static bool select_row(Files *f, const char *name, int line)
 {
-    for (int i = 0; i < f->nv; i++)
-        if (strcmp(f->all[f->view[i]].name, name) == 0) {
+    for (int i = 0; i < f->nv; i++) {
+        const Entry *e = &f->all[f->view[i]];
+        if ((!line || e->line == line) && strcmp(e->name, name) == 0) {
             f->cur = i;
             return true;
         }
+    }
     return false;
+}
+
+bool files_select(Files *f, const char *name) { return select_row(f, name, 0); }
+
+const char *files_label(const Files *f, const Entry *e)
+{
+    return f->flat && e->parent < 0 ? e->name : path_base(e->name);
+}
+
+void files_mark(Files *f, const Entry *e, bool on)
+{
+    for (int i = 0; i < f->n; i++)
+        if (&f->all[i] == e || (e->line && strcmp(f->all[i].name, e->name) == 0))
+            f->all[i].marked = on;
 }
 
 void files_move(Files *f, int by)
@@ -110,16 +128,17 @@ void files_arrange(Files *f)
 {
     Entry *e = files_current(f);
     char *name = e ? xstrdup(e->name) : NULL;
+    int line = e ? e->line : 0;
     size_t n = (size_t)imax(f->n, 1);
     f->view = xrealloc(f->view, n * sizeof *f->view);
     f->nv = 0;
     bool *seen = xcalloc(n, sizeof *seen), *shown = xcalloc(n, sizeof *shown);
     int *rows = xmalloc(n * sizeof *rows), *first = xmalloc((n + 1) * sizeof *first), m = 0;
     for (int i = 0; i < f->n; i++) /* a folder comes before what is in it */
-        seen[i] = (f->hidden || path_base(f->all[i].name)[0] != '.') && (f->all[i].parent < 0 || seen[f->all[i].parent]);
+        seen[i] = (f->hidden || (f->flat && f->all[i].parent < 0) || path_base(f->all[i].name)[0] != '.') && (f->all[i].parent < 0 || seen[f->all[i].parent]);
     for (int i = f->n - 1; i >= 0; i--) {
         const Entry *a = &f->all[i];
-        shown[i] = seen[i] && (shown[i] || !f->filter[0] || strcasestr(path_base(a->name), f->filter));
+        shown[i] = seen[i] && (shown[i] || !f->filter[0] || strcasestr(files_label(f, a), f->filter));
         if (shown[i] && a->parent >= 0)
             shown[a->parent] = true; /* a match is seen in its folder */
     }
@@ -139,14 +158,14 @@ void files_arrange(Files *f)
     free(shown);
     free(rows);
     free(first);
-    if (!name || !files_select(f, name))
+    if (!name || !select_row(f, name, line))
         files_move(f, 0);
     free(name);
     /* Not on a folder that is there only because of what is in it. */
     e = files_current(f);
-    if (e && f->filter[0] && !strcasestr(path_base(e->name), f->filter))
+    if (e && f->filter[0] && !strcasestr(files_label(f, e), f->filter))
         for (int i = 0; i < f->nv; i++)
-            if (strcasestr(path_base(files_at(f, i)->name), f->filter)) {
+            if (strcasestr(files_label(f, files_at(f, i)), f->filter)) {
                 f->cur = i;
                 break;
             }
@@ -188,6 +207,57 @@ static int by_text(const void *a, const void *b) { return strcmp(*(char *const *
 
 typedef struct { Entry *all; int n, cap; } List;
 
+/* st: what lstat said. fd: the folder that name is in. */
+static void take_stat(Entry *e, struct stat st, int fd, const char *name)
+{
+    e->link = S_ISLNK(st.st_mode);
+    if (e->link) {
+        struct stat to;
+        if (fstatat(fd, name, &to, 0) == 0)
+            st = to;
+        else
+            e->broken = true;
+    }
+    e->dir = S_ISDIR(st.st_mode);
+    e->size = (uint64_t)st.st_size;
+    e->mtime = st.st_mtime;
+    e->mode = st.st_mode;
+}
+
+static Entry *add(List *l)
+{
+    if (l->n == l->cap)
+        l->all = xrealloc(l->all, (size_t)(l->cap = l->cap ? l->cap * 2 : 64) * sizeof *l->all);
+    return &l->all[l->n++];
+}
+
+/* Adds the files that the list is limited to. */
+static bool read_only(List *l, const Files *f)
+{
+    int fd = open(f->dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0)
+        return false;
+    for (int i = 0; i < f->nonly; i++) {
+        const Row *r = &f->only[i];
+        struct stat st;
+        Entry e = {.parent = -1, .line = r->line};
+        if (l->n && r->line && strcmp(l->all[l->n - 1].name, r->name) == 0) { /* another line of it */
+            e = l->all[l->n - 1];
+            e.line = r->line;
+        } else if (fstatat(fd, r->name, &st, AT_SYMLINK_NOFOLLOW) == 0) {
+            take_stat(&e, st, fd, r->name);
+        } else if (r->line) {
+            continue;
+        } else {
+            e.gone = e.broken = true;
+        }
+        e.name = xstrdup(r->name);
+        *add(l) = e;
+    }
+    close(fd);
+    return true;
+}
+
 /* Adds the files of a folder. parent: its place in the list, or -1. */
 static bool read_folder(List *l, const char *dir, int parent)
 {
@@ -210,33 +280,44 @@ static bool read_folder(List *l, const char *dir, int parent)
             continue; /* it is gone already */
         if (!fmt(path, sizeof path, "%s%s%s", parent < 0 ? "" : l->all[parent].name, parent < 0 ? "" : "/", de->d_name))
             continue;
-        if (l->n == l->cap)
-            l->all = xrealloc(l->all, (size_t)(l->cap = l->cap ? l->cap * 2 : 64) * sizeof *l->all);
-        Entry *e = &l->all[l->n++];
-        *e = (Entry){.name = xstrdup(path), .link = S_ISLNK(st.st_mode), .parent = parent,
-                     .depth = parent < 0 ? 0 : l->all[parent].depth + 1};
-        if (e->link) {
-            struct stat to;
-            if (fstatat(fd, de->d_name, &to, 0) == 0)
-                st = to;
-            else
-                e->broken = true;
-        }
-        e->dir = S_ISDIR(st.st_mode);
-        e->size = (uint64_t)st.st_size;
-        e->mtime = st.st_mtime;
-        e->mode = st.st_mode;
+        Entry *e = add(l);
+        *e = (Entry){.name = xstrdup(path), .parent = parent, .depth = parent < 0 ? 0 : l->all[parent].depth + 1};
+        take_stat(e, st, fd, de->d_name);
     }
     closedir(d);
     return true;
+}
+
+static void free_only(Files *f)
+{
+    for (int i = 0; i < f->nonly; i++)
+        free(f->only[i].name);
+    free(f->only);
+    f->only = NULL;
+    f->nonly = 0;
+    f->flat = false;
+}
+
+bool files_show_only(Files *f, const Row *rows, int n)
+{
+    free_only(f);
+    f->flat = rows != NULL;
+    if (n)
+        f->only = xmalloc((size_t)n * sizeof *f->only);
+    for (int i = 0; i < n; i++)
+        f->only[f->nonly++] = (Row){xstrdup(rows[i].name), rows[i].line};
+    return files_load(f, f->dir);
 }
 
 bool files_load(Files *f, const char *dir)
 {
     List l = {0};
     char path[PATH_SIZE];
-    if (!read_folder(&l, dir, -1))
+    bool again = strcmp(dir, f->dir) == 0;
+    if (!(f->flat && again ? read_only(&l, f) : read_folder(&l, dir, -1)))
         return false;
+    if (!again)
+        free_only(f);
     for (int i = 0; i < l.n && f->nopen; i++) /* it grows: a folder in an opened one may be open too */
         if (l.all[i].dir && path_join(path, sizeof path, dir, l.all[i].name) && find_open(f, path) >= 0) {
             bool opened = read_folder(&l, path, i); /* this may move the list */
@@ -245,7 +326,6 @@ bool files_load(Files *f, const char *dir)
     Entry *all = l.all;
     int n = l.n;
 
-    bool again = strcmp(dir, f->dir) == 0;
     if (again) {
         int m = 0;
         char **was = xmalloc((size_t)imax(f->n, 1) * sizeof *was);
@@ -259,7 +339,7 @@ bool files_load(Files *f, const char *dir)
     }
     Entry *cur = again ? files_current(f) : NULL;
     char *name = cur ? xstrdup(cur->name) : NULL;
-    int row = f->cur;
+    int row = f->cur, line = cur ? cur->line : 0;
     free_entries(f->all, f->n);
     f->all = all;
     f->n = n;
@@ -272,7 +352,7 @@ bool files_load(Files *f, const char *dir)
             fmt(f->dir, sizeof f->dir, "%s", dir);
     }
     files_arrange(f);
-    if (again && (!name || !files_select(f, name))) { /* the file is gone: stay in the same place */
+    if (again && (!name || !(select_row(f, name, line) || files_select(f, name)))) { /* the file is gone: stay in the same place */
         f->cur = 0;
         files_move(f, row);
     }
@@ -282,9 +362,12 @@ bool files_load(Files *f, const char *dir)
 
 int files_marked(const Files *f)
 {
-    int n = 0;
+    int n = 0, last = -1;
     for (int i = 0; i < f->n; i++)
-        n += f->all[i].marked;
+        if (f->all[i].marked) { /* the lines of a file come one after another */
+            n += last < 0 || !f->all[i].line || strcmp(f->all[i].name, f->all[last].name) != 0;
+            last = i;
+        }
     return n;
 }
 
@@ -295,5 +378,6 @@ void files_free(Files *f)
     for (int i = 0; i < f->nopen; i++)
         free(f->open[i]);
     free(f->open);
+    free_only(f);
     *f = (Files){0};
 }

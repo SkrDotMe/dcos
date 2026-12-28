@@ -128,7 +128,7 @@ class T:
         self.tmux("send-keys", "-t", "t", *k)
 
     def type(self, text):
-        self.tmux("send-keys", "-t", "t", "-l", text)
+        self.tmux("send-keys", "-t", "t", "-l", "--", text)
 
     def pick(self, name):
         """Puts the cursor on a file, by the filter."""
@@ -1597,8 +1597,8 @@ def test_news_after_detach(t):
 
 
 def git(t, *a):
-    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@localhost", *a], cwd=t.dir, check=True,
-                   env={**t.env, "GIT_CONFIG_NOSYSTEM": "1"}, capture_output=True)
+    return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@localhost", *a], cwd=t.dir, check=True,
+                          env={**t.env, "GIT_CONFIG_NOSYSTEM": "1"}, capture_output=True, text=True).stdout
 
 
 def test_git(t):
@@ -1653,6 +1653,303 @@ def test_git_does_not_run_what_the_repository_says(t):
     t.see("trunk")
     t.see("1 + words")
     assert not os.path.exists(t.home + "/ran")
+
+
+def test_names_to_the_shell(t):
+    for n in ("a", "it's $HOME", "-x", "sub/deep file"):
+        t.file(n, n)
+    t.start()
+    t.type("i")
+    t.see("No shell waits")
+    t.type("$")
+    t.see("1 shell")
+    t.see("\u2502$")
+    t.type("printf '<%s>' ")
+    t.keys("C-Space", "Tab")
+    t.see("Enter open")
+    t.pick("it's")
+    t.type("i")
+    t.wait(lambda: "printf '<%s>' 'it'\\''s $HOME'" in t.screen(), "not typed")
+    t.keys("C-Space", "Tab")
+    t.unfilter()
+    t.pick("-x")
+    t.type("i")
+    t.wait(lambda: "s $HOME' ./-x" in t.screen(), "not typed")
+    t.keys("Enter")
+    t.see("<it's $HOME><./-x>")
+    t.keys("C-Space", "Tab")
+    t.see("Enter open")
+    t.unfilter()
+    t.type("*")
+    t.see("4 marked")
+    t.type("i")
+    t.wait(lambda: "sub ./-x a 'it'" in t.screen(), "not all of them")
+
+
+def test_name_to_the_shell_from_elsewhere(t):
+    t.file("a b", "x")
+    t.file("sub/x", "x")
+    settings(t, "follow_shell = no\n")
+    t.start()
+    t.type("$")
+    t.see("\u2502$")
+    t.type("cd sub; cat -- x")          # a part of a word: a space comes between them
+    t.keys("C-Space", "Tab")
+    t.see("Enter open")
+    t.pick("a b")
+    t.type("i")
+    t.see("cat -- x 'a b'")
+    t.keys("C-u")
+    t.type("cd sub")
+    t.keys("Enter")
+    t.type("ls -d ")
+    t.keys("C-Space", "Tab")
+    t.see("Enter open")
+    t.type("i")
+    t.see(f"ls -d '{t.dir}/a b'")
+    t.keys("Enter")
+    t.wait(lambda: t.screen().count("/a b") >= 2, "not found")
+
+
+def test_copy_the_path(t):
+    t.file("one", "x")
+    t.file("two", "x")
+    t.tmux("set-option", "-g", "x", "y")
+    t.start()
+    t.tmux("set-option", "-s", "set-clipboard", "on")
+    t.pick("two")
+    t.type("y")
+    t.see(f"Copied {t.dir}/two")
+    t.wait(lambda: t.tmux("show-buffer") == t.dir + "/two", "not on the clipboard")
+    t.unfilter()
+    t.type("*y")
+    t.see("Copied 2 paths")
+    t.wait(lambda: t.tmux("show-buffer") == f"{t.dir}/one\n{t.dir}/two", "not on the clipboard")
+    t.gone("marked")
+
+
+def test_back_and_forward(t):
+    for n in ("a/x", "b/y", "b/z/w"):
+        t.file(n)
+    t.start()
+    t.see("1 of 2")
+    t.type("[")
+    t.see("This is the first folder")
+    t.keys("Down", "Enter")
+    t.see("~/work/b")
+    t.see("1 of 2")
+    t.keys("Down", "Up", "Enter")
+    t.see("~/work/b/z")
+    t.type("[")
+    t.gone("~/work/b/z")
+    t.see("~/work/b")
+    t.keys("M-Left")
+    t.gone("~/work/b")
+    t.see("2 of 2")                     # on the folder that it came from
+    t.keys("M-Right")
+    t.see("~/work/b")
+    t.type("]")
+    t.see("~/work/b/z")
+    t.type("]")
+    t.see("This is the last folder")
+    t.type("[")
+    t.gone("~/work/b/z")
+    t.keys("BSpace")                    # somewhere else: there is nothing after it
+    t.gone("~/work/b")
+    t.type("]")
+    t.see("This is the last folder")
+    t.type("[")
+    t.see("~/work/b")
+    shutil.rmtree(t.dir + "/a")
+    t.type("[")
+    t.gone("~/work/b")
+
+
+def listed(t):
+    """The files on the screen: their names and what is after them."""
+    rows = [r.split("\u2502")[0].split() for r in t.screen().split("\n")[1:-2]]
+    return [r for r in rows if r]
+
+
+def test_only_what_has_changed(t):
+    for n in ("same", "sub/deep/x", "sub/y", "sub/same", "gone", ".hidden"):
+        t.file(n, "one\n")
+    git(t, "init", "-b", "trunk")
+    git(t, "add", ".")
+    git(t, "commit", "-qm", "x")
+    t.file("sub/deep/x", "two words\n")
+    t.file("sub/y", "two\n")
+    t.file(".hidden", "two\n")
+    t.file("new/a", "two\n")
+    os.remove(t.dir + "/gone")
+    t.start()
+    t.see("trunk")
+    t.type("M")
+    t.see("changed")
+    names = lambda: [r[0] if r[0] not in "\u25b8\u25be" else r[1] for r in listed(t)]
+    t.wait(lambda: names() == ["new/", ".hidden", "gone", "sub/deep/x", "sub/y"], "not these")
+    t.pick("deep")
+    t.see("+ two words")
+    t.unfilter()
+    t.see("4 of 5")
+    t.type("+")
+    t.see("In the next commit: 1 item")
+    status = lambda: git(t, "status", "--porcelain")
+    assert "M  sub/deep/x" in status(), status()
+    t.type("-")
+    t.see("Not in the next commit: 1 item")
+    assert " M sub/deep/x" in status(), status()
+    t.keys("Up")
+    t.see("3 of 5")                     # one that is not there any more
+    t.keys("Enter")
+    t.see("gone has been removed")
+    t.type("+")
+    t.see("In the next commit: 1 item")
+    assert "D  gone" in status(), status()
+    t.file("sub/same", "three\n")       # in a folder that is watched
+    t.wait(lambda: "sub/same" in names(), "the change is not seen")
+    t.type("+")
+    t.see("That is in the next commit already")
+    t.type("*+")
+    t.see("In the next commit: 5 items")
+    t.gone("marked")
+    t.wait(lambda: "new/a" in names(), "the new file is not told")
+    git(t, "commit", "-qm", "y")
+    t.type("r")
+    t.see("Nothing has changed since the last commit")
+    t.keys("Escape")
+    t.see("same")
+    t.see("trunk")
+    t.type("+")
+    t.see("git knows of no change there")
+    t.type("MM")
+    t.see("trunk")
+
+
+def test_changed_names_are_taken_as_they_are(t):
+    t.file("a", "1")
+    git(t, "init", "-b", "trunk")       # and there is no commit yet
+    for n in ("[ab]", "*", "-A", "b"):
+        t.file(n, "1")
+    t.start()
+    t.see("trunk")
+    t.type("M")
+    t.see("changed")
+    t.pick("[ab]")
+    t.type("+")
+    t.see("In the next commit: 1 item")
+    assert git(t, "diff", "--cached", "--name-only").split() == ["[ab]"]
+    t.type("-")
+    t.see("Not in the next commit: 1 item")
+    assert git(t, "diff", "--cached", "--name-only").split() == []
+    t.unfilter()
+    t.pick("-A")
+    t.type("+")
+    t.see("In the next commit: 1 item")
+    assert git(t, "diff", "--cached", "--name-only").split() == ["-A"]
+    t.unfilter()
+    open(t.dir + "/.git/index.lock", "w").close()
+    t.type("-")
+    t.see("git: fatal: Unable to create")
+
+
+def test_changed_without_git(t):
+    t.file("a")
+    t.start()
+    t.type("M")
+    t.see("This folder is not in a git repository")
+    t.type("+")
+    t.see("This folder is not in a git repository")
+
+
+def finds(t):
+    t.type("F")
+    t.see("Find in the files:")
+    t.type("needle.")
+    t.keys("Enter")
+    t.see("3 lines in 2 files")
+    t.see('"needle."')
+    assert [[r[0], r[-1]] for r in listed(t)] == [["long.txt", "300"], ["sub/two", "1"], ["sub/two", "3"]], t.screen()
+    t.see("the needle. is here")        # the preview is at that line
+    assert "line 290" in t.screen() and "line 1\n" not in t.screen()
+    t.keys("Enter")
+    t.see(f"dcedit <+300 {t.dir}/long.txt>")
+    t.keys("C-Space", "Tab")
+    t.see("Enter open")
+    t.keys("End", "Enter")
+    t.see(f"dcedit <+3 {t.dir}/sub/two>")
+    t.keys("C-Space", "Tab")
+    t.see("Enter open")
+    t.type(" ")
+    t.see("1 marked")
+    t.type("*")                         # the lines of a file are marked together
+    t.see("1 marked")
+    t.type("*")
+    t.type("c")
+    t.see("1 item to copy")
+    t.keys("Escape")
+    t.see("sub/")
+    t.gone('"needle."')
+    t.type("F")
+    t.type("Needle.")                   # with a capital the case matters
+    t.keys("Enter")
+    t.see("1 line in 1 file")
+    t.type("F")
+    t.type("nothing like it")
+    t.keys("Enter")
+    t.see("Not found: nothing like it")
+    t.see("It is not in these files")
+    t.keys("BSpace")
+    t.see("long.txt")
+    t.see("~/work")
+
+
+def needles(t):
+    t.file("long.txt", "".join("the needle. is here\n" if i == 300 else f"line {i}\n" for i in range(1, 500)))
+    t.file("sub/two", "a Needle.\nneedles\nneedle.needle.\n")
+    t.file("sub/binary", "needle.\0")
+    t.file(".git-not/x", "needle.")
+
+
+def test_find_in_the_files(t):
+    needles(t)
+    t.start()
+    finds(t)
+    t.type(".")
+    t.see(".git-not")
+    t.type("F")
+    t.type("needle.")
+    t.keys("Enter")
+    t.see("4 lines in 3 files")
+
+
+def test_find_in_a_repository(t):
+    needles(t)
+    t.file("ignored/x", "needle.")
+    t.file(".gitignore", "ignored\n.git-not\n")
+    git(t, "init", "-b", "trunk")
+    git(t, "add", "long.txt")
+    git(t, "config", "grep.column", "true")
+    t.start()
+    t.see("trunk")
+    finds(t)
+
+
+def test_find_many(t):
+    for i in range(12):
+        t.file(f"f{i}", "word\n" * 1000)
+    t.start()
+    t.type("F")
+    t.type("word")
+    t.keys("Enter")
+    t.see("Only the first 5000 lines are shown")
+    t.keys("End")
+    t.keys("Escape")
+    t.gone('"word"')
+    t.type("F")
+    t.type("-e")                        # a text, not an option
+    t.keys("Enter")
+    t.see("Not found: -e")
 
 
 def test_no_git(t):
