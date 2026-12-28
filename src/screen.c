@@ -331,6 +331,12 @@ void scr_cursor(int x, int y, bool on)
     cur_on = on;
 }
 
+void scr_no_cursor(int x, int y, int w, int h)
+{
+    if (cur_x >= x && cur_x < x + w && cur_y >= y && cur_y < y + h)
+        cur_on = false;
+}
+
 /* ---- sending ----------------------------------------------------------- */
 
 static void add(const char *s, size_t n)

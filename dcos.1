@@ -1,4 +1,4 @@
-.TH DCOS 1 "December 2026" "dcos 0.29.0"
+.TH DCOS 1 "December 2026" "dcos 0.30.0"
 .SH NAME
 dcos \- the dc programs and your files in one terminal
 .SH SYNOPSIS
@@ -144,7 +144,10 @@ goes back.
 works in a tab of the session and anywhere else where the same user is.
 .TP
 .BR say " \fITEXT\fR, " warn " \fITEXT\fR"
-Show a message on the last line, or when the user comes back.
+Show a message on a card over the programs and on the last line, or when the user comes back.
+The card of
+.B warn
+stays until a key is pressed.
 .TP
 .BR open " \fIFILE\fR[:\fILINE\fR]"
 Open a file in its program, or show a folder. The file is never run.
@@ -194,7 +197,7 @@ The exit code is 0 when it was done, 1 when it could not be, and 2 when the orde
 .SH FILES
 .TP
 .I ~/.config/dcos/config
-.BR theme ", " prefix ", " files " (tab, window or side), " panel " (side, low or none), " split " (15\-80, per cent), " hidden ", " load ", " song ", " visualizer ", " docker_news " and " git " (yes or no), " docker_top " (0\-9), " quiet " (seconds), " history " (lines) and " saver " (minutes),"
+.BR theme ", " prefix ", " files " (tab, window or side), " panel " (side, low or none), " split " (15\-80, per cent), " hidden ", " load ", " song ", " visualizer ", " docker_news " and " git " (yes or no), " docker_top " (0\-9), " quiet " (seconds), " history " (lines), " notices " (seconds) and " saver " (minutes),"
 and others, as
 .IR "key = value" .
 .B dcos \-\-config

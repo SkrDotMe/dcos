@@ -43,7 +43,7 @@
 #include "term.h"
 #include "text.h"
 
-#define VERSION "0.29.0"
+#define VERSION "0.30.0"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -145,6 +145,7 @@ static bool visualizer = true, docker_news = true;
 static int docker_top = 3; /* so many of the busiest containers are on the panel */
 static bool show_song = true, show_git = true, dimmed = true, shiny = true, ascii_only;
 static int quiet_after = 10; /* seconds; 0: silence is not told */
+static int notices = 8;      /* seconds that a card is seen; 0: the last line is enough */
 
 static int theme_pick = DK_SHARED, color_bits;
 static bool painted = true;
@@ -819,6 +820,7 @@ static void edit(const char *path, int line)
 
 static void ask_run(const char *path);
 static void drop_pane(int i);
+static void leave_cards_of(const Pane *p);
 
 /* Runs a file in a tab of its own, in the folder where it is. */
 static bool run_program(const char *path)
@@ -892,6 +894,7 @@ static void tell_waiters(const Pane *p, bool closed);
 static void drop_pane(int i)
 {
     tell_waiters(panes[i], true);
+    leave_cards_of(panes[i]);
     Pane *p = panes[i], *now = pane();
     bool files_next = names_dropped(p);
     if (stacked && (p == slot[0] || p == slot[1])) { /* the other one gets the room */
@@ -928,6 +931,79 @@ static void drop_pane(int i)
 
 static void names_edited(bool well);
 
+/* ---- cards -------------------------------------------------------------- */
+
+/* What should not be missed is also on a card over the programs, the newest one on top.
+ * A bad one waits for a key after its time, as nobody may be looking. */
+typedef struct {
+    Pane *p; /* a click goes to it, or NULL */
+    int role;
+    const char *title, *icon;
+    time_t at;
+    uint64_t born;
+    char text[600];
+    int x, y, w, h; /* where it was drawn; w is 0 if there was no room */
+} Card;
+enum { CARDS = 4, CARD_LINES = 4, BLINK = 250 };
+static Card cards[CARDS];
+static int ncards;
+static uint64_t cards_at; /* when they change by themselves */
+
+static void drop_card(int i)
+{
+    memmove(cards + i, cards + i + 1, (size_t)(--ncards - i) * sizeof *cards);
+    dirty = true;
+}
+
+static void add_card(Pane *p, int role, const char *title, const char *icon, const char *text)
+{
+    if (!notices)
+        return;
+    for (int i = ncards - 1; i >= 0; i--)
+        if ((p && cards[i].p == p) || strcmp(cards[i].text, text) == 0) /* the new one tells more */
+            drop_card(i);
+    if (ncards == CARDS)
+        ncards--;
+    memmove(cards + 1, cards, (size_t)ncards++ * sizeof *cards);
+    cards[0] = (Card){.p = p, .role = role, .title = title, .icon = icon, .at = time(NULL), .born = now_ms()};
+    snprintf(cards[0].text, sizeof cards[0].text, "%s", text);
+    cards_at = 0;
+    dirty = true;
+}
+
+/* Its tab was looked at. */
+static void drop_cards_of(const Pane *p)
+{
+    for (int i = ncards - 1; i >= 0; i--)
+        if (cards[i].p == p)
+            drop_card(i);
+}
+
+/* The tab is closed, but what was told is still news. */
+static void leave_cards_of(const Pane *p)
+{
+    for (int i = 0; i < ncards; i++)
+        if (cards[i].p == p)
+            cards[i].p = NULL;
+}
+
+/* Takes away those whose time is over. Milliseconds to the next change, or -1. */
+static int cards_wait(uint64_t t, bool key)
+{
+    int wait = -1;
+    for (int i = ncards - 1; i >= 0; i--) {
+        uint64_t age = t - cards[i].born, life = (uint64_t)notices * 1000;
+        if (age >= life && (key || cards[i].role != DK_BAD)) {
+            drop_card(i);
+            continue;
+        }
+        int next = age < 3 * BLINK ? (int)(BLINK - age % BLINK) : age < life ? (int)(life - age) : -1;
+        if (next >= 0 && (wait < 0 || next < wait))
+            wait = next;
+    }
+    return wait;
+}
+
 /* What has happened while nobody looked, for the one who comes back. */
 static struct { time_t at; char text[160]; } news[50];
 static int nnews, older_news;
@@ -946,6 +1022,12 @@ static void tell(Pane *p, Note note, const char *f, ...)
     if (term_attached() && !saver) {
         if (p && !(message[0] && message_bad)) /* a job tells for itself */
             say("%s", t);
+        if (p && note == NOTE_BELL)
+            add_card(p, DK_WARN, "Bell", I_BELL, t);
+        else if (p && note == NOTE_READY && p->job_status <= 0)
+            add_card(p, DK_GOOD, "Ready", I_GOOD, t);
+        else if (p && (note == NOTE_READY || (note == NOTE_ENDED && p->status)))
+            add_card(p, DK_BAD, "Failed", I_BAD, t);
         return;
     }
     if (nnews == LEN(news)) {
@@ -977,6 +1059,7 @@ static void notice(bool bad_one, const char *f, ...)
         complain("%s", t);
     else
         say("%s", t);
+    add_card(NULL, bad_one ? DK_BAD : DK_GOOD, bad_one ? "Warning" : "Message", bad_one ? I_WARN : I_INFO, t);
     notice_until = now_ms() + 4000;
 }
 
@@ -1046,6 +1129,7 @@ static void look_after_panes(void)
             load_own();
         if (looked) {
             p->note = NOTE_NONE;
+            drop_cards_of(p);
             if (p->wrote + 1000 < now_ms())
                 p->writing_since = 0; /* its silence has been seen */
         }
@@ -3212,6 +3296,71 @@ static void draw_panel(void)
     }
 }
 
+/* As much of the text as fits on a line of w columns, whole words if it can be.
+ * Returns the rest. */
+static const char *one_line(const char *s, int w, char *out, size_t size)
+{
+    size_t n = strlen(s), i = 0, word = 0;
+    uint32_t cp;
+    for (int used = 0; i < n && i + 5 < size;) {
+        size_t k = (size_t)utf8_decode(s + i, n - i, &cp);
+        if (s[i] == ' ')
+            word = i;
+        used += vt_width(cp);
+        if (used > w)
+            break;
+        i += k;
+    }
+    if (i < n && word)
+        i = word;
+    snprintf(out, size, "%.*s", (int)i, s);
+    return s + i + strspn(s + i, " ");
+}
+
+static void draw_cards(void)
+{
+    Span s = mode == M_GLANCE ? (Span){0, W} : program_span();
+    uint64_t t = now_ms();
+    int y = 1;
+    for (int i = 0; i < ncards; i++) {
+        Card *c = &cards[i];
+        char line[CARD_LINES][400], head[60], when[16];
+        const char *rest = c->text;
+        struct tm tm;
+        int n = 0, w = iclamp(scr_width(c->text) + 4, 34, imin(64, s.w - 4));
+        while (*rest && n < CARD_LINES)
+            rest = one_line(rest, w - 4, line[n++], sizeof line[0]);
+        c->w = 0;
+        if (y + n + 2 > H - 1)
+            continue;
+        c->x = s.x + s.w - w - 2;
+        c->y = y;
+        c->w = w;
+        c->h = n + 2;
+        y += c->h;
+        /* It blinks twice when it comes. */
+        uint64_t age = t - c->born;
+        Style edge = scr_style(c->role, DK_PANEL, 0), top = scr_style(c->role, DK_PANEL, VA_BOLD | VA_REVERSE);
+        Style in = age < 3 * BLINK && age / BLINK != 1 ? top : scr_style(DK_BRIGHT, DK_PANEL, VA_BOLD);
+        scr_box(c->x, c->y, w, c->h, "");
+        scr_frame(c->x, c->y, w, c->h, edge);
+        scr_fill(c->x, c->y, w, 1, top);
+        strftime(when, sizeof when, "%H:%M", localtime_r(&c->at, &tm));
+        snprintf(head, sizeof head, "%s %s", icon_or(c->icon, c->role == DK_GOOD ? "*" : "!"), c->title);
+        scr_text(c->x + 2, c->y, w - 14, top, head);
+        scr_text(c->x + w - 10, c->y, 5, top, when);
+        scr_text(c->x + w - 3, c->y, 1, top, icon_or(I_CLOSE, ascii_only ? "x" : "×"));
+        scr_fill(c->x + 1, c->y + 1, w - 2, n, in);
+        for (int k = 0; k < n; k++)
+            scr_text(c->x + 2, c->y + 1 + k, w - 4, in, line[k]);
+        if (*rest)
+            scr_text(c->x + w - 3, c->y + n, 1, in, ascii_only ? ">" : "…");
+        if (c->p)
+            scr_text(c->x + 2, c->y + n + 1, w - 4, edge, " a click goes there ");
+        scr_no_cursor(c->x, c->y, w, c->h);
+    }
+}
+
 static void draw(void)
 {
     icons_use(icons && !ascii_only);
@@ -3234,6 +3383,7 @@ static void draw(void)
         keys_box.n = 0;
         draw_glance();
         draw_status();
+        draw_cards();
         scr_flush();
         return;
     }
@@ -3278,6 +3428,7 @@ static void draw(void)
     case M_PALETTE: draw_palette(); break;
     default: break;
     }
+    draw_cards();
     scr_flush();
 }
 
@@ -5361,6 +5512,7 @@ static void take_key(const Event *ev)
         pane_send(saver, b, (size_t)vt_key(saver->vt, ev->key, ev->mods, b));
         return;
     }
+    cards_wait(now_ms(), true);
     switch (mode) {
     case M_BOOT: mode = M_MAIN; open_news(); return;
     case M_NEWS: close_news(); return;
@@ -5522,10 +5674,7 @@ static void container_news(const char *text)
 {
     if (!docker_news)
         return;
-    if (term_attached() && !saver)
-        complain("%s", text);
-    else
-        tell(NULL, NOTE_NONE, "%s", text);
+    notice(true, "%s", text);
 }
 
 static void panel_mouse(const Event *ev)
@@ -5603,6 +5752,29 @@ static void take_mouse(void)
     }
 }
 
+/* A click on a card goes to the tab that it tells of, and one on the cross does not. */
+static bool cards_mouse(const Event *ev)
+{
+    static bool pressed; /* the button that goes up is not for the program below */
+    bool mine = pressed && ev->act != MA_WHEEL;
+    if (ev->act == MA_UP)
+        pressed = false;
+    if (ev->act != MA_DOWN)
+        return mine;
+    pressed = false;
+    for (int i = 0; i < ncards; i++) {
+        const Card *c = &cards[i];
+        if (ev->x < c->x || ev->x >= c->x + c->w || ev->y < c->y || ev->y >= c->y + c->h)
+            continue;
+        int to = c->p && mode == M_MAIN && !(ev->y == c->y && ev->x >= c->x + c->w - 4) ? index_of(c->p) : -1;
+        drop_card(i);
+        if (to >= 0)
+            show_pane(to);
+        return pressed = true;
+    }
+    return false;
+}
+
 static void mouse(const Event *ev)
 {
     static enum { NOT, SIDE, MIDDLE, PANEL } dragging;
@@ -5614,7 +5786,7 @@ static void mouse(const Event *ev)
             end_dcsaver(saver);
         return;
     }
-    if (W < MIN_W || H < MIN_H || mode == M_PROMPT)
+    if (W < MIN_W || H < MIN_H || cards_mouse(ev) || mode == M_PROMPT)
         return;
     if (mode == M_CONFIRM) {
         int x = ev->x - answers_x;
@@ -6443,7 +6615,7 @@ static struct {
     {"follow", &follow, NULL, 1, 0, 1, ""}, {"follow_shell", &follow_shell, NULL, 1, 0, 1, ""},
     {"shine", &shiny, NULL, 1, 0, 1, ""}, {"dim", &dimmed, NULL, 1, 0, 1, ""},
     {"quiet", NULL, &quiet_after, 10, 0, 86400, ""}, {"icons", &icons, NULL, 0, 0, 1, ""}, {"marks", &marks, NULL, 1, 0, 1, ""},
-    {"history", NULL, &pane_history, 3000, 100, 50000, ""},
+    {"history", NULL, &pane_history, 3000, 100, 50000, ""}, {"notices", NULL, &notices, 8, 0, 3600, ""},
     {"saver", NULL, &saver_after, 0, 0, 1440, ""},
 };
 static int applied; /* how many settings got another value */
@@ -6889,6 +7061,11 @@ int main(int argc, char **argv)
             palette_work();
         if (mouse_back && t >= mouse_back)
             take_mouse();
+        if (ncards && t >= cards_at) {
+            int next = cards_wait(t, false);
+            cards_at = next < 0 ? t + 60000 : t + (uint64_t)next;
+            dirty = true;
+        }
         int wait = -1;
         /* Programs that write much are drawn 60 times a second, keys at once. */
         if (!term_attached() || term_pending()) {
@@ -6927,6 +7104,8 @@ int main(int argc, char **argv)
             wait = (int)(split_save_at - t);
         if (soon >= 0 && (wait < 0 || wait > soon))
             wait = soon;
+        if (ncards && term_attached() && (wait < 0 || t + (uint64_t)wait > cards_at))
+            wait = (int)(cards_at - t);
         if (turn_at && (wait < 0 || t + (uint64_t)wait > turn_at))
             wait = (int)(turn_at - t);
         if (mouse_back && (wait < 0 || t + (uint64_t)wait > mouse_back))

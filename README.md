@@ -400,7 +400,7 @@ daemon runs in another machine, as that of Docker Desktop does, or without root 
 A click on `DOCKER` opens dcdocker or goes to it. A click on a container opens a dcdocker
 that shows it, which needs dcdocker 0.4; an older one is opened as it is.
 
-When a container gets into trouble, dcos tells about it on the last line, or after you come
+When a container gets into trouble, dcos tells about it on a [card](#cards), or after you come
 back if you have detached. It does so without the panel too, and with `docker_news = no` not
 at all.
 
@@ -591,6 +591,21 @@ its folder instead. Hidden files are found when they are shown in the list. Link
 not followed, other disks are left out, and in a very large folder the 50,000 nearest
 files are found.
 
+### Cards
+
+What you should not miss comes on a card at the upper right corner of the programs, blinks twice
+and is on the last line too:
+
+- a message of `dcos --do say` or `warn`, and how an action in the background ended
+- a command that took a while and got ready or failed in a tab you do not see
+- a bell in a tab you do not see, such as from a program that waits for your answer
+- a program that ended with an error there, and a container in trouble
+
+A click on it goes to the tab it tells of, and one on the cross only takes it away. It goes by
+itself in 8 seconds, but a red one stays after that until you press a key. The keys go to the
+program all the time. `notices = 20` in the settings keeps them longer, and with `notices = 0`
+there is only the last line.
+
 ### The load on the last line
 
 When there is no panel, `CPU` and `MEM` are on the last line of a window of 80 columns. One of
@@ -643,6 +658,7 @@ follow_shell = yes    # no keeps the files where they are when you use cd in a s
 shine = yes           # no leaves the names of the dc programs plain
 dim = yes             # no draws the sides without the keys as bright as the other
 quiet = 10            # seconds of silence before a tab says so, 0 never
+notices = 8           # seconds that a card is seen (0-3600), 0 only the last line
 saver = 0             # minutes without a key before dcsaver starts, 0 never
 ```
 
@@ -802,7 +818,7 @@ or sign that dcos does not use there itself will do. The command is run by `sh` 
 the files show, and `"$@"` stands for the marked files, or else the one under the cursor, with
 their whole paths. Keep the quotes, as they hold names with spaces together.
 
-It gets a tab of its own. With `tab = no` it runs in the background, and the last line tells when it
+It gets a tab of its own. With `tab = no` it runs in the background, and a [card](#cards) tells when it
 is ready, or the first line of its complaint. Changes to the file are in use at once. Actions are
 read only from there and never from the folder you are in, so what you download cannot bring any.
 
@@ -819,7 +835,7 @@ dcos --do beside "tail -f server.log"
 
 | Command | |
 |---|---|
-| `say TEXT`, `warn TEXT` | a message on the last line, whichever tab is open. If nobody is there, it waits until you come back |
+| `say TEXT`, `warn TEXT` | a message on a [card](#cards), whichever tab is open. If nobody is there, it waits until you come back |
 | `open FILE[:LINE]` | opens a file in its program, or shows a folder. It never runs the file |
 | `run COMMAND` | a program, or a command of the shell, in a new tab |
 | `split [COMMAND]`, `beside [COMMAND]` | the same below the program that is seen, or at its right side. Without a command it is a shell |

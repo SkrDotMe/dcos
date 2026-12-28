@@ -54,6 +54,7 @@ bool scr_plain(void); /* there are no colors */
  * other. at: the column under a gleam that moves over it, or a negative number. */
 void scr_shine(int x, int y, int w, bool selected, double at);
 void scr_cursor(int x, int y, bool on);
+void scr_no_cursor(int x, int y, int w, int h); /* something is over it there */
 void scr_redraw(void); /* send everything the next time */
 void scr_flush(void);
 

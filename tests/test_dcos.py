@@ -961,7 +961,7 @@ def test_every_setting_is_told(t):
     with open(top + "/src/main.c") as f:
         table = f.read().split("} settings[] = {")[1].split("};")[0]
     names = re.findall(r'\{(?:\.key = )?"(\w+)"', table)
-    assert len(names) == 25
+    assert len(names) == 26
     assert sorted(names) == sorted(re.findall(r"^#?(\w+) = ", said, re.M))
     # The values that are told to be the default ones are.
     usual = dict(re.findall(r'\{"(\w+)", \S+ \S+ (\d+)', table))
@@ -3476,6 +3476,7 @@ def test_do_say(t):
     t.see("hello")
     time.sleep(4)
     t.type("c")
+    t.patience = 9                      # the card
     t.gone("hello")
     do(t, "warn", "x" * 5000)           # is cut
     t.see("x" * 50)
@@ -3486,6 +3487,78 @@ def test_do_say(t):
     t.tmux("kill-server")
     t.start(boot=False)
     t.see("while you were away")
+
+
+def test_cards(t):
+    settings(t, "notices = 2")
+    t.start()
+    t.type("$")
+    t.see("1 shell")
+    do(t, "say", "the build of everything is ready and it is " + "very " * 14 + "good")
+    t.see("* Message")
+    rows = t.screen().split("\n")
+    y = next(i for i, l in enumerate(rows) if "* Message" in l)
+    assert y == 1 and "the build" in rows[2] and "good" in rows[3] + rows[4], t.screen()
+    t.gone("* Message")                 # by itself
+    t.see("the build of")               # the last line has it
+    do(t, "warn", "it failed")
+    t.see("! Warning")
+    time.sleep(2.5)
+    assert "! Warning" in t.screen()    # nobody may have looked
+    t.type("echo a$((40+2))")
+    t.keys("Enter")
+    t.see("a42")                        # the keys were for the program
+    t.gone("! Warning")
+    for i in range(6):
+        do(t, "warn", f"number {i}")
+    t.see("number 5")
+    assert t.screen().count("! Warning") == 4 and "number 1" not in t.screen(), t.screen()
+    do(t, "warn", "number 5")           # the same again
+    time.sleep(0.3)
+    assert t.screen().count("! Warning") == 4
+    x, y = at(t, "! Warning")
+    click(t, x + 3, y)                  # no tab to go to
+    t.wait(lambda: t.screen().count("! Warning") == 3, "the card stays")
+
+
+def test_card_goes_to_its_tab(t):
+    t.env["SHELL"] = "/bin/bash"        # tells how a command ended
+    settings(t, "notices = 30")
+    t.start()
+    t.type("$")
+    t.see("1 shell")
+    t.type("(sleep 1.5; false)")
+    t.keys("Enter")
+    t.keys("C-Space", "$")
+    t.see("2 shell")
+    t.see("! Failed")
+    t.see("a click goes there")
+    x, y = at(t, "a click goes")
+    click(t, x, y)
+    t.gone("! Failed")
+    t.see("(sleep 1.5; false)")
+    t.type("sleep 1.5")
+    t.keys("Enter")
+    t.keys("C-Space", "2")
+    t.see("* Ready")
+    t.keys("C-Space", "1")              # it is seen there
+    t.gone("* Ready")
+    t.type("sleep 1.5; printf '\\a'")
+    t.keys("Enter")
+    t.keys("C-Space", "2")
+    t.see("! Bell")
+    rows = t.screen().split("\n")
+    click(t, rows[1].index("×"), 1)      # only away
+    t.gone("! Bell")
+    assert "sleep 1.5" not in t.screen()
+
+
+def test_no_cards(t):
+    settings(t, "notices = 0")
+    t.start()
+    do(t, "warn", "only a line")
+    t.see("only a line")
+    assert "Warning" not in t.screen()
 
 
 def test_do_from_a_shell_of_the_session(t):
@@ -3672,6 +3745,7 @@ tab = no
 
 
 def test_own_actions(t):
+    settings(t, "notices = 0")          # a card would be over what is looked for
     t.file(".config/dcos/actions", OWN, t.home)
     t.file("a b", "1")
     t.file("c'd", "2")
