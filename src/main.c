@@ -43,7 +43,7 @@
 #include "term.h"
 #include "text.h"
 
-#define VERSION "0.30.0"
+#define VERSION "0.30.1"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -941,6 +941,7 @@ typedef struct {
     const char *title, *icon;
     time_t at;
     uint64_t born;
+    int times; /* the same has been told */
     char text[600];
     int x, y, w, h; /* where it was drawn; w is 0 if there was no room */
 } Card;
@@ -959,13 +960,18 @@ static void add_card(Pane *p, int role, const char *title, const char *icon, con
 {
     if (!notices)
         return;
-    for (int i = ncards - 1; i >= 0; i--)
-        if ((p && cards[i].p == p) || strcmp(cards[i].text, text) == 0) /* the new one tells more */
+    int times = 1;
+    for (int i = ncards - 1; i >= 0; i--) {
+        bool again = cards[i].role == role && strcmp(cards[i].text, text) == 0;
+        if (again)
+            times += cards[i].times;
+        if (again || (p && cards[i].p == p)) /* the new one tells more */
             drop_card(i);
+    }
     if (ncards == CARDS)
         ncards--;
     memmove(cards + 1, cards, (size_t)ncards++ * sizeof *cards);
-    cards[0] = (Card){.p = p, .role = role, .title = title, .icon = icon, .at = time(NULL), .born = now_ms()};
+    cards[0] = (Card){.p = p, .role = role, .title = title, .icon = icon, .at = time(NULL), .born = now_ms(), .times = times};
     snprintf(cards[0].text, sizeof cards[0].text, "%s", text);
     cards_at = 0;
     dirty = true;
@@ -3342,12 +3348,16 @@ static void draw_cards(void)
         uint64_t age = t - c->born;
         Style edge = scr_style(c->role, DK_PANEL, 0), top = scr_style(c->role, DK_PANEL, VA_BOLD | VA_REVERSE);
         Style in = age < 3 * BLINK && age / BLINK != 1 ? top : scr_style(DK_BRIGHT, DK_PANEL, VA_BOLD);
-        scr_box(c->x, c->y, w, c->h, "");
+        scr_fill(c->x, c->y, w, c->h, edge); /* no shadow: beside it are the marks of commands */
         scr_frame(c->x, c->y, w, c->h, edge);
         scr_fill(c->x, c->y, w, 1, top);
         strftime(when, sizeof when, "%H:%M", localtime_r(&c->at, &tm));
         snprintf(head, sizeof head, "%s %s", icon_or(c->icon, c->role == DK_GOOD ? "*" : "!"), c->title);
-        scr_text(c->x + 2, c->y, w - 14, top, head);
+        int used = scr_text(c->x + 2, c->y, w - 14, top, head);
+        if (c->times > 1) {
+            snprintf(head, sizeof head, ascii_only ? "x%d" : "\u00d7%d", c->times);
+            scr_text(c->x + 3 + used, c->y, w - 15 - used, top, head);
+        }
         scr_text(c->x + w - 10, c->y, 5, top, when);
         scr_text(c->x + w - 3, c->y, 1, top, icon_or(I_CLOSE, ascii_only ? "x" : "×"));
         scr_fill(c->x + 1, c->y + 1, w - 2, n, in);

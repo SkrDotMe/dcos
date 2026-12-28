@@ -401,12 +401,14 @@ static void add_pen(const VCell *c)
     static const struct { uint8_t bit; const char *code; } at[] = {
         {VA_BOLD, ";1"}, {VA_DIM, ";2"}, {VA_ITALIC, ";3"}, {VA_UNDERLINE, ";4"},
         {VA_REVERSE, ";7"}, {VA_HIDDEN, ";8"}, {VA_STRIKE, ";9"}};
+    /* Some terminals do not reverse other colours than their own 16, so it is done here. */
+    bool swap = c->attr & VA_REVERSE && depth >= 8;
     adds("\x1b[0");
     for (int i = 0; i < LEN(at); i++)
-        if (c->attr & at[i].bit)
+        if (c->attr & at[i].bit && !(swap && at[i].bit == VA_REVERSE))
             adds(at[i].code);
-    add_color(c->fg, false);
-    add_color(c->bg, true);
+    add_color(swap ? rgb(c->bg, true) : c->fg, false);
+    add_color(swap ? rgb(c->fg, false) : c->bg, true);
     adds("m");
 }
 

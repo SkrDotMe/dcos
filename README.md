@@ -603,7 +603,7 @@ and is on the last line too:
 
 A click on it goes to the tab it tells of, and one on the cross only takes it away. It goes by
 itself in 8 seconds, but a red one stays after that until you press a key. The keys go to the
-program all the time. `notices = 20` in the settings keeps them longer, and with `notices = 0`
+program all the time. The same message again is counted on its card: `×3`. `notices = 20` in the settings keeps them longer, and with `notices = 0`
 there is only the last line.
 
 ### The load on the last line

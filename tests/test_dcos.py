@@ -3516,6 +3516,11 @@ def test_cards(t):
     do(t, "warn", "number 5")           # the same again
     time.sleep(0.3)
     assert t.screen().count("! Warning") == 4
+    assert "! Warning ×2" in t.screen()
+    top, text = t.screen("-e").split("\n")[1:3]
+    assert not re.search(r"\x1b\[(\d+;)*7m", top), repr(top)   # not every terminal reverses colors
+    ground = [re.findall(r"48;[\d;]+", s)[-1] for s in (top.split("! Warning")[0], text.split("number 5")[0])]
+    assert ground[0] != ground[1], ground
     x, y = at(t, "! Warning")
     click(t, x + 3, y)                  # no tab to go to
     t.wait(lambda: t.screen().count("! Warning") == 3, "the card stays")
