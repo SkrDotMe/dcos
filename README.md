@@ -77,6 +77,10 @@ Commands in a shell. The first one is chosen, and `y` copies what it wrote.
 
 ![Three commands with their results at the right end, one of them highlighted](screenshots/shell.png)
 
+What you should not miss comes on a card. A command failed in the other tab, and a click goes there:
+
+![Two cards at the upper right corner: a message, and a command that failed](screenshots/cards.png)
+
 All programs at a glance. A command has run in the shell for 7 seconds.
 
 ![Four programs side by side, one of them chosen](screenshots/glance.png)
