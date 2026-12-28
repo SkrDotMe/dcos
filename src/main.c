@@ -31,6 +31,7 @@
 #include "panel.h"
 #include "places.h"
 #include "preview.h"
+#include "rename.h"
 #include "screen.h"
 #include "search.h"
 #include "session.h"
@@ -40,7 +41,7 @@
 #include "sound.h"
 #include "term.h"
 
-#define VERSION "0.26.0"
+#define VERSION "0.27.0"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -810,10 +811,12 @@ static void open_current(void)
 }
 
 static void list_picks(void);
+static bool names_dropped(const Pane *p);
 
 static void drop_pane(int i)
 {
     Pane *p = panes[i], *now = pane();
+    bool files_next = names_dropped(p);
     if (stacked && (p == slot[0] || p == slot[1])) { /* the other one gets the room */
         now = slot[p == slot[0]];
         stacked = false;
@@ -842,7 +845,11 @@ static void drop_pane(int i)
     }
     if (mode == M_PALETTE) /* the tabs have other numbers now */
         list_picks();
+    if (files_next && mode == M_MAIN)
+        focus(false); /* where it was started from */
 }
+
+static void names_edited(bool well);
 
 /* What has happened while nobody looked, for the one who comes back. */
 static struct { time_t at; char text[160]; } news[50];
@@ -916,6 +923,8 @@ static void follow_cd(Pane *p)
     free(name);
 }
 
+static bool naming_in(const Pane *p);
+
 static void look_after_panes(void)
 {
     char took[32];
@@ -969,6 +978,12 @@ static void look_after_panes(void)
             snprintf(how, sizeof how, "%s was ended by signal %d", p->name, WTERMSIG(p->status));
         else
             snprintf(how, sizeof how, "%s ended with code %d", p->name, WEXITSTATUS(p->status));
+        if (naming_in(p)) {
+            names_edited(well);
+            drop_pane(i--);
+            focus(false);
+            continue;
+        }
         if (!looked)
             tell(p, NOTE_ENDED, "%s", how);
         if (strcmp(p->name, "shell") == 0 || (well && p->vt->had_alt)) {
@@ -1336,8 +1351,39 @@ static int draw_hints(int x, int y, int w, const Hint *h, int n)
 /* Columns before a name: lines of the folders above it, and the sign of a folder. */
 static int indent(const Entry *e, int w) { return imin(2 * e->depth + 2, imax(w / 2, 2)); }
 
-static bool dates_fit(int w) { return w >= 48 && !(files.flat && listing == FOUND_LINES); }
-static int name_width(int w) { return w - 3 - 7 - (dates_fit(w) ? 13 : 0); }
+/* The time of a file: with the hour, or in a narrow list how long ago it was, if the
+ * names leave room for it. */
+static enum { NO_TIME, AGE, DATE } times;
+static int time_width(void) { return times == DATE ? 13 : times == AGE ? 7 : 0; }
+static int name_width(int w) { return w - 3 - 7 - time_width(); }
+
+static void fit_times(int w)
+{
+    times = files.flat && listing == FOUND_LINES ? NO_TIME : w >= 48 ? DATE : w >= 32 ? AGE : NO_TIME;
+    int room = name_width(w) - (icons_on() ? 2 : 0) - 1;
+    for (int i = 0; i < files.nv && times == AGE; i++) {
+        const Entry *e = files_at(&files, i);
+        if (2 * e->depth + 2 + scr_width(files_label(&files, e)) > room)
+            times = NO_TIME;
+    }
+}
+
+/* At most 6 columns. */
+static void age_text(char out[24], time_t t, time_t now)
+{
+    struct tm tm;
+    int64_t s = (int64_t)now - t;
+    if (s < 60)
+        snprintf(out, 24, s < -60 ? "future" : "now");
+    else if (s < 3600)
+        snprintf(out, 24, "%d min", (int)(s / 60));
+    else if (s < 86400)
+        snprintf(out, 24, "%d h", (int)(s / 3600));
+    else if (s < 7 * 86400)
+        snprintf(out, 24, "%d d", (int)(s / 86400));
+    else
+        strftime(out, 24, s < 300 * 86400 ? "%e %b" : "%Y", localtime_r(&t, &tm));
+}
 
 /* "main +1 -2", or with icons a sign for a branch and arrows. */
 static const char *branch_text(void)
@@ -1400,7 +1446,7 @@ static void draw_files(void)
         scr_text(s.x + 2, s.y + 2, s.w - 3, scr_style(DK_DIM, DK_BG, 0),
                  files.filter[0] ? "Nothing matches" : files.flat && listing == CHANGED_FILES ? "Nothing has changed since the last commit"
                  : files.flat ? search_running() ? "Searching" : "It is not in these files" : files.n ? "Only hidden files. Press ." : "An empty folder");
-    bool dates = dates_fit(s.w);
+    fit_times(s.w);
     int name_w = name_width(s.w);
     time_t t = time(NULL);
     for (int i = 0; i < high && files.top + i < files.nv; i++) {
@@ -1455,14 +1501,22 @@ static void draw_files(void)
             scr_text(s.x + 1 + name_w, y, 1, row == files.cur && on ? side
                      : scr_style(mark == 'U' ? DK_BAD : mark == '?' ? DK_DIM : staged ? DK_GOOD : DK_WARN,
                                  row == files.cur ? DK_PANEL : bg, VA_BOLD), git_sign(mark));
-        if (!e->dir && !e->gone) {
-            if (e->line)
+        if (e->dir ? e->counted : !e->gone) {
+            if (e->dir && e->counted == COUNTING)
+                snprintf(size, sizeof size, "...");
+            else if (e->dir)
+                size_text(size, e->sum);
+            else if (e->line)
                 snprintf(size, sizeof size, "%d", e->line);
             else
                 size_text(size, e->size);
             scr_text(s.x + 2 + name_w + 6 - (int)strlen(size), y, 6, side, size);
         }
-        if (dates && !e->gone) {
+        if (times == AGE && !e->gone) {
+            age_text(when, e->mtime, t);
+            scr_text(s.x + s.w - 1 - (int)strlen(when), y, 6, side, when);
+        }
+        if (times == DATE && !e->gone) {
             struct tm tm;
             localtime_r(&e->mtime, &tm);
             bool near = e->mtime <= t + 3600 && e->mtime > t - 300 * 86400;
@@ -1479,7 +1533,7 @@ static void draw_preview(Area s)
     bool staged;
     if (!e || !current_path(path, sizeof path))
         path[0] = 0;
-    char mark = e && !e->dir ? git_mark(e->name, &staged) : 0;
+    char mark = e && !e->dir && !e->line ? git_mark(e->name, &staged) : 0; /* a found line is in the whole file */
     scr_fill(s.x, s.y, s.w, 1, scr_style(DK_TEXT, DK_PANEL, 0));
     preview_load(path, e, files.hidden, diffs && (mark == 'M' || mark == 'U'), redraw);
     preview_draw(s.x + 1, s.y + 1, s.w - 1, s.h - 1);
@@ -2074,7 +2128,9 @@ static const Hint help[] = {
     {"Space", "mark; * turns the marks around, Esc clears them"},
     {"c  x  v", "copy, cut, paste into this folder"},
     {"d", "move to the trash; u undoes the last change"},
-    {"n  R", "new folder, rename"},
+    {"n  N", "new folder, new file"},
+    {"R", "rename; many marked ones in the editor, a name on each line"},
+    {"z", "count how much there is in the folders of the list"},
     {"e  o", "edit as text, open with another program"},
     {"/  .  s", "filter, hidden files, order"},
     {"F", "find text in the files of this folder and those below it"},
@@ -2151,6 +2207,8 @@ static const struct {
     const char *icon;
 } actions[] = {
     {"New folder", "n", IN_FILES, 'n', I_FOLDER},
+    {"New file", "N", IN_FILES, 'N', I_FILE},
+    {"Count how much there is in the folders", "z", IN_FILES, 'z', I_DISK},
     {"Rename", "R", IN_FILES, 'R', I_EDIT},
     {"Copy", "c", IN_FILES, 'c', I_COPY},
     {"Cut", "x", IN_FILES, 'x', I_CUT},
@@ -2411,10 +2469,82 @@ static int lead(int y, const char *icon, int role)
     return icons_on() ? 2 + scr_text(1, y, 1, scr_style(role, DK_PANEL, 0), icon) : 1;
 }
 
+/* What can be done with the files now. */
+static int files_hints(Hint *h, int marked)
+{
+    int n = 0;
+    const Entry *e = files_current(&files);
+    bool git = git_branch()[0];
+    char path[PATH_SIZE];
+    if (marked) {
+        h[n++] = (Hint){"c", "copy"};
+        h[n++] = (Hint){"x", "cut"};
+        h[n++] = (Hint){"d", "trash"};
+        h[n++] = (Hint){"R", "rename"};
+        h[n++] = (Hint){"i", "to the shell"};
+        if (git)
+            h[n++] = (Hint){"+", "stage"};
+        h[n++] = (Hint){"Esc", "unmark"};
+        h[n++] = (Hint){"y", "copy the paths"};
+        return n;
+    }
+    h[n++] = (Hint){"Enter", e && !e->dir && !e->line && current_path(path, sizeof path) && can_run(path) ? "run" : "open"};
+    if (files.filter[0])
+        h[n++] = (Hint){"Esc", "show all"};
+    if (nclip)
+        h[n++] = (Hint){"v", "paste"};
+    if (files.flat && listing == CHANGED_FILES) {
+        h[n++] = (Hint){"+", "stage"};
+        h[n++] = (Hint){"-", "unstage"};
+        h[n++] = (Hint){"m", diffs ? "whole file" : "changes"};
+        h[n++] = (Hint){"J K", "scroll"};
+        h[n++] = (Hint){"Esc", "all files"};
+    } else if (files.flat) {
+        h[n++] = (Hint){"J K", "scroll"};
+        h[n++] = (Hint){"F", "find again"};
+        h[n++] = (Hint){"Esc", "all files"};
+    }
+    h[n++] = (Hint){"Space", "mark"};
+    h[n++] = (Hint){":", "find"};
+    h[n++] = (Hint){"?", "help"};
+    if (files.flat)
+        return n;
+    if (nundo)
+        h[n++] = (Hint){"u", "undo"};
+    if (git)
+        h[n++] = (Hint){"M", "changed"};
+    h[n++] = (Hint){"F", "text"};
+    h[n++] = (Hint){"/", "filter"};
+    h[n++] = (Hint){"a", "programs"};
+    if (npanes)
+        h[n++] = (Hint){"Tab", "program"};
+    return n;
+}
+
+/* "3 marked, 2.4 M" */
+static void marked_text(char *out, size_t size, int marked)
+{
+    uint64_t sum = 0;
+    bool more = false;
+    const char *last = "";
+    char bytes[16];
+    for (int i = 0; i < files.n; i++) {
+        const Entry *e = &files.all[i];
+        if (!e->marked || e->gone || files_marked_above(&files, e) || (e->line && strcmp(last, e->name) == 0))
+            continue;
+        last = e->name;
+        sum += e->dir ? e->sum : e->size;
+        more |= e->dir && e->counted != COUNTED;
+    }
+    size_text(bytes, sum);
+    if (more && !sum)
+        snprintf(out, size, "%d marked", marked);
+    else
+        snprintf(out, size, "%d marked, %s%s", marked, bytes, more ? " and folders" : "");
+}
+
 static void draw_status(void)
 {
-    static const Hint in_files[] = {{"Enter", "open"}, {"Space", "mark"}, {":", "find"}, {"?", "help"}, {"c", "copy"}, {"x", "cut"}, {"v", "paste"},
-                                    {"d", "trash"}, {"u", "undo"}, {"a", "programs"}, {"Tab", "program"}};
     static const Hint after[] = {{"f", "files"}, {"i", "panel"}, {"w", "all"}, {"z", "zoom"}, {"a", "programs"}, {":", "find"}, {"1-9", "choose"},
                                  {"s", "split"}, {"x", "close"}, {"d", "detach"}, {"?", "help"}, {"q", "quit"}, {"o", "other"}, {"<>+-", "borders"},
                                  {"Esc", "back"}};
@@ -2483,13 +2613,14 @@ static void draw_status(void)
     }
     int marked = files_marked(&files);
     if (marked)
-        snprintf(t, sizeof t, "%d marked", marked);
+        marked_text(t, sizeof t, marked);
     else
         snprintf(t, sizeof t, "%d of %d", files.nv ? files.cur + 1 : 0, files.nv);
     int w = (int)strlen(t);
     width -= draw_song(y, width, W >= 100 ? W / 4 : 0);
     scr_text(width - w - 1, y, w, scr_style(marked ? DK_WARN : DK_DIM, DK_PANEL, 0), t);
-    draw_hints(1, y, width - w - 4, in_files, LEN(in_files) - !npanes);
+    Hint h[20];
+    draw_hints(1, y, width - w - 4, h, files_hints(h, marked));
 }
 
 /* What can follow the prefix, for one who stops to think. */
@@ -3092,6 +3223,144 @@ static void rename_done(const char *name)
     remember_one(J_BACK, to, renaming);
     reload();
     select_path(to);
+}
+
+static void file_done(const char *name)
+{
+    char path[PATH_SIZE], in[PATH_SIZE];
+    here(in, sizeof in);
+    if (!good_name(name) || !path_join(path, sizeof path, in, name))
+        return;
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666);
+    if (fd < 0) {
+        complain("%s: %s", name, errno == EEXIST ? "there is one with that name already" : strerror(errno));
+        return;
+    }
+    close(fd);
+    remember_one(J_TRASH, path, NULL); /* not lost if something has been written to it */
+    reload();
+    select_path(path);
+}
+
+/* The names of many files, which are being edited. */
+static struct { Pane *pane; char file[PATH_SIZE]; char **paths; int n; } naming;
+
+static void naming_over(void)
+{
+    if (naming.file[0])
+        unlink(naming.file);
+    for (int i = 0; i < naming.n; i++)
+        free(naming.paths[i]);
+    free(naming.paths);
+    naming.pane = NULL;
+    naming.file[0] = 0;
+    naming.paths = NULL;
+    naming.n = 0;
+}
+
+static bool naming_in(const Pane *p) { return p && p == naming.pane; }
+
+/* Its tab is closed: the names stay as they are. */
+static bool names_dropped(const Pane *p)
+{
+    bool was = naming_in(p);
+    if (was)
+        naming_over();
+    return was;
+}
+
+/* Takes the paths. */
+static void name_many(char **paths, int n)
+{
+    naming.paths = paths;
+    naming.n = n;
+    for (int i = 0; i < n; i++)
+        if (strchr(path_base(paths[i]), '\n')) {
+            complain("A name with a line end in it cannot be edited here");
+            naming_over();
+            return;
+        }
+    const char *tmp = getenv("TMPDIR");
+    int fd = fmt(naming.file, sizeof naming.file, "%s/dcos-names-XXXXXX.txt", tmp && *tmp == '/' ? tmp : "/tmp")
+                 ? mkstemps(naming.file, 4) : -1;
+    FILE *f = fd >= 0 ? fdopen(fd, "w") : NULL;
+    for (int i = 0; f && i < n; i++)
+        fprintf(f, "%s\n", path_base(paths[i]));
+    if (!f || fclose(f) != 0) {
+        complain("The names cannot be edited: %s", strerror(errno));
+        naming_over();
+        return;
+    }
+    int had = npanes;
+    edit(naming.file, 0);
+    if (npanes == had) { /* which has told why */
+        naming_over();
+        return;
+    }
+    naming.pane = pane();
+    say("Edit the names, save and quit. The lines stay in their order");
+}
+
+/* The editor has ended. */
+static void names_edited(bool well)
+{
+    char why[400] = "", **names = NULL, *text = NULL;
+    size_t size = 0;
+    int n = 0, nback = 0;
+    JobItem *back = NULL;
+    FILE *f = well ? fopen(naming.file, "r") : NULL;
+    ssize_t len = f ? getdelim(&text, &size, 0, f) : -1;
+    if (f)
+        fclose(f);
+    for (char *s = text; len > 0 && *s;) {
+        char *end = strchr(s, '\n');
+        names = xrealloc(names, (size_t)(n + 1) * sizeof *names);
+        names[n++] = s;
+        if (!end)
+            break;
+        *end = 0;
+        s = end + 1;
+    }
+    int done = -1;
+    if (!well)
+        snprintf(why, sizeof why, "the editor failed");
+    else if (n != naming.n)
+        snprintf(why, sizeof why, "there were %d names and now there are %d", naming.n, n);
+    else
+        done = rename_many(naming.paths, names, n, &back, &nback, why, sizeof why);
+    push_undo(J_BACK, back, nback);
+    naming_over();
+    free(names);
+    free(text);
+    if (done > 0)
+        clear_marks();
+    reload();
+    char count[48];
+    plural(count, done);
+    if (done < 0)
+        complain("Nothing was renamed: %s", why);
+    else if (!done)
+        say("The names are as they were");
+    else
+        say("Renamed: %s. u undoes it", count);
+}
+
+static void rename_chosen(void)
+{
+    int n;
+    char **paths = chosen(&n);
+    if (n > 1 && naming.pane) {
+        show_pane(index_of(naming.pane));
+        complain("These names are still being edited");
+    } else if (n > 1) {
+        name_many(paths, n);
+        return;
+    } else if (n == 1 && fmt(renaming, sizeof renaming, "%s", paths[0])) {
+        ask("New name:", path_base(renaming), rename_done, NULL);
+    }
+    for (int i = 0; i < n; i++)
+        free(paths[i]);
+    free(paths);
 }
 
 /* ---- keys -------------------------------------------------------------- */
@@ -3711,6 +3980,39 @@ static void stage(bool in)
     free(paths);
 }
 
+static uint64_t counted_at;
+
+static void counts_came(void)
+{
+    if (sizes_counting() && now_ms() - counted_at < 200)
+        return;
+    files_count(&files);
+    counted_at = now_ms();
+    if (!sizes_counting() && !in_program)
+        say("The folders are counted. s changes the order");
+    dirty = true;
+}
+
+static void count_folders(void)
+{
+    char path[PATH_SIZE], **paths = xcalloc((size_t)imax(files.nv, 1), sizeof *paths);
+    int n = 0;
+    for (int i = 0; i < files.nv; i++) {
+        const Entry *e = files_at(&files, i);
+        if (e->dir && !e->link && path_join(path, sizeof path, files.dir, e->name))
+            paths[n++] = xstrdup(path);
+    }
+    if (!n)
+        say("There are no folders here");
+    else if (!sizes_ask(paths, n, counts_came))
+        complain("The folders cannot be counted: %s", strerror(errno));
+    files_count(&files);
+    counted_at = now_ms();
+    for (int i = 0; i < n; i++)
+        free(paths[i]);
+    free(paths);
+}
+
 static uint64_t listed_at;
 
 static void search_came(void)
@@ -3810,6 +4112,10 @@ static void files_key(const Event *ev)
     case 'J': scroll_view(preview_page() / 2); break;
     case 'K': scroll_view(-preview_page() / 2); break;
     case 'm':
+        if (e && e->line) {
+            say("A line that was found is shown in the whole file");
+            break;
+        }
         diffs = !diffs;
         show_view();
         if (!message_bad || !message[0])
@@ -3878,7 +4184,10 @@ static void files_key(const Event *ev)
         files_arrange(&files);
         say("Sorted by %s", order[files.sort]);
         break;
-    case 'r': reload(); break;
+    case 'r':
+        sizes_forget();
+        reload();
+        break;
     case 'c': take_to_clip(false); break;
     case 'x': take_to_clip(true); break;
     case 'v': paste(); break;
@@ -3891,10 +4200,15 @@ static void files_key(const Event *ev)
         ask(label, "", folder_done, NULL);
         break;
     }
-    case 'R': case K_F2:
-        if (e && current_path(renaming, sizeof renaming))
-            ask("New name:", path_base(e->name), rename_done, NULL);
+    case 'N': {
+        char label[60];
+        here(path, sizeof path);
+        snprintf(label, sizeof label, strcmp(path, files.dir) ? "New file in %.30s:" : "New file:", path_base(path));
+        ask(label, "", file_done, NULL);
         break;
+    }
+    case 'R': case K_F2: rename_chosen(); break;
+    case 'z': count_folders(); break;
     case 'e':
         if (e && S_ISREG(e->mode) && current_path(path, sizeof path))
             edit(path, e->line);
@@ -5634,6 +5948,7 @@ int main(int argc, char **argv)
         drop_pane(npanes - 1);
     close_saver();
     git_forget();
+    sizes_stop();
     search_stop();
     sound_stop();
     leave_client(SAY_ENDED);

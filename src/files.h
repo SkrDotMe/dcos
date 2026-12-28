@@ -5,6 +5,7 @@
 #include <sys/types.h>
 #include <time.h>
 
+#include "sizes.h"
 #include "util.h"
 
 typedef struct {
@@ -16,6 +17,8 @@ typedef struct {
     bool gone;       /* only in a list that names it: it has been removed */
     bool opened;     /* a folder whose files are in the list */
     int parent, depth; /* the folder it is in, as an index of all, or -1 */
+    Counted counted; /* a folder whose files have been counted */
+    uint64_t sum;    /* and how much there is */
     int line;        /* where the text that was looked for is, or 0 */
 } Entry;
 
@@ -50,6 +53,7 @@ bool files_show_only(Files *f, const Row *rows, int n);
 const char *files_label(const Files *f, const Entry *e);
 /* A file may be there many times, for each of its lines. */
 void files_mark(Files *f, const Entry *e, bool on);
+void files_count(Files *f);   /* takes what sizes.h knows into the list */
 void files_arrange(Files *f); /* after a change of sort, hidden or filter */
 Entry *files_at(const Files *f, int row); /* NULL outside the list */
 Entry *files_current(const Files *f);

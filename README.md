@@ -57,6 +57,10 @@ The folder `src` is open in its place.
 
 ![The list of files and the changed lines of a C file](screenshots/files.png)
 
+Only what has changed since the last commit, to be looked through and staged.
+
+![Three changed files and the changes of the second one](screenshots/changed.png)
+
 dcedit in the whole window, with the panel on two lines below it. The theme is nord.
 
 ![dcedit, and below it the load and the song](screenshots/low.png)
@@ -156,7 +160,9 @@ window over the program, and a click beside it closes it.
 | `c` `x` `v` | copy, cut, paste into this folder |
 | `d` | move to the trash |
 | `u` | undo |
-| `n`, `R` | new folder, rename |
+| `n`, `N` | new folder, new file |
+| `R` | rename; many marked ones in the editor |
+| `z` | count how much there is in the folders of the list |
 | `e`, `o` | edit as text, open with another program |
 | `/` `.` `s` | filter, hidden files, order |
 | `F` | find text in the files of this folder and those below it |
@@ -206,6 +212,24 @@ it is: `a.b` does not find `axb`.
 In a git repository the files that git ignores are left out (`git grep`), elsewhere the hidden
 ones if they are not shown (`grep`). Files that are not text are left out always. The first 5000
 lines are listed. `Esc` or `Backspace` shows the folder again.
+
+### Many new names at once
+
+Mark files and press `R`: their names open in the editor, one on each line. Change them, save and
+quit, and the files have their new names. The lines have to stay in their order. Files may take
+each other's names. If something is wrong, such as a name that is taken or a line that is
+missing, nothing is renamed. `u` brings the old names back. Closing the tab renames nothing.
+
+### How much there is in a folder
+
+`z` counts the files in the folders of the list, with everything below them, and shows the
+sums in the place of the size. With the order by size (`s`) the largest folder is then the first
+one. It is done in the background. Links are not followed, other disks are left out, and so is what
+you may not read. The numbers are from the time they were counted: `z` counts again and
+`r` forgets them.
+
+The list tells how old a file is, such as `2 h` or `14 Dec`, when the names leave room for it, and
+the whole time when it has 48 columns.
 
 ### Names to the shell
 
@@ -754,6 +778,8 @@ as its last argument.
 | `src/icons.c` | icons for files, programs and actions |
 | `src/git.c` | what git says about the files, and staging |
 | `src/search.c` | text in the files, with grep or git |
+| `src/sizes.c` | how much there is in folders |
+| `src/rename.c` | new names for many files at once |
 | `src/child.c` | a command that is run in the background |
 | `src/preview.c` | the file or folder under the cursor |
 | `src/archive.c` | the names in zip and tar packages |

@@ -52,10 +52,11 @@ class T:
         self.bin = self.home + "/bin"
         os.mkdir(self.dir)
         os.mkdir(self.bin)
+        os.mkdir(self.home + "/tmp")
         self.sock = "dcos-" + os.path.basename(self.home)
         self.env = {"HOME": self.home, "PATH": self.bin + ":/usr/bin:/bin", "TERM": "xterm-256color",
                     "SHELL": "/bin/sh", "PS1": "$ ", "LANG": "C.UTF-8", "ASAN_OPTIONS": "detect_leaks=0",
-                    "DCOS_TMPDIR": self.home,
+                    "DCOS_TMPDIR": self.home, "TMPDIR": self.home + "/tmp",
                     "DOCKER_HOST": f"unix://{self.home}/docker.sock"}   # not the real one
         for p in ("dcedit", "dcjson", "dctop"):
             self.program(p)
@@ -172,7 +173,10 @@ class T:
 
     def close_sessions(self):
         for p in self.sessions():
-            os.kill(p, signal.SIGTERM)
+            try:
+                os.kill(p, signal.SIGTERM)
+            except ProcessLookupError:   # it was just ending
+                pass
         end = time.time() + 5
         while self.sessions() and time.time() < end:
             time.sleep(0.03)
@@ -1105,7 +1109,7 @@ def test_running_a_file(t):
     t.see("2 ./it's")                   # the first one still runs
     t.wait(lambda: t.read("bin/count") == "x\nx\nx\n", "not run three times")
     t.keys("C-Space", "Tab")
-    t.see("Enter open")
+    t.see("Enter run")
     t.type(":")
     t.type("run this file")
     t.keys("Enter")
@@ -1700,8 +1704,9 @@ def test_name_to_the_shell_from_elsewhere(t):
     t.type("i")
     t.see("cat -- x 'a b'")
     t.keys("C-u")
-    t.type("cd sub")
+    t.type("cd sub; echo m''oved")
     t.keys("Enter")
+    t.see("\u2502moved")                 # its folder is asked from the system
     t.type("ls -d ")
     t.keys("C-Space", "Tab")
     t.see("Enter open")
@@ -1933,6 +1938,201 @@ def test_find_in_a_repository(t):
     t.start()
     t.see("trunk")
     finds(t)
+
+
+def test_find_in_a_changed_file(t):
+    lines = [f"row {i}" for i in range(1, 201)]
+    t.file("a", "\n".join(lines))
+    git(t, "init", "-b", "trunk")
+    git(t, "add", ".")
+    git(t, "commit", "-qm", "x")
+    lines[2] = "other"
+    t.file("a", "\n".join(lines))
+    t.start()
+    t.see("- row 3")                    # the change is shown
+    t.type("F")
+    t.type("row 150")
+    t.keys("Enter")
+    t.see("row 151")                    # and here the line, not the change
+    t.gone("- row 3")
+    t.type("m")
+    t.see("shown in the whole file")
+    t.keys("Escape")
+    t.see("- row 3")
+
+
+def test_age_in_a_narrow_list(t):
+    now = time.time()
+    for name, s in (("a", 5), ("b", 125), ("c", 3 * 3600 + 60), ("d", 2 * 86400 + 60), ("e", 30 * 86400), ("f", 500 * 86400), ("g", -7200)):
+        os.utime(t.file(name), (now - s, now - s))
+    t.start(w=90)
+    age = lambda: {r[0]: " ".join(r[3:]) for r in listed(t)}
+    day = time.strftime("%-d %b", time.localtime(now - 30 * 86400))
+    want = {"a": "now", "b": "2 min", "c": "3 h", "d": "2 d", "e": day, "f": time.strftime("%Y", time.localtime(now - 500 * 86400)), "g": "future"}
+    t.wait(lambda: age() == want, "not these ages")
+    t.file("needs-all-the-room-ab", "x")
+    t.wait(lambda: age().get("b") == "", "no room is given")
+    t.see("needs-all-the-room-ab ")
+
+
+def test_size_of_folders(t):
+    t.file("small/x", "x" * 100)
+    t.file("large/deep/x", "x" * 3000000)
+    t.file("large/.y", "x" * 100000)
+    os.symlink("large", t.dir + "/way")
+    t.file("file", "x" * 500)
+    t.start()
+    size = lambda: {r[0] if r[0] not in "\u25b8\u25be" else r[1]: " ".join(r[1 if r[0] not in "\u25b8\u25be" else 2:])[:5].strip() for r in listed(t)}
+    t.see("small/")
+    t.type("z")
+    t.see("The folders are counted")
+    t.wait(lambda: size()["large/"] == "3.0 M" and size()["small/"] == "100 B", "not these sizes")
+    assert size()["file"] == "500 B" and "3.0 M" not in size()["way/"], t.screen()
+    order = lambda: [r[1] for r in listed(t) if r[0] in "\u25b8\u25be"]
+    t.type("s")
+    t.see("Sorted by size")
+    assert order()[:2] == ["large/", "small/"], t.screen()
+    t.pick("large")
+    t.type(" ")
+    t.see("1 marked, 3.0 M")
+    t.keys("Escape")
+    t.unfilter()
+    t.pick("small")
+    t.type(" ")
+    t.see("1 marked, 100 B")
+    t.unfilter()
+    t.keys("Escape")
+    t.gone("marked")
+    t.type("r")                         # they are forgotten
+    t.gone("3.0 M")
+    t.type("*")
+    t.see("4 marked, 500 B and folders")
+    t.keys("Escape")
+    t.gone("marked")
+    t.pick("file")
+    t.type("z")
+    t.see("There are no folders here")
+
+
+# An editor that does to the file what the script says.
+EDITOR = """#!/bin/sh
+[ "$1" = --version ] && echo dcedit 1.2.3 && exit
+cp "$1" "$HOME/before"
+printf '\\033[?1049h'
+read -r key
+%s
+printf '\\033[?1049l'
+"""
+
+
+def test_many_names(t):
+    for n in ("a", "b", "c", "sub/d", "other"):
+        t.file(n, n)
+    t.program("dcedit", EDITOR % """printf 'dir\\nb\\na\\nc c\\n' >"$1" """)
+    t.start()
+    t.see("other")
+    t.type("*")
+    t.see("5 marked")
+    t.keys("End", "Space")              # all but the last one
+    t.see("4 marked")
+    t.type("R")
+    t.see("Edit the names, save and quit")
+    t.see("1 dcedit")
+    left = lambda: os.listdir(t.home + "/tmp")
+    assert len(left()) == 1
+    t.keys("Enter")
+    t.see("Renamed: 4 items. u undoes it")
+    with open(t.home + "/before") as f:
+        assert f.read() == "sub\na\nb\nc\n"
+    assert t.names() == ["a", "b", "c c", "dir", "other"], t.names()
+    assert t.read("a") == "b" and t.read("b") == "a" and t.read("c c") == "c" and t.read("dir/d") == "sub/d"
+    assert not left(), left()
+    t.gone("marked")
+    t.type("u")
+    t.wait(lambda: t.names() == ["a", "b", "c", "other", "sub"], "not undone")
+    assert t.read("a") == "a" and t.read("b") == "b"
+
+
+def test_many_names_that_do_not_do(t):
+    for n in ("a", "b", "c"):
+        t.file(n, n)
+    t.program("dcedit", EDITOR % """cp "$HOME/new" "$1"; [ -e "$HOME/bad" ] && exit 3""")
+    t.start()
+    t.see("1 of 3")
+    t.keys("Space", "Space")
+    t.see("2 marked")
+    for new, why in (("x\n", "there were 2 names and now there are 1"),
+                     ("x\nx\n", "two would be x"), ("x\nd/y\n", "line 2 is not a name"), ("x\n\n", "line 2 is not a name"),
+                     ("x\nc\n", "c: there is one with that name already"), ("a\nb\n", None)):
+        t.file("new", new, t.home)
+        t.type("R")
+        t.see("1 dcedit")
+        t.keys("Enter")
+        t.see(f"Nothing was renamed: {why}" if why else "The names are as they were")
+        assert t.names() == ["a", "b", "c"] and [t.read(n) for n in "abc"] == ["a", "b", "c"], t.names()
+        t.gone("1 dcedit")
+    t.file("bad", "", t.home)
+    t.file("new", "x\ny\n", t.home)
+    t.type("R")
+    t.see("1 dcedit")
+    t.keys("Enter")
+    t.see("Nothing was renamed: the editor failed")
+    os.remove(t.home + "/bad")
+    t.type("R")
+    t.see("1 dcedit")
+    t.keys("C-Space", "x")              # the tab is closed instead
+    t.see("Close dcedit?")
+    t.type("y")
+    t.gone("1 dcedit")
+    assert t.names() == ["a", "b", "c"] and not os.listdir(t.home + "/tmp")
+
+
+def test_new_file(t):
+    t.file("a", "a")
+    t.start()
+    t.type("N")
+    t.see("New file:")
+    t.type("a")
+    t.keys("Enter")
+    t.see("there is one with that name already")
+    assert t.read("a") == "a"
+    t.type("N")
+    t.type("b.txt")
+    t.keys("Enter")
+    t.see("2 of 2")
+    assert t.read("b.txt") == ""
+    t.type("u")
+    t.wait(lambda: t.names() == ["a"], "not undone")
+
+
+def test_last_line_of_the_files(t):
+    t.file("a", "one\n")
+    os.chmod(t.file("run", "#!/bin/sh\n"), 0o755)
+    git(t, "init", "-b", "trunk")
+    git(t, "add", ".")
+    git(t, "commit", "-qm", "x")
+    t.file("a", "two\n")
+    t.start(w=160)
+    t.see("trunk")
+    t.keys("Up")                        # the message goes away
+    last = lambda: t.screen().rstrip("\n").split("\n")[-1]
+    t.wait(lambda: "Enter open  Space mark" in last() and "M changed" in last() and "undo" not in last(), "not this")
+    t.keys("Down")
+    t.see("Enter run")
+    t.type("c")
+    t.keys("Up")
+    t.see("v paste")
+    t.type(" ")
+    t.see("c copy  x cut  d trash  R rename  i to the shell  + stage  Esc unmark")
+    t.see("1 marked, 4 B")
+    t.keys("Escape")
+    t.gone("marked")
+    t.type("M")
+    t.see("+ stage  - unstage  m whole file")
+    t.see("Esc all files")
+    t.pick("a")
+    t.keys("Up")
+    t.see("Esc show all")
 
 
 def test_find_many(t):

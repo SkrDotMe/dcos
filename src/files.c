@@ -56,7 +56,11 @@ static int compare(const void *pa, const void *pb)
         return a->dir ? -1 : 1;
     int c = 0;
     switch (sorting->sort) {
-    case SORT_SIZE: c = a->dir ? 0 : a->size > b->size ? -1 : a->size < b->size; break;
+    case SORT_SIZE: {
+        uint64_t x = a->dir ? a->sum : a->size, y = b->dir ? b->sum : b->size;
+        c = x > y ? -1 : x < y;
+        break;
+    }
     case SORT_TIME: c = a->mtime > b->mtime ? -1 : a->mtime < b->mtime; break;
     case SORT_KIND: c = a->dir ? 0 : strcasecmp(path_ext(path_base(a->name)), path_ext(path_base(b->name))); break;
     default: break;
@@ -288,6 +292,15 @@ static bool read_folder(List *l, const char *dir, int parent)
     return true;
 }
 
+void files_count(Files *f)
+{
+    char path[PATH_SIZE];
+    for (int i = 0; i < f->n; i++)
+        if (f->all[i].dir && path_join(path, sizeof path, f->dir, f->all[i].name))
+            f->all[i].counted = sizes_of(path, &f->all[i].sum);
+    files_arrange(f);
+}
+
 static void free_only(Files *f)
 {
     for (int i = 0; i < f->nonly; i++)
@@ -351,7 +364,7 @@ bool files_load(Files *f, const char *dir)
         if (dir != f->dir)
             fmt(f->dir, sizeof f->dir, "%s", dir);
     }
-    files_arrange(f);
+    files_count(f);
     if (again && (!name || !(select_row(f, name, line) || files_select(f, name)))) { /* the file is gone: stay in the same place */
         f->cur = 0;
         files_move(f, row);
