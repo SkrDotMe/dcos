@@ -13,11 +13,12 @@ plain C with nothing but libc.
   at the side or on two lines below, and you choose what is on it.
 - **Enter opens a file in the right program:** JSON in dcjson, Markdown in dcnotes,
   music in dcamp, captures in dcprobe, and any other text in dcedit.
-- **Up to nine programs at once**, as tabs. They go on running while you look at
+- **Up to nine tabs of programs.** They go on running while you look at
   something else.
 - **All programs at a glance:** `Ctrl+Space` `w` shows them side by side, alive, to
   choose or close one.
-- **Two programs at once**, one above the other or side by side, such as an editor and a shell.
+- **Up to four programs on a tab**, one above the other and side by side, such as an editor and two
+  shells. Each tab is divided in its own way.
 - **Commands as blocks:** in a shell each command has `✓` or `✗` and its time beside it.
   Two keys go from one command to another, and one copies what it wrote.
 - **It tells what happened:** a tab shows how long its command has run and whether it
@@ -97,7 +98,7 @@ An editor and a shell.
 
 ![dcedit above a shell that has compiled and run the file](screenshots/two.png)
 
-The same two side by side.
+The same side by side.
 
 ![dcedit at the left of a shell, with a line between them](screenshots/beside.png)
 
@@ -296,12 +297,12 @@ it, a panel shows what can follow, and a click on it does the same. The keys are
 | `z` | the program in the whole window with the panel below it, and back |
 | `:` | find an action, a program or a file |
 | `a`, `$` | the list of programs, a shell |
-| `1`-`9`, `n`, `p` | choose a program, the next, the previous |
-| `s` | two programs, one above the other, and back |
-| `v` | two programs side by side, and back |
-| `o`, arrows | to the other one of them |
-| `<` `>` | the width of the panel, or of the list of files |
-| `+` `-` | the line between two programs |
+| `1`-`9`, `n`, `p` | choose a tab, the next, the previous |
+| `s`, `v` | [divide the tab](#many-programs-on-a-tab): a shell below, or at the right side |
+| `o`, arrows | to the other programs of the tab |
+| `b` | the program to a tab of its own, or to the tab before |
+| `<` `>` | the width: of the programs side by side, or else of the panel or the list of files |
+| `+` `-` | the height of the programs one above the other |
 | `PgUp` `PgDn` | read what has scrolled away in a shell; also `Shift+PgUp` |
 | `/` | find in what the program has written |
 | `c` | choose text to copy with the keys |
@@ -371,8 +372,8 @@ whose names do not begin with `dc`. The same letters work in *Open with* (`o` in
 
 `Ctrl+Space` `i` moves it from the side to two lines below the programs, takes it away and
 brings it back. A program in the whole window (`z`) has the two lines too, unless
-`zoom_panel = no`. Two programs side by side need the width, so the panel is on two lines
-as long as they are there.
+`zoom_panel = no`. Programs side by side need the width, so the panel is on two lines
+on the tabs that have them.
 
 | Part | What it tells |
 |---|---|
@@ -456,7 +457,7 @@ have 60 columns.
 
 The preview is then tab `0 view`, which cannot be closed. Moving in the files brings it in
 the place of the program, which goes on running; `Tab`, its number or a click on its tab
-brings the program back. Of two programs, the lower or the right one stays. With `follow = no` the
+brings the program back. On a divided tab it takes the place of the first half, and the lower or the right one stays. With `follow = no` the
 preview comes only with `0`, `Ctrl+Space` `0` or a click on its tab. In a window narrower
 than 80 columns one side is shown at a time.
 
@@ -488,15 +489,33 @@ living there. Choose one with the arrows and `Enter`, by its number, or with a c
 or the `×` closes it, and `Esc` goes back. After the name is the file that is open, or the
 command that runs in a shell.
 
-### Two programs
+### Many programs on a tab
 
-`Ctrl+Space` `s` shows the program you are in and the one before it, one above the other,
-and `Ctrl+Space` `v` shows them side by side. If there is only one program, a shell opens
-with it. The keys go to the one that came, the lower or the right one. The same key again
-leaves the one you are in, and the other key turns them the other way. Choosing another tab
-puts that one in the place of the program you are in, and closing one gives its room to the
-other. A line is between them, and the name on it is highlighted where the keys go. Drag the line, or use
-`Ctrl+Space` `+` and `-`, to give one of them more room.
+Each tab has one to four programs. `Ctrl+Space` `s` divides the program you are in and starts a
+shell below it, and `Ctrl+Space` `v` starts one at its right side. The shell opens in the folder of
+the one that was divided. A tab has at most two columns and two rows, so these can be made:
+
+```
+┌───┬───┐  ┌───────┐  ┌───┬───┐  ┌───┬───┐  ┌───────┐  ┌───┬───┐  ┌───┬───┐
+│   │   │  │       │  │   │   │  │   │   │  │       │  │   │   │  │   │   │
+│   │   │  ├───────┤  │   ├───┤  ├───┤   │  ├───┬───┤  ├───┴───┤  ├───┼───┤
+│   │   │  │       │  │   │   │  │   │   │  │   │   │  │       │  │   │   │
+└───┴───┘  └───────┘  └───┴───┘  └───┴───┘  └───┴───┘  └───────┘  └───┴───┘
+```
+
+The arrows after `Ctrl+Space` go to the program in that direction and `o` to the next one, and so
+does a click. The line with the name of the one that has the keys is highlighted. `z` gives it the
+whole window for a while. Drag the lines, or move them with `Ctrl+Space` `+` `-` (height) and `<` `>`
+(width). When a program is closed, the one next to it gets its room.
+
+`Ctrl+Space` `b` takes the program to a tab of its own. If it has one already, it goes to the tab that
+you used before, so the same key brings it back. That is also how two programs that run on their own
+tabs come together.
+
+The tab has the name of the program that has the keys, and tells how many others there are:
+`1 dcedit +2`. `r` gives it a name of its own. The cross of the tab closes all of its programs, and the
+one beside the name of a program closes only that. In a window that is too small, only the one that
+has the keys is shown.
 
 ### What happened
 
@@ -552,7 +571,7 @@ signs out, but the keys work.
 ### Layouts
 
 `:` and *Save the layout* keeps the folder, the programs with their files, and how they
-are placed. `dcos @name` opens it, and so does `:`. Programs that run already are used
+are placed on the tabs. `dcos @name` opens it, and so does `:`. Programs that run already are used
 as they are. A shell opens in the folder where it was, but the commands that ran in it
 are not started. `Del` in the search removes a layout.
 
@@ -842,7 +861,7 @@ dcos --do beside "tail -f server.log"
 | `say TEXT`, `warn TEXT` | a message on a [card](#cards), whichever tab is open. If nobody is there, it waits until you come back |
 | `open FILE[:LINE]` | opens a file in its program, or shows a folder. It never runs the file |
 | `run COMMAND` | a program, or a command of the shell, in a new tab |
-| `split [COMMAND]`, `beside [COMMAND]` | the same below the program that is seen, or at its right side. Without a command it is a shell |
+| `split [COMMAND]`, `beside [COMMAND]` | the same on this tab, below the program that is seen or at its right side. Without a command it is a shell, and a program that runs already is moved there |
 | `show TAB` | goes to a tab by its number or name, or to the `files` |
 | `action NAME` | an action of your own |
 | `send TAB TEXT` | types the text and `Enter` to a program, such as a command to a shell |
@@ -851,10 +870,12 @@ dcos --do beside "tail -f server.log"
 | `wait TAB` | waits until the command in a shell is ready, or another program has ended. The exit code is the one of the command |
 | `name TAB NAME` | gives a name to a tab |
 | `close TAB` | closes a tab, without asking |
-| `list` | the tabs: number, name, state (`idle`, `busy` or `ended`), folder and `*` for the chosen one, with tabs between them |
+| `list` | the programs: number, name, state (`idle`, `busy` or `ended`), folder and `*` for the chosen one, with tabs between them |
 | `chosen` | the marked files, or else the one under the cursor, one on a line |
 
-`TAB` is the number or the name of a tab, or `.` for the chosen one. A script can start a server and
+`TAB` is the number or the name of a tab, or `.` for the chosen one. If there are many programs on a
+tab, `2.1` is the first one of tab 2, and `2` the one that had the keys. `name` can give each of them a
+name of its own. A script can start a server and
 run the tests when it answers:
 
 ```sh
@@ -925,6 +946,7 @@ session. A `dcos --new` has no session, so it does not get any.
 | `src/syntax.c` | colors for the preview, from dcedit |
 | `src/settings.c` | the settings file with its explanations |
 | `src/places.c` | bookmarks, folders used last, layouts |
+| `src/tabs.c` | how the programs of a tab are placed |
 | `src/jobs.c` | copying, moving, trash and undo, in a process of their own |
 | `src/own.c` | the user's own actions |
 | `src/pane.c` | a program on a pseudo-terminal |

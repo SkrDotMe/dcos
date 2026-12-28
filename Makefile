@@ -3,8 +3,8 @@ CFLAGS  ?= -O2 -g
 WARN     = -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes -Wmissing-prototypes
 PREFIX  ?= /usr/local
 MANDIR  ?= $(PREFIX)/share/man
-SRC      = src/main.c src/apps.c src/archive.c src/child.c src/docker.c src/files.c src/find.c src/git.c src/icons.c src/jobs.c src/load.c src/own.c src/pane.c src/panel.c src/places.c src/preview.c src/reader.c src/rename.c src/screen.c src/search.c src/session.c src/settings.c src/sizes.c src/song.c src/sound.c src/syntax.c src/task.c src/term.c src/text.c src/vt.c src/util.c
-HDR      = src/apps.h src/archive.h src/child.h src/docker.h src/files.h src/find.h src/git.h src/icons.h src/jobs.h src/load.h src/own.h src/pane.h src/panel.h src/places.h src/preview.h src/reader.h src/rename.h src/screen.h src/search.h src/session.h src/settings.h src/sizes.h src/song.h src/sound.h src/syntax.h src/task.h src/term.h src/text.h src/vt.h src/util.h src/dckit.h
+SRC      = src/main.c src/apps.c src/archive.c src/child.c src/docker.c src/files.c src/find.c src/git.c src/icons.c src/jobs.c src/load.c src/own.c src/pane.c src/panel.c src/places.c src/preview.c src/reader.c src/rename.c src/screen.c src/search.c src/session.c src/settings.c src/sizes.c src/song.c src/sound.c src/syntax.c src/tabs.c src/task.c src/term.c src/text.c src/vt.c src/util.c
+HDR      = src/apps.h src/archive.h src/child.h src/docker.h src/files.h src/find.h src/git.h src/icons.h src/jobs.h src/load.h src/own.h src/pane.h src/panel.h src/places.h src/preview.h src/reader.h src/rename.h src/screen.h src/search.h src/session.h src/settings.h src/sizes.h src/song.h src/sound.h src/syntax.h src/tabs.h src/task.h src/term.h src/text.h src/vt.h src/util.h src/dckit.h
 BUILD    = $(CC) -std=c11 -D_GNU_SOURCE $(WARN)
 
 dcos: $(SRC) $(HDR)

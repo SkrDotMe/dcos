@@ -228,10 +228,40 @@ static char *full(const char *s) /* the opposite of path_short */
     return xstrdup(s);
 }
 
+/* The programs of a tab: "1 | (2 / 3)" is 1 at the left side of 2, which is above 3.
+ * What is not understood is left out. */
+static void read_tab(LayoutTab *t, const char *s)
+{
+    int half = 0, i = 0;
+    bool in = false; /* parentheses */
+    *t = (LayoutTab){.cell = {{-1, -1}, {-1, -1}}, .sizes = {50, 50, 50}};
+    for (; *s; s++) {
+        if (*s >= '0' && *s <= '9') {
+            char *end;
+            long n = strtol(s, &end, 10);
+            if (half < 2 && i < 2)
+                t->cell[half][i] = n >= 1 && n <= LAYOUT_MAX ? (int)n - 1 : -1;
+            s = end - 1;
+        } else if (*s == '(' || *s == ')') {
+            in = *s == '(';
+        } else if (*s == '|' || *s == '/') {
+            if (in) {
+                i++;
+                t->beside = *s == '/';
+            } else {
+                half++;
+                i = 0;
+                t->beside = *s == '|';
+            }
+        }
+    }
+}
+
 bool layout_read(const char *name, Layout *l)
 {
+    int above = 0, below = -1, upper = 50, left = 0; /* in files of the versions before 0.31 */
     char path[PATH_SIZE], line[PATH_SIZE + 40];
-    *l = (Layout){.split = 40, .upper = 60, .left = 50, .below = -1};
+    *l = (Layout){.split = 40};
     FILE *f = layout_file(path, sizeof path, name) ? fopen(path, "r") : NULL;
     if (!f)
         return false;
@@ -251,10 +281,18 @@ bool layout_read(const char *name, Layout *l)
         } else if (!strcmp(k, "split")) {
             l->split = iclamp(atoi(v), 15, 80);
         } else if (!strcmp(k, "upper")) {
-            l->upper = iclamp(atoi(v), 10, 90);
+            upper = iclamp(atoi(v), 10, 90);
         } else if (!strcmp(k, "left")) { /* only if they are side by side */
-            l->left = iclamp(atoi(v), 10, 90);
-            l->beside = true;
+            left = iclamp(atoi(v), 10, 90);
+        } else if (!strcmp(k, "tab") && l->ntabs < LAYOUT_MAX) {
+            read_tab(&l->tab[l->ntabs++], v);
+        } else if (!strcmp(k, "sizes") && l->ntabs) {
+            int *to = l->tab[l->ntabs - 1].sizes;
+            sscanf(v, "%d %d %d", to, to + 1, to + 2);
+            for (int i = 0; i < 3; i++)
+                to[i] = iclamp(to[i], 10, 90);
+        } else if (!strcmp(k, "named") && l->ntabs) {
+            snprintf(l->tab[l->ntabs - 1].label, sizeof l->tab[0].label, "%s", trim(v));
         } else if (!strcmp(k, "program") && l->n < LAYOUT_MAX) {
             l->program[l->n++] = (LayoutProgram){xstrdup(trim(v)), NULL, NULL, NULL};
         } else if (!strcmp(k, "file") && p && !p->file) {
@@ -266,17 +304,33 @@ bool layout_read(const char *name, Layout *l)
         } else if (!strcmp(k, "show")) {
             int a = 1, b = 0;
             sscanf(v, "%d %d", &a, &b);
-            l->above = a - 1;
-            l->below = b - 1;
+            l->show = above = a - 1;
+            below = b - 1;
         } else if (!strcmp(k, "keys")) {
             l->in_program = strcmp(v, "files") != 0;
-            l->below_first = !strcmp(v, "lower");
+            if (!strcmp(v, "lower"))
+                l->show = below;
         }
     }
     fclose(f);
-    l->above = iclamp(l->above, 0, imax(l->n - 1, 0));
-    if (l->below >= l->n || l->below == l->above)
-        l->below = -1;
+    l->show = iclamp(l->show, 0, imax(l->n - 1, 0));
+    bool placed[LAYOUT_MAX] = {false};
+    for (int i = 0; i < l->ntabs; i++)
+        for (int k = 0; k < 4; k++) {
+            int *p = &l->tab[i].cell[k / 2][k % 2];
+            if (*p >= l->n || (*p >= 0 && placed[*p])) /* only once */
+                *p = -1;
+            if (*p >= 0)
+                placed[*p] = true;
+        }
+    if (!l->ntabs && above >= 0 && above < l->n && below >= 0 && below < l->n && above != below)
+        placed[below] = true;
+    else
+        below = -1;
+    for (int i = 0; i < l->n && l->ntabs < LAYOUT_MAX; i++)
+        if (!placed[i])
+            l->tab[l->ntabs++] = (LayoutTab){.cell = {{i, -1}, {i == above ? below : -1, -1}}, .beside = left > 0,
+                                             .sizes = {left ? left : upper, 50, 50}};
     for (int i = 0; i < l->n; i++)
         if (!l->program[i].dir)
             l->program[i].dir = xstrdup(l->dir);
@@ -290,6 +344,29 @@ static void put(FILE *f, const char *key, const char *path)
     fprintf(f, "%s = %s\n", key, s);
 }
 
+static void write_tab(FILE *f, const LayoutTab *t)
+{
+    char half[2][40];
+    int n = 0;
+    for (int i = 0; i < 2; i++) {
+        int a = t->cell[i][0], b = t->cell[i][1];
+        if (a >= 0 && b >= 0)
+            snprintf(half[n++], sizeof half[0], "(%d %c %d)", a + 1, t->beside ? '/' : '|', b + 1);
+        else if (a >= 0 || b >= 0)
+            snprintf(half[n++], sizeof half[0], "%d", (a >= 0 ? a : b) + 1);
+    }
+    if (!n)
+        return;
+    fprintf(f, "\ntab = %s", half[0]);
+    if (n > 1)
+        fprintf(f, " %c %s", t->beside ? '|' : '/', half[1]);
+    if (n > 1 || half[0][0] == '(')
+        fprintf(f, "\nsizes = %d %d %d", t->sizes[0], t->sizes[1], t->sizes[2]);
+    fprintf(f, "\n");
+    if (t->label[0])
+        fprintf(f, "named = %s\n", t->label);
+}
+
 bool layout_write(const char *name, const Layout *l)
 {
     char path[PATH_SIZE], part[PATH_SIZE];
@@ -297,9 +374,7 @@ bool layout_write(const char *name, const Layout *l)
     if (!f)
         return false;
     put(f, "folder", l->dir);
-    fprintf(f, "split = %d\nupper = %d\n", l->split, l->upper);
-    if (l->beside)
-        fprintf(f, "left = %d\n", l->left);
+    fprintf(f, "split = %d\n", l->split);
     for (int i = 0; i < l->n; i++) {
         fprintf(f, "\nprogram = %s\n", l->program[i].name);
         if (l->program[i].file)
@@ -308,11 +383,11 @@ bool layout_write(const char *name, const Layout *l)
         if (l->program[i].label)
             fprintf(f, "called = %s\n", l->program[i].label);
     }
+    for (int i = 0; i < l->ntabs; i++)
+        write_tab(f, &l->tab[i]);
     if (l->n)
-        fprintf(f, "\nshow = %d", l->above + 1);
-    if (l->n && l->below >= 0)
-        fprintf(f, " %d", l->below + 1);
-    fprintf(f, "\nkeys = %s\n", !l->in_program ? "files" : l->below_first ? "lower" : "program");
+        fprintf(f, "\nshow = %d", l->show + 1);
+    fprintf(f, "\nkeys = %s\n", l->in_program ? "program" : "files");
     return finish(f, part, path);
 }
 

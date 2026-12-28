@@ -190,13 +190,23 @@ void scr_hline(int x, int y, int w, Style s)
         put(x + i, y, (VCell){ascii ? '-' : 0x2500, s.fg, s.bg, s.attr});
 }
 
-void scr_join(int x, int y, bool from_left)
+void scr_meet(int x, int y, int from)
 {
+    /* By the directions where the line goes. */
+    static const uint16_t line[16] = {0, 0, 0, 0x2502, 0, 0x2518, 0x2510, 0x2524, 0, 0x2514, 0x250C, 0x251C, 0x2500, 0x2534, 0x252C, 0x253C};
     if (x < 0 || x >= W || y < 0 || y >= H)
         return;
     VCell c = now[y * W + x];
-    uint32_t other = from_left ? 0x251C : 0x2524; /* a line on the other side of it */
-    c.ch = ascii ? '+' : c.ch == other ? 0x253C : from_left ? 0x2524 : 0x251C;
+    if (ascii && (c.ch == '|' || c.ch == '-')) {
+        c.ch = '+';
+    } else {
+        int is = 0;
+        while (is < 16 && (!line[is] || line[is] != c.ch))
+            is++;
+        if (is == 16)
+            return;
+        c.ch = line[is | from];
+    }
     put(x, y, c);
 }
 

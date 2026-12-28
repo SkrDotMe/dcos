@@ -16,7 +16,7 @@ bool run_always(const char *path);
 int run_always_toggle(const char *path); /* as bookmark_toggle */
 void place_used(const char *dir);
 
-enum { LAYOUT_MAX = 9 };
+enum { LAYOUT_MAX = 36 };
 
 typedef struct {
     char *name;       /* as in the list of programs, or "shell" or "editor" */
@@ -24,14 +24,22 @@ typedef struct {
     char *label;      /* the name that the user has given to the tab, or NULL */
 } LayoutProgram;
 
+/* As Tab in tabs.h, with the numbers of the programs or -1. */
+typedef struct {
+    int cell[2][2];
+    bool beside;
+    int sizes[3];     /* of the first half, and of the first one in each half, per cent */
+    char label[32];
+} LayoutTab;
+
 typedef struct {
     char dir[PATH_SIZE];
-    int split, upper, left; /* widths and heights, per cent */
-    bool beside;       /* two programs are side by side: above is the left one */
+    int split;         /* width of the files, per cent */
     LayoutProgram program[LAYOUT_MAX];
     int n;
-    int above, below;  /* the program that is seen, and the one below it or -1 */
-    bool below_first;  /* the keys go to the lower one */
+    LayoutTab tab[LAYOUT_MAX]; /* each program is on one of them */
+    int ntabs;
+    int show;          /* the program that has the keys */
     bool in_program;
 } Layout;
 
