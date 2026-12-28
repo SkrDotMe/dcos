@@ -21,6 +21,7 @@ char apps_problem[200];
 static const struct { const char *name, *files, *about; } family[] = {
     {"dcedit", "text", "Text editor"},
     {"dcnotes", "md markdown", "Markdown notes"},
+    {"dcboard", "", "Task board with a clock"},
     {"dcjson", "json jsonl ndjson geojson", "JSON viewer"},
     {"dcamp", "mp3 opus ogg oga flac wav aif aiff m3u m3u8 pls", "Music player"},
     {"dctop", "", "Processes, with a memory"},

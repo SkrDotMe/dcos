@@ -38,7 +38,7 @@
 #include "sound.h"
 #include "term.h"
 
-#define VERSION "0.23.4"
+#define VERSION "0.24.0"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"

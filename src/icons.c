@@ -124,6 +124,7 @@ static const Icon programs[] = {
     {"\uf120", DK_ACCENT, "shell bash zsh fish sh"},
     {"\uf044", DK_S1, "dcedit nano micro ed editor"},
     {"\uf02d", DK_S5, "dcnotes"},
+    {"\uf0ae", DK_S3, "dcboard"},
     {"\ue60b", DK_S5, "dcjson jq"},
     {"\uf001", DK_S4, "dcamp cmus mpd mpv"},
     {"\uf080", DK_GOOD, "dctop top htop btop"},

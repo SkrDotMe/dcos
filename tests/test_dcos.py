@@ -2732,7 +2732,7 @@ def test_screensaver_and_detach(t):
 
 def test_check_at_start(t):
     t.start(boot=False)
-    t.see("3 of 14 programs ready")
+    t.see("3 of 15 programs ready")
     assert re.search(r"dctop +1\.2\.3 +OK", t.screen()), t.screen()
     t.keys("Escape")
     t.gone("Press any key")
@@ -2740,7 +2740,7 @@ def test_check_at_start(t):
     t.see("code 0 done")
     t.tmux("kill-server")
     t.start(boot=False)  # nothing has changed: no check
-    t.see("3 of 14 dc programs ready")
+    t.see("3 of 15 dc programs ready")
     t.tmux("kill-server")
     os.unlink(t.bin + "/dctop")
     t.program("dcmon")
