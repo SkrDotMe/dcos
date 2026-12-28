@@ -1,5 +1,5 @@
-/* panel.h - how the machine is doing, the containers of Docker, what dcamp plays and which
- * programs there are: at the right side of the window, or on two lines below the programs */
+/* panel.h - how the machine is doing, the containers of Docker, the task that a clock runs
+ * for, what dcamp plays and which programs there are: at the right side of the window, or on two lines below the programs */
 #ifndef DCOS_PANEL_H
 #define DCOS_PANEL_H
 
@@ -7,7 +7,7 @@
 #include "util.h"
 
 /* What it shows, in the order that the user wants. */
-typedef enum { PART_CPU, PART_MEMORY, PART_DISK, PART_NETWORK, PART_BATTERY, PART_DOCKER, PART_SONG, PART_PROGRAMS, PARTS } Part;
+typedef enum { PART_CPU, PART_MEMORY, PART_DISK, PART_NETWORK, PART_BATTERY, PART_DOCKER, PART_TASK, PART_SONG, PART_PROGRAMS, PARTS } Part;
 /* Names between spaces, "" for all. False, and nothing changes, if one is not known. */
 bool panel_choose(const char *names);
 bool panel_has(Part p);
@@ -37,7 +37,7 @@ void panel_low(int y, int w, const Facts *f);
 int panel_volume(int right, int y);
 
 /* What the mouse is on. */
-typedef enum { ON_NOTHING, ON_LOAD, ON_DOCKER, ON_SONG, ON_TOGGLE, ON_PREVIOUS, ON_NEXT, ON_TIME, ON_VOLUME, ON_PROGRAM } Spot;
+typedef enum { ON_NOTHING, ON_LOAD, ON_DOCKER, ON_TASK, ON_SONG, ON_TOGGLE, ON_PREVIOUS, ON_NEXT, ON_TIME, ON_VOLUME, ON_PROGRAM } Spot;
 /* ref: the number of a program, the second of the song, or see panel_container. */
 Spot panel_at(int x, int y, int *ref);
 /* Milliseconds until a long name of a song moves, or -1. */

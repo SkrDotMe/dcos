@@ -2399,6 +2399,112 @@ def side(t):
     return [r[94:].rstrip() for r in t.screen().split("\n")]
 
 
+def clock_file(t, minutes, key="SPARK-42", title="Mouse lock in the arena", **more):
+    """What dcboard writes when its clock runs."""
+    with open("/proc/sys/kernel/random/boot_id") as f:
+        boot = f.read().strip()
+    now = int(time.time())
+    awake = int(time.clock_gettime(time.CLOCK_MONOTONIC)) - minutes * 60
+    v = {"board": "/b", "log": "time/a.log", "task": key + "/9c1f02ab", "title": title, "color": 3, "entry": "7f3a91c2",
+         "from": time.strftime("%Y-%m-%dT%H:%M:%S+02:00", time.gmtime(now - minutes * 60 + 7200)), "boot": boot,
+         "seen": now - minutes * 60, "awake": awake, **more}
+    path = t.home + "/.local/state/dcboard/now"
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".tmp", "w") as f:
+        f.write("".join(f"{k} = {x}\n" for k, x in v.items()))
+    os.rename(path + ".tmp", path)
+    return path
+
+
+def test_task_on_the_panel(t):
+    t.program("dcboard")
+    t.window()
+    t.start(h=40)
+    t.see("PROGRAMS")
+    path = clock_file(t, 84)
+    t.see("\u25cf SPARK-42          1:24")
+    rows = side(t)
+    k = next(i for i, r in enumerate(rows) if "SPARK-42" in r)
+    assert rows[k + 1].split()[:3] == ["Mouse", "lock", "in"] and rows[k - 1].startswith("\u2500") and rows[k + 2].startswith("\u2500"), t.screen()
+    clock_file(t, 600, "HOME-2", "\u00c4iti \x1b[31m\u65e5\u672c")
+    t.see("HOME-2")
+    t.see("10:00")
+    t.see("\u00c4iti")
+    clock_file(t, 5, title="A title that is too long for the panel")
+    t.see("A title that is too lon\u2026")
+    clock_file(t, 59.95)                              # it goes on by itself
+    t.see("0:59")
+    t.see("1:00")
+    click(t, *at(t, "Mouse lock"))
+    t.see("dcboard <>")
+    t.keys("C-Space", "1")
+    t.wait(lambda: "1 shell \u00d7" in tab_row(t), "not the shell")
+    click(t, *at(t, "SPARK-42"))                      # it is there already
+    t.wait(lambda: "2 dcboard \u00d7" in tab_row(t) and "3 dc" not in tab_row(t), "not shown")
+    for text in ("", "nonsense\n= =\n", "task = SPARK-42/1\nfrom = yesterday\n", "x" * 40000):
+        clock_file(t, 5)
+        t.see("SPARK-42")
+        with open(path, "w") as f:
+            f.write(text)
+        t.gone("SPARK-42")
+    clock_file(t, 5)
+    t.see("SPARK-42")
+    os.remove(path)                                   # the clock was stopped
+    t.gone("SPARK-42")
+
+
+def test_task_that_is_not_sure(t):
+    t.window()
+    clock_file(t, 90, awake=int(time.clock_gettime(time.CLOCK_MONOTONIC)) - 60)  # asleep for most of it
+    t.start()
+    t.see("1:30?")
+    clock_file(t, 90, awake=int(time.clock_gettime(time.CLOCK_MONOTONIC)) - 90 * 60 + 200)  # for a moment
+    t.gone("1:30?")
+    t.see("1:30")
+
+
+def test_task_on_two_lines(t):
+    clock_file(t, 5)
+    t.window("panel = low\n")
+    t.start(w=160)
+    t.see("SPARK-42")
+    t.see("Mouse lock in the arena")
+    t.tmux("resize-window", "-t", "t", "-x", "70", "-y", "30")
+    time.sleep(.3)
+    t.see("SPARK-42")                                 # in the place of the last one
+    t.see("CPU")
+    d = Docker(t, {"api": ("exited", "Exited (1) 2 minutes ago")})
+    t.see("\u2717 api")                                # and trouble has room too
+    t.see("SPARK-42")
+    t.see("CPU")
+    d.s.close()
+
+
+def test_task_elsewhere_in_ascii_and_left_out(t):
+    path = clock_file(t, 5)
+    t.env["XDG_STATE_HOME"] = t.home + "/state"
+    os.makedirs(t.home + "/state/dcboard")
+    os.rename(path, t.home + "/state/dcboard/now")
+    t.window()
+    t.start("--ascii")
+    t.see("* SPARK-42")
+    assert t.screen().isascii(), t.screen()
+    t.tmux("resize-window", "-t", "t", "-x", "120", "-y", "12")
+    t.gone("Mouse lock")
+    t.see("* SPARK-42")
+    t.keys("C-Space", "q")
+    t.wait(lambda: "done" in t.screen() or "?" in t.screen(), "no end")
+
+
+def test_task_can_be_left_out(t):
+    clock_file(t, 5)
+    t.window("panel_parts = cpu programs\n")
+    t.start()
+    t.see("PROGRAMS")
+    time.sleep(1.2)
+    assert "SPARK-42" not in t.screen()
+
+
 def test_visualizer_on_the_low_panel(t):
     s, now, done, asked = play(t, True, title="Evening Walk")
     t.window("panel = low\n")

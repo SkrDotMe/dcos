@@ -35,10 +35,11 @@
 #include "session.h"
 #include "settings.h"
 #include "song.h"
+#include "task.h"
 #include "sound.h"
 #include "term.h"
 
-#define VERSION "0.24.0"
+#define VERSION "0.25.0"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -2049,6 +2050,7 @@ static void (*refused)(void); /* or NULL */
 static bool load_shown(void) { return show_load && W >= WIDE && !panel_seen() && term_attached(); }
 static bool load_read_now(void) { return load_shown() || (panel_seen() && term_attached()); }
 static bool song_on_panel(void) { return panel_seen() && panel_has(PART_SONG); }
+static bool task_on_panel(void) { return panel_seen() && panel_has(PART_TASK); }
 static bool docker_on_panel(void) { return panel_seen() && panel_has(PART_DOCKER); }
 
 /* The last two minutes of the load, each step the mean of some readings. */
@@ -3226,6 +3228,7 @@ static void glance_mouse(const Event *ev)
 
 static uint64_t song_at; /* when to ask what dcamp plays */
 static uint64_t sound_at; /* and how loud the output is */
+static uint64_t task_at; /* and the clock of dcboard */
 static uint64_t docker_at; /* and how the containers are */
 
 static void tell_dcamp(const char *command)
@@ -4250,6 +4253,10 @@ static void panel_mouse(const Event *ev)
             run_app(a, NULL);
         break;
     case ON_DOCKER: show_containers(panel_container(ref)); break;
+    case ON_TASK: /* it opens with the task that the clock runs for */
+        if (!show_running("dcboard") && (a = app_named("dcboard")))
+            run_app(a, NULL);
+        break;
     case ON_SONG:
         if (!show_running("dcamp"))
             say("dcamp runs outside this dcos");
@@ -5078,6 +5085,11 @@ int main(int argc, char **argv)
             song_ask(redraw);
             song_at = t + 4000;
         }
+        bool tasks = term_attached() && task_on_panel();
+        if (tasks && t >= task_at) {
+            task_ask(redraw);
+            task_at = t + 1000;
+        }
         /* Another dc program, such as one in a tab, may save a theme for all. */
         bool follows = theme_pick == DK_SHARED && mode != M_THEMES && term_attached();
         if (follows && t >= theme_at) {
@@ -5130,6 +5142,8 @@ int main(int argc, char **argv)
             wait = (int)(load_at - t);
         if (songs && (wait < 0 || t + (uint64_t)wait > song_at))
             wait = (int)(song_at - t);
+        if (tasks && (wait < 0 || t + (uint64_t)wait > task_at))
+            wait = (int)(task_at - t);
         if (follows && (wait < 0 || t + (uint64_t)wait > theme_at))
             wait = (int)(theme_at - t);
         if (sound && (wait < 0 || t + (uint64_t)wait > sound_at))

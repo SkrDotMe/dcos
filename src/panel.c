@@ -8,12 +8,13 @@
 #include "screen.h"
 #include "song.h"
 #include "sound.h"
+#include "task.h"
 #include "term.h"
 
 /* ---- what is shown ----------------------------------------------------- */
 
-static const char *const part_name[PARTS] = {"cpu", "memory", "disk", "network", "battery", "docker", "song", "programs"};
-static Part parts[PARTS] = {PART_CPU, PART_MEMORY, PART_DISK, PART_NETWORK, PART_BATTERY, PART_DOCKER, PART_SONG, PART_PROGRAMS};
+static const char *const part_name[PARTS] = {"cpu", "memory", "disk", "network", "battery", "docker", "task", "song", "programs"};
+static Part parts[PARTS] = {PART_CPU, PART_MEMORY, PART_DISK, PART_NETWORK, PART_BATTERY, PART_DOCKER, PART_TASK, PART_SONG, PART_PROGRAMS};
 static int nparts = PARTS;
 
 bool panel_choose(const char *names)
@@ -302,6 +303,28 @@ static void side_docker(int x, int y, int w, int rows)
     spot(ON_DOCKER, 0, x, all, w, rows); /* after those on its lines: the first one counts */
 }
 
+/* ---- the task ---------------------------------------------------------- */
+
+/* Its key and how long the clock has run, and on another line its title. */
+static void draw_task(int x, int y, int w, int rows)
+{
+    const Task *k = task_get();
+    int hue = k->unsure ? DK_WARN : DK_GOOD;
+    char t[32];
+    snprintf(t, sizeof t, "%d:%02d%s", k->minutes / 60, k->minutes % 60, k->unsure ? "?" : "");
+    int in = 2, room = w - scr_width(t) - 1;
+    scr_text(x, y, 1, scr_style(hue, DK_BG, VA_BOLD), plain ? "*" : icon_or(I_TASK, "\u25cf"));
+    scr_text(x + in, y, room - in, scr_style(DK_S1 + k->color - 1, DK_BG, VA_BOLD), k->key);
+    at_right(x, y, w, scr_style(hue, DK_BG, VA_BOLD), t);
+    if (rows > 1) {
+        bool cut = scr_width(k->title) > w;
+        int n = scr_text(x, y + 1, cut ? w - 1 : w, scr_style(DK_TEXT, DK_BG, 0), k->title);
+        if (cut)
+            scr_text(x + n, y + 1, 1, scr_style(DK_DIM, DK_BG, 0), plain ? "~" : "\u2026");
+    }
+    spot(ON_TASK, 0, x, y, w, rows);
+}
+
 /* ---- the song ---------------------------------------------------------- */
 
 /* A text that is too long goes slowly to its end and back while the song plays. */
@@ -427,11 +450,12 @@ static int rows_of(Part p, const Facts *f, int level, int programs)
     case PART_SONG: return !s->on ? 0 : (s->duration > 0) + (level == ROOMY ? 3 + (s->artist[0] != 0) + (level_room && song_levels(&(int){0})) : 2);
     case PART_PROGRAMS: return programs ? programs + 1 : 0;
     case PART_DOCKER: return !docker_get()->n ? 0 : level == TIGHT ? 1 : 1 + imin(docker_get()->bad, WORST + 1) + (level == ROOMY) * busy_rows;
+    case PART_TASK: return !task_get()->on ? 0 : level == TIGHT || !task_get()->title[0] ? 1 : 2;
     default: return !meter(p, f, &m) ? 0 : level == TIGHT ? 1 : 2;
     }
 }
 
-static bool grouped(Part p) { return p == PART_DOCKER || p == PART_SONG || p == PART_PROGRAMS; }
+static bool grouped(Part p) { return p == PART_DOCKER || p == PART_TASK || p == PART_SONG || p == PART_PROGRAMS; }
 
 /* Is there a line between two parts? */
 static bool apart(Part a, Part b, int level) { return level != TIGHT && (grouped(a) || grouped(b)); }
@@ -520,6 +544,8 @@ void panel_side(int x, int y, int w, int h, const Facts *f, const Programs *p)
             side_song(x, y, w, level);
         } else if (part == PART_DOCKER) {
             side_docker(x, y, w, r);
+        } else if (part == PART_TASK) {
+            draw_task(x, y, w, r);
         } else if (part == PART_PROGRAMS) {
             label(x, y, w, I_LAYOUT, DK_ACCENT, "PROGRAMS");
             for (int k = 0; k < r - 1; k++) {
@@ -551,7 +577,19 @@ void panel_side(int x, int y, int w, int h, const Facts *f, const Programs *p)
 static bool low_has(Part p, const Facts *f)
 {
     Meter m;
-    return p == PART_NETWORK ? f->net.down >= 0 || npast <= 2 : p == PART_DOCKER ? docker_get()->n > 0 : meter(p, f, &m);
+    return p == PART_NETWORK ? f->net.down >= 0 || npast <= 2 : p == PART_DOCKER ? docker_get()->n > 0
+           : p == PART_TASK ? task_get()->on : meter(p, f, &m);
+}
+
+/* In the place of another one, if it is not there. Says whether it is now in that place. */
+static bool make_room(Part *show, int n, int at, Part p)
+{
+    for (int i = 0; i < n; i++)
+        if (show[i] == p)
+            return i == at;
+    if (n)
+        show[at] = p;
+    return true;
 }
 
 void panel_low(int y, int w, const Facts *f)
@@ -570,11 +608,12 @@ void panel_low(int y, int w, const Facts *f)
     for (int i = 0; i < nparts && room / (n + 1) >= 16; i++) /* the first ones are the most useful */
         if (low_has(parts[i], f))
             show[n++] = parts[i];
-    bool told = !docker_get()->bad || !panel_has(PART_DOCKER);
-    for (int i = 0; i < n; i++)
-        told |= show[i] == PART_DOCKER;
-    if (!told && n) /* but trouble is more useful than the last of them */
-        show[n - 1] = PART_DOCKER;
+    /* But a clock that runs and trouble are more useful than the last of them. */
+    int last = n - 1;
+    if (task_get()->on && panel_has(PART_TASK))
+        last -= make_room(show, n, last, PART_TASK);
+    if (docker_get()->bad && panel_has(PART_DOCKER))
+        make_room(show, n, imax(last, 0), PART_DOCKER);
     for (int i = 0; i < n; i++) {
         int x = room * i / n + 1, cw = room * (i + 1) / n - x - 1;
         if (i)
@@ -590,6 +629,10 @@ void panel_low(int y, int w, const Facts *f)
             else
                 scr_text(x, y + 1, cw, scr_style(DK_DIM, DK_BG, 0), c->running == c->n ? "all are running" : "all is well");
             spot(ON_DOCKER, 0, x, y + 1, cw, 1);
+            continue;
+        }
+        if (show[i] == PART_TASK) {
+            draw_task(x, y, cw, 2);
             continue;
         }
         spot(ON_LOAD, 0, x, y, cw, 2);
