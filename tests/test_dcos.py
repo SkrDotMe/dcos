@@ -102,11 +102,11 @@ class T:
                 return r.stdout
             time.sleep(0.02)            # the one before is still ending after kill-server
 
-    def start(self, args="", w=120, h=30, boot=True):
+    def start(self, args="", w=120, h=30, boot=True, program=DCOS):
         if self.side and not os.path.exists(self.home + "/.config/dcos/config"):
             self.file(".config/dcos/config", "", self.home)
         self.tmux("new-session", "-d", "-s", "t", "-x", str(w), "-y", str(h),
-                  f"cd {self.dir}; {DCOS} {args} 2>{self.home}/err; echo code $? done; exec sleep 60")
+                  f"cd {self.dir}; {program} {args} 2>{self.home}/err; echo code $? done; exec sleep 60")
         if boot:
             self.see("Press any key")
             self.keys("Escape")
@@ -304,6 +304,39 @@ def test_unsafe_socket_folder(t):
     t.type("detach")
     t.keys("Enter")
     t.see("is not a private folder")
+
+
+def test_another_version_is_installed(t):
+    own = t.home + "/own-dcos"
+    shutil.copy(DCOS, own)
+    def install(what):
+        if what is None:
+            shutil.copy(DCOS, own + ".new")
+        else:
+            with open(own + ".new", "w") as f:
+                f.write(f"#!/bin/sh\necho dcos {what}\n")
+            os.chmod(own + ".new", 0o755)
+        os.replace(own + ".new", own)
+    last = lambda: t.screen().rstrip("\n").split("\n")[-1]
+    t.window("files = window\n")
+    t.start(program=own)
+    t.wait(lambda: re.search(r"Ctrl\+Space +dcos [\d.]+ *$", last()), "no version", 10)
+    install(None)                        # the same one again
+    time.sleep(4)
+    assert "installed" not in t.screen(), t.screen()
+    install("9.8.7")
+    t.wait(lambda: "(9.8.7 is installed)" in last(), "not told", 10)
+    t.see("New version")
+    t.see("dcos 9.8.7 is installed, but")
+    assert re.search(r"Ctrl\+Space +dcos 0[\d.]+ \(9\.8\.7 is installed\)", last()), last()
+    t.keys("C-Space", "d")
+    t.see("code 0 done")
+    t.tmux("kill-server")
+    t.start(boot=False)                  # it is told again to the one who comes back
+    t.see("New version")
+    t.see("(9.8.7 is installed)")
+    install(None)
+    t.wait(lambda: "installed)" not in last(), "still told", 10)
 
 
 def test_job_goes_on_detached(t):

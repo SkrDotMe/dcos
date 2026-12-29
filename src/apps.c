@@ -260,27 +260,21 @@ static void version_of(char *out, size_t size, char *text)
     }
 }
 
-/* Asks all at once, and waits a second at most. */
-static void ask_versions(const bool *wanted)
+/* Reads the answers of all at once, and waits a second at most. */
+static void hear(Ask *q, int count)
 {
-    Ask *q = xcalloc((size_t)napps, sizeof *q);
-    struct pollfd *p = xcalloc((size_t)napps, sizeof *p);
+    struct pollfd *p = xcalloc((size_t)count, sizeof *p);
     int left = 0;
-    for (int i = 0; i < napps; i++) {
-        q[i].fd = -1;
-        if (wanted[i]) {
-            ask(&q[i], apps[i].path);
-            left += q[i].fd >= 0;
-        }
-    }
+    for (int i = 0; i < count; i++)
+        left += q[i].fd >= 0;
     uint64_t end = now_ms() + 1000;
     while (left) {
         uint64_t t = now_ms();
-        for (int i = 0; i < napps; i++)
+        for (int i = 0; i < count; i++)
             p[i] = (struct pollfd){q[i].fd, POLLIN, 0};
-        if (t >= end || (poll(p, (nfds_t)napps, (int)(end - t)) < 0 && errno != EINTR))
+        if (t >= end || (poll(p, (nfds_t)count, (int)(end - t)) < 0 && errno != EINTR))
             break;
-        for (int i = 0; i < napps; i++) {
+        for (int i = 0; i < count; i++) {
             if (q[i].fd < 0 || !p[i].revents)
                 continue;
             ssize_t n = read(q[i].fd, q[i].buf + q[i].n, sizeof q[i].buf - 1 - q[i].n);
@@ -293,7 +287,7 @@ static void ask_versions(const bool *wanted)
             }
         }
     }
-    for (int i = 0; i < napps; i++) {
+    for (int i = 0; i < count; i++) {
         if (q[i].fd >= 0)
             close(q[i].fd);
         if (!q[i].pid)
@@ -305,10 +299,33 @@ static void ask_versions(const bool *wanted)
         while (waitpid(q[i].pid, &status, 0) < 0 && errno == EINTR)
             ;
         q[i].buf[q[i].n] = 0;
-        version_of(apps[i].version, sizeof apps[i].version, q[i].buf);
     }
     free(p);
+}
+
+static void ask_versions(const bool *wanted)
+{
+    Ask *q = xcalloc((size_t)napps, sizeof *q);
+    for (int i = 0; i < napps; i++) {
+        q[i].fd = -1;
+        if (wanted[i])
+            ask(&q[i], apps[i].path);
+    }
+    hear(q, napps);
+    for (int i = 0; i < napps; i++)
+        if (q[i].pid)
+            version_of(apps[i].version, sizeof apps[i].version, q[i].buf);
     free(q);
+}
+
+void version_ask(const char *path, char *out, size_t size)
+{
+    Ask q;
+    out[0] = 0;
+    ask(&q, path);
+    hear(&q, 1);
+    if (q.pid)
+        version_of(out, size, q.buf);
 }
 
 /* The programs of the last time are in a file, so that they are asked for their

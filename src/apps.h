@@ -25,6 +25,8 @@ extern char apps_problem[200]; /* a mistake in the user's list, or "" */
 
 /* Finds the programs. True if something has changed since the last time. */
 bool apps_load(void);
+/* What a program tells with --version, or "". Waits a second at most. */
+void version_ask(const char *path, char *out, size_t size);
 int apps_found(void);     /* installed ones of the family */
 int apps_family(void);    /* all of the family */
 App *app_named(const char *name);

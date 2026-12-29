@@ -606,6 +606,11 @@ There is one session for a user, shown in one terminal at a time: opening it in 
 one moves it there. `dcos --new` starts a separate dcos instead, which cannot be
 detached. A dcos inside dcos cannot be either.
 
+A session goes on with the version of dcos it was started with, also when you update dcos
+and come back. A card then tells it, and `dcos 0.34.0 (0.35.0 is installed)` stays on the last
+line. To use the new one, quit with `Ctrl+Space` `q` and start dcos again. A
+[layout](#layouts) saved before that opens the same programs.
+
 Programs that run already do not hear of a new SSH agent or display; the ones that are
 started after coming back do.
 

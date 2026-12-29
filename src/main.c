@@ -44,7 +44,7 @@
 #include "term.h"
 #include "text.h"
 
-#define VERSION "0.33.1"
+#define VERSION "0.34.0"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -1153,6 +1153,65 @@ static void time_text(char out[32], uint64_t ms)
         snprintf(out, 32, "%d min %d s", sec / 60, sec % 60);
     else
         snprintf(out, 32, "%d h %d min", sec / 3600, sec / 60 % 60);
+}
+
+/* An update puts a new file in the place of the one that this dcos was started from, but the
+ * session goes on with the old one. */
+#define INSTALLED_MS 3000
+static char own_path[PATH_SIZE];
+static struct stat own_stat, other_stat; /* what runs, and what was asked last */
+static char installed[24];               /* the version in its place, if it is another one */
+static uint64_t installed_at;            /* when to look the next time */
+static bool installed_told;
+
+static bool same_file(const struct stat *a, const struct stat *b)
+{
+    return a->st_dev == b->st_dev && a->st_ino == b->st_ino && a->st_size == b->st_size
+           && a->st_ctim.tv_sec == b->st_ctim.tv_sec && a->st_ctim.tv_nsec == b->st_ctim.tv_nsec;
+}
+
+static void know_own_file(void)
+{
+    ssize_t n = readlink("/proc/self/exe", own_path, sizeof own_path - 1);
+    own_path[n > 0 ? n : 0] = 0;
+    if (n <= 0 || stat("/proc/self/exe", &own_stat) != 0)
+        own_path[0] = 0;
+}
+
+static void look_after_update(uint64_t t)
+{
+    struct stat st;
+    if (!own_path[0] || !term_attached())
+        return;
+    if (t >= installed_at) {
+        installed_at = t + INSTALLED_MS;
+        time_t age = 0;
+        if (stat(own_path, &st) == 0)
+            age = time(NULL) - st.st_ctim.tv_sec;
+        else
+            st = other_stat; /* it is just being changed, or it was removed */
+        char was[sizeof installed];
+        snprintf(was, sizeof was, "%s", installed);
+        if (st.st_dev == own_stat.st_dev && st.st_ino == own_stat.st_ino) {
+            installed[0] = 0;
+        } else if (!same_file(&st, &other_stat) && (age < 0 || age >= 2)) { /* it is not being written */
+            other_stat = st;
+            version_ask(own_path, installed, sizeof installed);
+            if (strcmp(installed, VERSION) == 0)
+                installed[0] = 0;
+        }
+        if (strcmp(was, installed) != 0) {
+            installed_told = false;
+            dirty = true;
+        }
+    }
+    if (installed[0] && !installed_told && mode == M_MAIN && !saver) {
+        char text[160];
+        snprintf(text, sizeof text, "dcos %s is installed, but this is still " VERSION ". Quit with %s q and start dcos again",
+                 installed, prefix_name);
+        add_card(NULL, DK_GOOD, "New version", I_INFO, text);
+        installed_told = true;
+    }
 }
 
 /* When to tell that a program which has written for a while is silent, or 0. A
@@ -3204,13 +3263,15 @@ static void draw_status(void)
     if (in_program) {
         /* The name is in the middle, or as near to it as what is at the right lets. */
         bool fresh = windowed && welcome[0];
-        const char *name = fresh ? welcome : "dcos " VERSION;
+        char other[64];
+        snprintf(other, sizeof other, "dcos " VERSION " (%s is installed)", installed);
+        const char *name = fresh ? welcome : installed[0] ? other : "dcos " VERSION;
         int n = (int)strlen(name), left = 1 + scr_width(prefix_name);
         width -= draw_song(y, width, 60);
         scr_text(1, y, width - 2, scr_style(DK_ACCENT, DK_PANEL, VA_BOLD), prefix_name);
         int x = imin((W - n) / 2, width - n - 2);
         if (x > left)
-            scr_text(x, y, n, scr_style(fresh ? DK_GOOD : DK_DIM, DK_PANEL, 0), name);
+            scr_text(x, y, n, scr_style(fresh ? DK_GOOD : installed[0] ? DK_WARN : DK_DIM, DK_PANEL, 0), name);
         return;
     }
     int marked = files_marked(&files);
@@ -6871,6 +6932,8 @@ static void new_client(void *ctx)
     scr_redraw();
     prefixed = false;
     touched = now_ms();
+    installed_at = 0; /* the one who comes back hears it again */
+    installed_told = false;
     if (h.layout[0])
         snprintf(wanted_layout, sizeof wanted_layout, "%s", h.layout);
     if (again && mode == M_MAIN) {
@@ -7285,6 +7348,7 @@ int main(int argc, char **argv)
     if (changed || check)
         mode = M_BOOT;
     welcome_user();
+    know_own_file();
     load_own();
     if (apps_problem[0])
         complain("%s", apps_problem);
@@ -7302,6 +7366,7 @@ int main(int argc, char **argv)
         look_after_own();
         tell_waiters(NULL, false);
         look_after_saver();
+        look_after_update(now_ms()); /* before t: a card is not born after it */
         if (W && !begun) {
             begun = true;
             if (windowed && !wanted_layout[0])
@@ -7443,6 +7508,8 @@ int main(int argc, char **argv)
             wait = (int)(turn_at - t);
         if (mouse_back && (wait < 0 || t + (uint64_t)wait > mouse_back))
             wait = (int)(mouse_back - t);
+        if (own_path[0] && term_attached() && (wait < 0 || t + (uint64_t)wait > installed_at))
+            wait = installed_at > t ? (int)(installed_at - t) : 0;
         if (welcome_end && (wait < 0 || t + (uint64_t)wait > welcome_end))
             wait = (int)(welcome_end - t);
         if (prefixed && hint_at > t && (wait < 0 || t + (uint64_t)wait > hint_at))
