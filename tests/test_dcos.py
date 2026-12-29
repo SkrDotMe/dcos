@@ -784,12 +784,47 @@ def test_panel_goes_low_with_two_side_by_side(t):
     t.keys("C-Space", "i")
     t.see("No panel")
     t.gone("DISK")
+    t.type("exit\n")                      # that was only for the tabs with columns
+    t.see("PROGRAMS")
+    t.keys("C-Space", "v")
+    t.gone("DISK")
     t.keys("C-Space", "i")
+    t.see("The panel is at the side")
+    t.see("PROGRAMS")
+    row = t.screen().split("\n")[1]
+    assert row.count("\u252c") == 1 and row[93] in "\u251c\u2524\u2502\u253c", row
+    assert "panel_columns = side" in t.config() and "\npanel = " not in t.config(), t.config()
+    t.type("tput cols\n")
+    t.wait(lambda: re.search("\u2502(4[56])\\s", t.screen()), "not the new width")
+    t.type("\x1b[<0;94;20M\x1b[<32;34;20M\x1b[<0;34;20m")     # wider, but not over the programs
+    t.wait(lambda: border(t) == 81, "not 40 columns for each program")
+    t.tmux("resize-window", "-t", "t", "-x", "101", "-y", "40")   # no room: low until there is
+    t.gone("PROGRAMS")
     t.see("DISK")
-    assert not at_side()
+    t.keys("C-Space", "i")
+    t.see("No panel")
+    t.keys("C-Space", "i")
+    t.see("The panel is on two lines")   # and the side is passed over
+    t.tmux("resize-window", "-t", "t", "-x", "120", "-y", "40")
     t.see("\u2500\u2534\u2500")
+    assert not at_side()
     t.type("exit\n")
     t.see("PROGRAMS")
+
+
+def test_panel_columns_setting(t):
+    for n, (text, seen) in enumerate((("panel = none\n", "none"), ("panel = low\n", "low"), ("panel_columns = side\n", "side"),
+                       ("panel = none\npanel_columns = low\n", "low"), ("panel_columns = nonsense\n", "low"))):
+        t.window(text)
+        t.start("--new", h=40, boot=not n)
+        t.see("1 shell")
+        t.keys("C-Space", "v")
+        t.see("1 shell +1")
+        t.wait(lambda: len(names_seen(t)) == 2, "not two")
+        s = t.screen()
+        low = any(r.startswith(" CPU ") for r in s.split("\n"))
+        assert ("PROGRAMS" in s) == (seen == "side") and low == (seen == "low"), text + s
+        t.tmux("kill-server")
 
 
 def test_two_programs_in_small_windows(t):
@@ -1221,12 +1256,12 @@ def test_every_setting_is_told(t):
     with open(top + "/src/main.c") as f:
         table = f.read().split("} settings[] = {")[1].split("};")[0]
     names = re.findall(r'\{(?:\.key = )?"(\w+)"', table)
-    assert len(names) == 26
+    assert len(names) == 27
     assert sorted(names) == sorted(re.findall(r"^#?(\w+) = ", said, re.M))
     # The values that are told to be the default ones are.
     usual = dict(re.findall(r'\{"(\w+)", \S+ \S+ (\d+)', table))
     for k, v in re.findall(r"^(\w+) = (\S+)", said, re.M):
-        if k not in ("prefix", "tabs", "files", "panel", "panel_parts"):
+        if k not in ("prefix", "tabs", "files", "panel", "panel_parts", "panel_columns"):
             assert {"yes": "1", "no": "0"}.get(v, v) == usual[k], k
 
 

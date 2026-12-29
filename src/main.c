@@ -44,7 +44,7 @@
 #include "term.h"
 #include "text.h"
 
-#define VERSION "0.32.0"
+#define VERSION "0.33.0"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -117,9 +117,10 @@ static bool zoom, prefixed, running = true, dirty = true;
 static bool windowed = true;
 static bool framed;       /* the window has a border and is smaller, else it is like a tab */
 /* The panel: at the right side, on two lines below the programs, or nowhere. */
-typedef enum { AT_SIDE, AT_LOW, NOWHERE } Place;
-static const char *const place_name[] = {"side", "low", "none"};
+typedef enum { AT_SIDE, AT_LOW, NOWHERE, SAME } Place;
+static const char *const place_name[] = {"side", "low", "none", "same"};
 static int panel = AT_SIDE;
+static int panel_columns = SAME; /* with programs side by side. SAME: as panel, but low instead of the side */
 static bool zoom_panel = true; /* the two lines when a program has the whole window */
 static int panel_width = 26;
 static int split = 40;     /* width of the files, per cent */
@@ -182,18 +183,29 @@ typedef struct { int x, w; } Span;
 static bool alone(void) { return !windowed && (W < WIDE || zoom); }
 static int left_width(void) { return iclamp(W * split / 100, 24, W - 41); }
 
-/* Where the panel is now. Programs side by side need the width, so then it is low. */
+/* Where the panel is now. Programs side by side need the width, so then it is low unless
+ * it is wanted at the side and there is room for that. */
 static bool wide_pair(void) { return npanes && !zoom && tab_columns(&tab_list[cur_tab]); }
-static int side_panel(void) /* its columns, or 0 */
+static int side_columns(void) /* of the panel, if there is room for it at the side, or 0 */
 {
     int w = iclamp(panel_width, 20, W / 3);
-    bool room = windowed ? W >= 90 : W - left_width() - w - 2 >= 60;
-    return panel == AT_SIDE && !zoom && !wide_pair() && room ? w : 0;
+    if (wide_pair()) { /* 40 for each program and the line between them */
+        w = imin(w, W - (windowed ? 0 : left_width() + 1) - 82);
+        return w >= 20 ? w : 0;
+    }
+    return (windowed ? W >= 90 : W - left_width() - w - 2 >= 60) ? w : 0;
 }
-static bool low_panel(void)
+static Place panel_place(void)
 {
-    return (zoom ? panel != NOWHERE && zoom_panel : panel == AT_LOW || (panel == AT_SIDE && wide_pair())) && W >= 60 && H >= 16;
+    if (zoom)
+        return zoom_panel && panel != NOWHERE ? AT_LOW : NOWHERE;
+    if (!wide_pair())
+        return panel;
+    int p = panel_columns == SAME ? panel : panel_columns;
+    return p == AT_SIDE && (panel_columns == SAME || !side_columns()) ? AT_LOW : p;
 }
+static int side_panel(void) { return panel_place() == AT_SIDE ? side_columns() : 0; } /* its columns, or 0 */
+static bool low_panel(void) { return panel_place() == AT_LOW && W >= 60 && H >= 16; }
 static bool panel_seen(void) { return side_panel() || low_panel(); }
 
 static Span program_span(void)
@@ -4527,23 +4539,21 @@ static void next_panel(void)
     if (zoom) { /* there it is low or nowhere */
         zoom_panel = !zoom_panel || panel == NOWHERE;
         panel = panel == NOWHERE ? AT_LOW : panel;
-    } else if (wide_pair()) { /* there too, but it is not forgotten that it was at the side */
-        static int was = AT_SIDE;
-        int now = panel == NOWHERE ? was : NOWHERE;
-        if (panel != NOWHERE)
-            was = panel;
-        panel = now;
+    } else if (wide_pair()) { /* these tabs have a place of their own for it */
+        Place p = panel_place();
+        panel_columns = p == AT_LOW ? NOWHERE : p == NOWHERE && side_columns() ? AT_SIDE : AT_LOW;
     } else {
         panel = (panel + 1) % 3;
     }
     fit_panes();
-    bool ok = dk_set(own_config, "panel", place_name[panel]) == 0;
+    bool columns = wide_pair();
+    bool ok = dk_set(own_config, columns ? "panel_columns" : "panel", place_name[columns ? panel_columns : panel]) == 0;
     if (zoom)
         ok &= dk_set(own_config, "zoom_panel", zoom_panel ? "yes" : "no") == 0;
     if (!ok)
         complain("Not saved: %s", strerror(errno));
-    else if (panel != NOWHERE && !panel_seen() && !(zoom && !zoom_panel))
-        complain("The panel is %s, but the window has no room for it", panel == AT_SIDE ? "at the side" : "low");
+    else if (panel_place() != NOWHERE && !panel_seen())
+        complain("The panel is %s, but the window has no room for it", panel_place() == AT_SIDE ? "at the side" : "low");
     else
         say(!panel_seen() ? "No panel" : side_panel() ? "The panel is at the side" : "The panel is on two lines");
 }
@@ -6899,7 +6909,7 @@ static struct {
     int usual, least, most;
     char was[96];            /* what the file said the last time */
 } settings[] = {
-    {.key = "theme"}, {.key = "prefix"}, {.key = "tabs"}, {.key = "files"}, {.key = "panel"}, {.key = "panel_parts"},
+    {.key = "theme"}, {.key = "prefix"}, {.key = "tabs"}, {.key = "files"}, {.key = "panel"}, {.key = "panel_parts"}, {.key = "panel_columns"},
     {"panel_width", NULL, &panel_width, 26, 20, 60, ""}, {"zoom_panel", &zoom_panel, NULL, 1, 0, 1, ""}, {"split", NULL, &split, 40, 15, 80, ""},
     {"hidden", &files.hidden, NULL, 0, 0, 1, ""}, {"load", &show_load, NULL, 1, 0, 1, ""},
     {"song", &show_song, NULL, 1, 0, 1, ""}, {"visualizer", &visualizer, NULL, 1, 0, 1, ""},
@@ -6953,13 +6963,14 @@ static const char *read_settings(bool first)
             to = good ? to : FILES_TAB;
             windowed = to != FILES_SIDE;
             framed = to == FILES_WINDOW;
-        } else if (i == 4) {
-            old = panel;
-            to = AT_SIDE;
-            while (v[0] && to <= NOWHERE && strcasecmp(v, place_name[to]) != 0)
+        } else if (i == 4 || i == 6) {
+            int *place = i == 4 ? &panel : &panel_columns, last = i == 4 ? NOWHERE : SAME, usual = i == 4 ? AT_SIDE : SAME;
+            old = *place;
+            to = v[0] ? AT_SIDE : usual;
+            while (v[0] && to <= last && strcasecmp(v, place_name[to]) != 0)
                 to++;
-            good = to <= NOWHERE;
-            panel = to = good ? to : AT_SIDE;
+            good = to <= last;
+            *place = to = good ? to : usual;
         } else if (i == 5) {
             good = panel_choose(v);
             if (!good)

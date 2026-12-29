@@ -378,7 +378,9 @@ whose names do not begin with `dc`. The same letters work in *Open with* (`o` in
 `Ctrl+Space` `i` moves it from the side to two lines below the programs, takes it away and
 brings it back. A program in the whole window (`z`) has the two lines too, unless
 `zoom_panel = no`. Programs side by side need the width, so the panel is on two lines
-on the tabs that have them.
+on the tabs that have them. `Ctrl+Space` `i` on such a tab takes it away, moves it to the side and brings
+it back low, and the choice is remembered for these tabs only. At the side it needs a window of 102 columns
+there.
 
 | Part | What it tells |
 |---|---|
@@ -669,6 +671,7 @@ theme = shared        # that of all dc programs; or a name, such as nord, only f
 prefix = ctrl-space   # or ctrl-a and so on, or f1 to f12
 files = tab           # or window: over the program; or side: always at the left
 panel = side          # or low: two lines below the programs, or none
+panel_columns = same  # with programs side by side: side, low, none; same is as panel, but low for side
 zoom_panel = yes      # no gives a program the whole window without the panel
 panel_parts = cpu memory disk network battery docker task song programs   # in this order
 panel_width = 26      # columns (20-60); moving the border sets it

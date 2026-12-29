@@ -74,6 +74,11 @@ follow_shell = yes
 # takes two lines below the programs. Ctrl+Space i changes this.
 panel = side
 
+# The same on the tabs that have programs side by side: side, low, none, or same, which is
+# as above but low instead of the side, because the programs need the width. At the side
+# it needs a window of 102 columns there. Ctrl+Space i changes this on such a tab.
+panel_columns = same
+
 # When a program has the whole window (Ctrl+Space z), show the panel low: yes or no.
 zoom_panel = yes
 
