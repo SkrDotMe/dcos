@@ -1,5 +1,5 @@
 /* panel.h - how the machine is doing, the containers of Docker, the task that a clock runs
- * for, what dcamp plays and which programs there are: at the right side of the window, or low, below the programs */
+ * for, the coins of dcfolio, what dcamp plays and which programs there are: at the right side of the window, or low, below the programs */
 #ifndef DCOS_PANEL_H
 #define DCOS_PANEL_H
 
@@ -7,12 +7,12 @@
 #include "util.h"
 
 /* What it shows, in the order that the user wants. */
-typedef enum { PART_CPU, PART_MEMORY, PART_DISK, PART_NETWORK, PART_BATTERY, PART_DOCKER, PART_TASK, PART_SONG, PART_PROGRAMS, PARTS } Part;
+typedef enum { PART_CPU, PART_MEMORY, PART_DISK, PART_NETWORK, PART_BATTERY, PART_DOCKER, PART_TASK, PART_FOLIO, PART_SONG, PART_PROGRAMS, PARTS } Part;
 /* Names between spaces, "" for all. False, and nothing changes, if one is not known. */
 bool panel_choose(const char *names);
 bool panel_has(Part p);
 /* The parts at the side fold to a line. Names as in the settings, or none. */
-typedef enum { FOLD_SYSTEM, FOLD_DOCKER, FOLD_TASK, FOLD_SONG, FOLD_PROGRAMS, FOLDS } Fold;
+typedef enum { FOLD_SYSTEM, FOLD_DOCKER, FOLD_TASK, FOLD_FOLIO, FOLD_SONG, FOLD_PROGRAMS, FOLDS } Fold;
 bool panel_fold_choose(const char *names);
 void panel_fold(int which); /* or unfold */
 void panel_folded(char *names, size_t size);
@@ -48,7 +48,7 @@ void panel_low(int y, int w, const Facts *f, Borders how);
 int panel_volume(int right, int y);
 
 /* What the mouse is on. */
-typedef enum { ON_NOTHING, ON_LOAD, ON_DOCKER, ON_TASK, ON_SONG, ON_TOGGLE, ON_PREVIOUS, ON_NEXT, ON_TIME, ON_VOLUME, ON_PROGRAM, ON_FOLD } Spot;
+typedef enum { ON_NOTHING, ON_LOAD, ON_DOCKER, ON_TASK, ON_FOLIO, ON_SONG, ON_TOGGLE, ON_PREVIOUS, ON_NEXT, ON_TIME, ON_VOLUME, ON_PROGRAM, ON_FOLD } Spot;
 /* ref: a Fold, the number of a program, the second of the song, or see panel_container. */
 Spot panel_at(int x, int y, int *ref);
 /* Milliseconds until a long name of a song moves, or -1. */
@@ -57,6 +57,7 @@ int panel_wait(uint64_t now);
 int panel_levels(void);
 void panel_visualizer(bool on);
 void panel_busiest(int n); /* so many of the containers that use the processors the most, if there is room */
+void panel_coins(int n);   /* so many of the coins at the side */
 /* The name of the container that ref of ON_DOCKER is, or NULL. */
 const char *panel_container(int ref);
 void panel_forget(void); /* it is not drawn: nothing is there */

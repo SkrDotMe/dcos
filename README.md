@@ -9,7 +9,7 @@ plain C with nothing but libc.
 - **The files when you need them:** `Ctrl+Space` `f` opens them in the middle, with a
   preview, and `Esc` closes them. The programs have the room the rest of the time.
 - **A panel that tells how it is going:** processor, memory, disk, network and battery, the
-  containers of Docker, the task of dcboard, the song in dcamp with its buttons, and what each program does. It is
+  containers of Docker, the task of dcboard, the coins that you own in dcfolio, the song in dcamp with its buttons, and what each program does. It is
   at the side or on two lines below, and you choose what is on it.
 - **Enter opens a file in the right program:** JSON in dcjson, Markdown in dcnotes,
   music in dcamp, captures in dcprobe, and any other text in dcedit.
@@ -48,7 +48,7 @@ plain C with nothing but libc.
   that use the 16 basic colors get those of the theme too.
 - **Nothing to learn by heart:** stop after `Ctrl+Space`, and the keys are shown.
 - **Light:** it uses about 2 MB, and while nothing happens it only looks at the load
-  every two seconds, at the song every four and at the clock of dcboard every second, and draws the visualizer 10 times a second
+  every two seconds, at the song every four and at the clock of dcboard every second, asks dcfolio once a minute if you own coins, and draws the visualizer 10 times a second
   while a song plays. With `panel = none`, `load = no` and
   `song = no`, or detached, it does nothing at all.
 
@@ -392,6 +392,7 @@ there.
 | `PROGRAMS` | every program with its file, folder or command, how it is going, and its use of the processor |
 | `DCDOCKER` | how many of the containers run, and those in trouble by name |
 | `DCBOARD` | the task that the clock of dcboard runs for, and how long it has run |
+| `DCFOLIO` | the coins that you own, with the price and the change in 24 hours, and at the top the change of them all |
 | `DCAMP` | the song in dcamp, also in one that runs elsewhere; `paused` when it does not play |
 
 The per cent of a program is that of one processor, as in dctop and top, so 200% is two of
@@ -430,7 +431,15 @@ The task comes from the file that dcboard keeps of its clock, so dcboard need no
 a clock the part is not there. A click opens dcboard, or goes to it. The time turns yellow and
 gets `?` when the machine has slept or been off with the clock running: dcboard asks then
 what to do with that time. On the low panel the task takes the place of the last meter if there
-is no room for both. If your settings have a `panel_parts` of an older version, add `task` to it.
+is no room for both. If your settings have a `panel_parts` of an older version, add `task` and `folio` to it.
+
+The coins are those that have `hold=` in the settings of dcfolio, or that were added in it with
+an amount, the most valuable ones first; `folio_top` tells how many. Its other assets are not
+there, and neither is how much you own. The pair, as in `$NIGHT/USDT`, is told when the panel is
+wide enough for it. dcos asks `dcfolio --json` once a minute while the panel is seen, and dcfolio
+gets the prices from the network; if you own nothing in it, it is not run. Prices that are over
+ten minutes old are dim. Leave `folio` out of `panel_parts` if you do not want this. A click opens
+dcfolio, or goes to it.
 
 While a song plays, a title or an artist that is too long for the panel moves slowly to its
 end and back. The last line of the song is a visualizer, from the low sounds to the high
@@ -693,11 +702,12 @@ files = tab           # or window: over the program; or side: always at the left
 panel = side          # or low: two lines below the programs, or none
 panel_columns = same  # with programs side by side: side, low, none; same is as panel, but low for side
 zoom_panel = yes      # no gives a program the whole window without the panel
-panel_parts = cpu memory disk network battery programs docker task song   # in this order
-panel_folded = none   # or parts that are folded to a line: system docker task song programs
+panel_parts = cpu memory disk network battery programs docker task folio song   # in this order
+panel_folded = none   # or parts that are folded to a line: system docker task folio song programs
 panel_width = 26      # columns (20-60); moving the border sets it
 visualizer = yes      # no leaves out the visualizer of the song
 docker_top = 3        # so many of the busiest containers on the panel (0-9)
+folio_top = 5         # so many of the coins of dcfolio on the panel (1-9)
 docker_news = yes     # no does not tell when a container gets into trouble
 split = 40            # width of the files, per cent (15-80); moving the border sets it
 hidden = no           # yes shows hidden files from the start
@@ -974,6 +984,7 @@ session. A `dcos --new` has no session, so it does not get any.
 | `src/reader.c` | what git and tar say to the preview, read in the background |
 | `src/load.c` | the load of the machine |
 | `src/docker.c` | the containers of Docker |
+| `src/folio.c` | the coins that are owned in dcfolio |
 | `src/task.c` | the task that the clock of dcboard runs for |
 | `src/song.c` | what dcamp plays |
 | `src/syntax.c` | colors for the preview, from dcedit |

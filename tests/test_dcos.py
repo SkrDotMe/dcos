@@ -1363,7 +1363,7 @@ def test_every_setting_is_told(t):
     with open(top + "/src/main.c") as f:
         table = f.read().split("} settings[] = {")[1].split("};")[0]
     names = re.findall(r'\{(?:\.key = )?"(\w+)"', table)
-    assert len(names) == 29
+    assert len(names) == 30
     assert sorted(names) == sorted(re.findall(r"^#?(\w+) = ", said, re.M))
     # The values that are told to be the default ones are.
     usual = dict(re.findall(r'\{"(\w+)", \S+ \S+ (\d+)', table))
@@ -3059,6 +3059,61 @@ def test_parts_of_the_panel_fold(t):
     t.see("SPARK-42")
     t.wait(lambda: saved() == ["none"], "not saved")
     d.s.close()
+
+
+FOLIO = '''[
+  {"symbol":"NIGHT","currency":"USDT","source":"Binance","price":0.04013,"change_24h_percent":3.61,"updated":1,"amount":5000,"value":200.65,"value_change_24h":6.99,"error":null},
+  {"symbol":"ETH","currency":"USDT","source":"Binance","price":2411.5,"change_24h_percent":1.2,"updated":1,"error":null},
+  {"symbol":"BTC","currency":"USDT","source":"Kraken \\"}]","price":43339.61,"change_24h_percent":-4.3,"updated":1,"amount":0.05,"value":2166.98,"value_change_24h":-97.37,"error":null},
+  {"symbol":"GONE","currency":"USDT","source":null,"price":null,"change_24h_percent":null,"updated":null,"amount":5,"value":null,"value_change_24h":null,"error":"no such coin"},
+  {"symbol":"EUR","currency":"usd","source":null,"price":1.05,"change_24h_percent":null,"updated":null,"amount":800,"value":840,"value_change_24h":null,"error":null}
+]'''
+
+
+def test_coins_on_the_panel(t):
+    t.program("dcfolio", """#!/bin/sh
+[ "$1" = --json ] || exec sh -c 'echo "dcfolio <$*>"; exec sleep 60'
+echo asked >> "$HOME/asked"
+cat "$HOME/answer"
+exit 1
+""")
+    t.file("answer", FOLIO, t.home)
+    t.file(".config/dcfolio/config", "#coin = btc hold=1\ncoin = night\nasset = eur hold=800\n", t.home)
+    t.window()
+    t.start(h=40)
+    t.see("PROGRAMS")
+    time.sleep(1)
+    assert not os.path.exists(t.home + "/asked") and "DCFOLIO" not in t.screen()      # nothing is owned: it is not run
+    t.tmux("kill-server")
+    t.file(".config/dcfolio/config", "coin = btc hold=0.05\ncoin = night hold=5000\n", t.home)
+    t.start("--new", boot=False, h=40)
+    head(t, "DCFOLIO", "\u25be-3.68%")
+    k = at(t, "DCFOLIO")[1]
+    assert [r.split() for r in side(t)[k + 1:]][:2] == [["$BTC", "43339.61", "\u25be-4.30%"], ["$NIGHT", "0.04013", "\u25b4+3.61%"]], t.screen()
+    assert k == 35 and not any(x in t.screen() for x in ("ETH", "GONE", "EUR", "5000", "2166")), t.screen()
+    click(t, *at(t, "$NIGHT"))
+    t.see("dcfolio <>")
+    click(t, *at(t, "DCFOLIO"))
+    t.see("\u25b8 DCFOLIO")
+    t.gone("$NIGHT")
+    assert open(t.home + "/asked").read() == "asked\n"                                # not at each drawing
+    t.tmux("kill-server")
+    t.window("panel_width = 34\nfolio_top = 1\n")
+    t.start("--new", boot=False, h=40)                                              # wider: with the pair
+    t.see("+1 more")
+    assert re.search(r"\$BTC/USDT +43339\.61 \u25be-4\.30%", t.screen()) and "$NIGHT" not in t.screen(), t.screen()
+    t.tmux("kill-server")
+    t.window("panel = low\n")
+    t.start("--new --ascii", boot=False, w=170, h=30)
+    t.see("DCFOLIO")
+    t.wait(lambda: re.search(r"\$BTC(/USDT)? +43339\.61 v-4\.30%", t.screen()), "not low")
+    t.tmux("kill-server")
+    t.file("answer", "dcfolio: it is broken", t.home)
+    t.window("panel = side\n")
+    t.start("--new", boot=False, h=40)
+    t.see("PROGRAMS")
+    time.sleep(1)
+    assert "DCFOLIO" not in t.screen()
 
 
 def test_order_of_the_panel(t):

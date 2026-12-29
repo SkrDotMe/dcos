@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "docker.h"
+#include "folio.h"
 #include "icons.h"
 #include "screen.h"
 #include "song.h"
@@ -13,10 +14,10 @@
 
 /* ---- what is shown ----------------------------------------------------- */
 
-static const char *const part_name[PARTS] = {"cpu", "memory", "disk", "network", "battery", "docker", "task", "song", "programs"};
-static const Part usual_parts[PARTS] = {PART_CPU, PART_MEMORY, PART_DISK, PART_NETWORK, PART_BATTERY, PART_PROGRAMS, PART_DOCKER, PART_TASK, PART_SONG};
+static const char *const part_name[PARTS] = {"cpu", "memory", "disk", "network", "battery", "docker", "task", "folio", "song", "programs"};
+static const Part usual_parts[PARTS] = {PART_CPU, PART_MEMORY, PART_DISK, PART_NETWORK, PART_BATTERY, PART_PROGRAMS, PART_DOCKER, PART_TASK, PART_FOLIO, PART_SONG};
 /* The usual order until 0.36. It is in the settings of those who have edited them, but was not chosen. */
-static const Part usual_before[PARTS] = {PART_CPU, PART_MEMORY, PART_DISK, PART_NETWORK, PART_BATTERY, PART_DOCKER, PART_TASK, PART_SONG, PART_PROGRAMS};
+static const Part usual_before[] = {PART_CPU, PART_MEMORY, PART_DISK, PART_NETWORK, PART_BATTERY, PART_DOCKER, PART_TASK, PART_SONG, PART_PROGRAMS};
 static Part parts[PARTS];
 static int nparts;
 
@@ -38,7 +39,7 @@ bool panel_choose(const char *names)
             to[n++] = (Part)p;
         s += len;
     }
-    if (!n || (n == PARTS && memcmp(to, usual_before, sizeof to) == 0))
+    if (!n || (n == LEN(usual_before) && memcmp(to, usual_before, sizeof usual_before) == 0))
         memcpy(to, usual_parts, sizeof to), n = PARTS;
     memcpy(parts, to, (size_t)n * sizeof *to);
     nparts = n;
@@ -53,7 +54,7 @@ bool panel_has(Part p)
     return false;
 }
 
-static const char *const fold_name[FOLDS] = {"system", "docker", "task", "song", "programs"};
+static const char *const fold_name[FOLDS] = {"system", "docker", "task", "folio", "song", "programs"};
 static bool folded[FOLDS];
 
 bool panel_fold_choose(const char *names)
@@ -225,7 +226,7 @@ static void at_right(int x, int y, int w, Style s, const char *t)
 
 /* ---- the lines between the parts ---------------------------------------- */
 
-static const char docker_name[] = "DCDOCKER", task_name[] = "DCBOARD", song_name[] = "DCAMP"; /* the programs that they are from */
+static const char docker_name[] = "DCDOCKER", task_name[] = "DCBOARD", folio_name[] = "DCFOLIO", song_name[] = "DCAMP"; /* the programs that they are from */
 
 /* A title is so far from the end of its line. */
 static int title_in(void) { return look == AS_BARS ? 1 : 2; }
@@ -261,7 +262,7 @@ static void title(int x, int y, int w, const char *arrow, const char *icon, int 
         if (in)
             scr_text(x, y, 1, scr_style(hue, bg, 0), icon);
         scr_text(x + in, y, n, scr_style(role, bg, VA_BOLD), name);
-        if (strcmp(name, docker_name) == 0 || strcmp(name, task_name) == 0 || strcmp(name, song_name) == 0)
+        if (strcmp(name, docker_name) == 0 || strcmp(name, task_name) == 0 || strcmp(name, folio_name) == 0 || strcmp(name, song_name) == 0)
             scr_text(x + in, y, imin(n, 2), scr_style(DK_ACCENT, bg, VA_BOLD), "DC");
     }
     if (rn) {
@@ -417,6 +418,88 @@ static void task_text(int x, int y, int w, int rows)
     else if (w - n >= 3)
         task_title(x + n, y, w - n);
 }
+/* ---- the coins ---------------------------------------------------------- */
+
+static int coins = 5;
+
+void panel_coins(int n) { coins = n; }
+
+static int change_role(double change, bool known)
+{
+    return !known || folio_old() ? DK_DIM : change >= 0.005 ? DK_GOOD : change <= -0.005 ? DK_BAD : DK_DIM;
+}
+
+/* As +3.61% with an arrow. */
+static void change_text(char out[32], double change, bool known)
+{
+    if (!known)
+        snprintf(out, 32, "-");
+    else if (change < 0.005 && change > -0.005)
+        snprintf(out, 32, "0.00%%");
+    else
+        snprintf(out, 32, "%s%+.2f%%", change > 0 ? plain ? "^" : "\u25b4" : plain ? "v" : "\u25be", change);
+}
+
+/* Of all of them together. */
+static int folio_change(char out[48])
+{
+    char t[32];
+    change_text(t, folio_get()->change, folio_get()->known);
+    snprintf(out, 48, "%s", folio_get()->known ? t : "");
+    return change_role(folio_get()->change, folio_get()->known);
+}
+
+/* As many decimals as in dcfolio: 43339.61, 1.0312 and 0.04013. */
+static void price_text(char out[32], double v)
+{
+    int d = v >= 100 || v <= 0 ? 2 : 4;
+    for (double s = v; s > 0 && s < 0.1 && d < 14; s *= 10)
+        d++;
+    snprintf(out, 32, "%.*f", d, v);
+}
+
+/* The most valuable ones, one on a line: $NIGHT/USDT 0.04013 +3.61%. What they are quoted in
+ * is left out of all if there is no room for it in one. */
+static void coin_lines(int x, int y, int w, int rows)
+{
+    const Folio *f = folio_get();
+    int n = imin(imin(rows, coins), f->n), names = 0, pairs = 0, prices = 0, changes = 0;
+    char t[48];
+    for (int i = 0; i < n; i++) {
+        const Coin *c = &f->of[i];
+        int name = 1 + scr_width(c->symbol);
+        names = imax(names, name);
+        pairs = imax(pairs, name + 1 + scr_width(c->currency));
+        price_text(t, c->price);
+        prices = imax(prices, scr_width(t));
+        change_text(t, c->change, c->known);
+        changes = imax(changes, scr_width(t));
+    }
+    int room = w - prices - changes - 2;
+    bool pair = pairs <= room, price = room >= imin(names, 5);
+    if (!price)
+        room = w - changes - 1;
+    for (int i = 0; i < n; i++, y++) {
+        const Coin *c = &f->of[i];
+        snprintf(t, sizeof t, "$%s", c->symbol);
+        int k = scr_text(x, y, room, scr_style(DK_TEXT, DK_BG, 0), t);
+        if (pair && c->currency[0]) {
+            snprintf(t, sizeof t, "/%s", c->currency);
+            scr_text(x + k, y, room - k, scr_style(DK_DIM, DK_BG, 0), t);
+        }
+        if (price) {
+            price_text(t, c->price);
+            at_right(x, y, w - changes - 1, scr_style(folio_old() ? DK_DIM : DK_BRIGHT, DK_BG, 0), t);
+        }
+        change_text(t, c->change, c->known);
+        at_right(x, y, w, scr_style(change_role(c->change, c->known), DK_BG, 0), t);
+    }
+    if (rows > n && f->n > n) {
+        snprintf(t, sizeof t, "+%d more", f->n - n);
+        scr_text(x, y, w, scr_style(DK_DIM, DK_BG, 0), t);
+    }
+}
+
 /* ---- the song ---------------------------------------------------------- */
 
 /* A text that is too long goes slowly to its end and back while the song plays. */
@@ -530,10 +613,10 @@ int panel_volume(int right, int y)
 
 /* ---- the first line of a part ------------------------------------------- */
 
-static bool grouped(Part p) { return p == PART_DOCKER || p == PART_TASK || p == PART_SONG || p == PART_PROGRAMS; }
-static Spot spot_of(Part p) { return p == PART_DOCKER ? ON_DOCKER : p == PART_TASK ? ON_TASK : p == PART_SONG ? ON_SONG : p == PART_PROGRAMS ? ON_NOTHING : ON_LOAD; }
+static bool grouped(Part p) { return p == PART_DOCKER || p == PART_TASK || p == PART_FOLIO || p == PART_SONG || p == PART_PROGRAMS; }
+static Spot spot_of(Part p) { return p == PART_DOCKER ? ON_DOCKER : p == PART_TASK ? ON_TASK : p == PART_FOLIO ? ON_FOLIO : p == PART_SONG ? ON_SONG : p == PART_PROGRAMS ? ON_NOTHING : ON_LOAD; }
 
-static Fold fold_of(Part p) { return p == PART_DOCKER ? FOLD_DOCKER : p == PART_TASK ? FOLD_TASK : p == PART_SONG ? FOLD_SONG : p == PART_PROGRAMS ? FOLD_PROGRAMS : FOLD_SYSTEM; }
+static Fold fold_of(Part p) { return p == PART_DOCKER ? FOLD_DOCKER : p == PART_TASK ? FOLD_TASK : p == PART_FOLIO ? FOLD_FOLIO : p == PART_SONG ? FOLD_SONG : p == PART_PROGRAMS ? FOLD_PROGRAMS : FOLD_SYSTEM; }
 
 static bool here(Part p, const Facts *f, int programs)
 {
@@ -544,6 +627,7 @@ static bool here(Part p, const Facts *f, int programs)
     case PART_PROGRAMS: return programs > 0;
     case PART_DOCKER: return docker_get()->n > 0;
     case PART_TASK: return task_get()->on;
+    case PART_FOLIO: return folio_get()->n > 0;
     default: return meter(p, f, &m);
     }
 }
@@ -563,6 +647,9 @@ static void head(Part p, int x, int y, int w, bool line, bool foldable, const Fa
     } else if (p == PART_TASK) {
         icon = plain ? "*" : icon_or(I_TASK, "\u25cf"), name = task_name;
         hue = right = task_time(t);
+    } else if (p == PART_FOLIO) {
+        icon = I_COINS, hue = DK_GOOD, name = folio_name;
+        right = folio_change(t);
     } else if (p == PART_SONG) {
         icon = I_SONG, hue = DK_ACCENT2, name = song_name;
         if (!s->playing)
@@ -597,7 +684,7 @@ static void head(Part p, int x, int y, int w, bool line, bool foldable, const Fa
     if (icon)
         scr_text(x - 1 + in, y, 1, scr_style(hue, DK_BG, 0), icon);
     scr_text(x + 1 + in, y, room - in, scr_style(role, DK_BG, VA_BOLD), name);
-    if (name == docker_name || name == task_name || name == song_name)
+    if (name == docker_name || name == task_name || name == folio_name || name == song_name)
         scr_text(x + 1 + in, y, imin(room - in, 2), scr_style(DK_ACCENT, DK_BG, VA_BOLD), "DC");
     at_right(x + 1, y, w - 2, scr_style(right, DK_BG, VA_BOLD), t);
 }
@@ -618,6 +705,7 @@ static int rows_of(Part p, int level, int programs)
     case PART_PROGRAMS: return programs + first;
     case PART_DOCKER: return first ? 1 : imax(imin(docker_get()->bad, WORST + 1) + (level <= ROOMY) * busy_rows, 1);
     case PART_TASK: return level <= ROOMY && task_get()->title[0] && !task_on_a_line(text_w) ? 2 : 1;
+    case PART_FOLIO: return level <= ROOMY ? imin(folio_get()->n, coins) + (folio_get()->n > coins) : 1;
     default: return 1;
     }
 }
@@ -774,11 +862,13 @@ void panel_side(int x, int y, int w, int h, const Facts *f, const Programs *p, B
                 head(part, x, y, w, false, true, f, p->programs);
         } else if (part == PART_SONG) {
             side_song(x + 1, y, cw, level);
-        } else if (part == PART_DOCKER || part == PART_TASK) {
+        } else if (part == PART_DOCKER || part == PART_TASK || part == PART_FOLIO) {
             if (first)
                 head(part, x, y, w, false, false, f, p->programs);
             else if (part == PART_DOCKER)
                 side_docker(x + 1, y, cw);
+            else if (part == PART_FOLIO)
+                coin_lines(x + 1, y, cw, r);
             else
                 task_text(x + 1, y, cw, r);
         } else if (part == PART_PROGRAMS) {
@@ -839,6 +929,10 @@ static void low_part(Part p, int x, int y, int w, const Facts *f)
             at_right(in, y + 1, cw, scr_style(hue, DK_BG, VA_BOLD), t);
             task_title(in, y + 1, cw - n - 1);
         }
+    } else if (p == PART_FOLIO) {
+        int role = folio_change(t);
+        title(x, y, w, NULL, icons_on() ? I_COINS : NULL, DK_GOOD, folio_name, DK_DIM, t, role);
+        coin_lines(in, y + 1, cw, 1);
     } else if (p == PART_NETWORK) {
         net_text(t, &f->net, false);
         bool fits = scr_width(t) + (look == AS_BARS ? 4 : 6) <= w - 2 * title_in();
