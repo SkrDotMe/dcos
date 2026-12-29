@@ -102,6 +102,10 @@ The same side by side.
 
 ![dcedit at the left of a shell, with a line between them](screenshots/beside.png)
 
+Four programs on one tab, which is the most.
+
+![dcedit and dctop above two shells, with lines and names between them](screenshots/four.png)
+
 With a Nerd Font and `icons = yes`: icons on the tabs, the panel and the files.
 
 ![Tabs with icons, the chosen one with round ends, above a shell](screenshots/icons.png)
