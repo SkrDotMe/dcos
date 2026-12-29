@@ -90,12 +90,13 @@ zoom_panel = yes
 
 # What there is on it, in this order. Leave out what you do not need. The battery is
 # shown if there is one, docker when there are containers, task when the clock of
-# dcboard runs, folio when you own a coin in dcfolio, and the song when dcamp has one.
+# dcboard runs, folio when you own a coin in dcfolio, war when dcwar has fetched something,
+# rss when there is something to read in dcrss, and the song when dcamp has one.
 # Low there are no programs.
-panel_parts = cpu memory disk network battery programs docker task folio song
+panel_parts = cpu memory disk network battery programs docker task folio war rss song
 
 # Those of its parts at the side that are folded to one line: system, docker, task, folio,
-# song and programs, or none. dcos writes this line itself when you click the name of a part.
+# war, rss, song and programs, or none. dcos writes this line itself when you click the name of a part.
 panel_folded = none
 
 # Columns of the panel at the side: 20-60, and at most a third of the window. dcos
@@ -113,6 +114,10 @@ docker_top = 3
 # So many of the coins that you own in dcfolio are at the side, the most valuable ones
 # first: 1-9. dcfolio gets the prices from the network, once a minute.
 folio_top = 5
+
+# So many of the articles that are not read in dcrss are at the side, the newest ones
+# first: 1-9.
+rss_top = 3
 
 # Tell when a container ends with an error, starts again and again or gets unhealthy,
 # also when the panel is not seen and when you have detached: yes or no.

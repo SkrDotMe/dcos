@@ -73,6 +73,8 @@
 #define I_NETWORK     "\uf0ac" /* fa-globe */
 #define I_DOCKER      "\ue7b0" /* dev-docker */
 #define I_COINS       "\uf201" /* fa-line-chart, that of dcfolio */
+#define I_WAR         "\uf0ac" /* fa-globe, that of dcwar */
+#define I_RSS         "\uf09e" /* fa-rss */
 #define I_TASK        "\uf0ae" /* fa-tasks */
 #define I_KEYS        "\uf11c" /* fa-keyboard_o */
 

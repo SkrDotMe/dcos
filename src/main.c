@@ -24,6 +24,7 @@
 #include "files.h"
 #include "find.h"
 #include "folio.h"
+#include "news.h"
 #include "git.h"
 #include "icons.h"
 #include "jobs.h"
@@ -45,7 +46,7 @@
 #include "term.h"
 #include "text.h"
 
-#define VERSION "0.38.0"
+#define VERSION "0.39.0"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -145,6 +146,7 @@ static bool show_load = true;
 static Load load = {-1, -1};
 static bool visualizer = true, docker_news = true;
 static int folio_top = 5;  /* so many of the coins that are owned */
+static int rss_top = 3;    /* and of the articles that are not read */
 static int docker_top = 3; /* so many of the busiest containers are on the panel */
 static bool show_song = true, show_git = true, dimmed = true, shiny = true, ascii_only;
 static int quiet_after = 10; /* seconds; 0: silence is not told */
@@ -2970,6 +2972,8 @@ static const struct {
     {"Panel: fold or open dcdocker", "", OWN, OWN_FOLD + FOLD_DOCKER, I_DOCKER},
     {"Panel: fold or open dcboard", "", OWN, OWN_FOLD + FOLD_TASK, I_TASK},
     {"Panel: fold or open dcfolio", "", OWN, OWN_FOLD + FOLD_FOLIO, I_COINS},
+    {"Panel: fold or open dcwar", "", OWN, OWN_FOLD + FOLD_WAR, I_WAR},
+    {"Panel: fold or open dcrss", "", OWN, OWN_FOLD + FOLD_RSS, I_RSS},
     {"Panel: fold or open the song", "", OWN, OWN_FOLD + FOLD_SONG, I_SONG},
     {"Panel: fold or open the programs", "", OWN, OWN_FOLD + FOLD_PROGRAMS, I_LAYOUT},
     {"Files as a tab, in a window, or always at the left side", "", OWN, OWN_WINDOW, I_WINDOW},
@@ -3018,6 +3022,8 @@ static bool load_read_now(void) { return load_shown() || (panel_seen() && term_a
 static bool song_on_panel(void) { return panel_seen() && panel_has(PART_SONG); }
 static bool task_on_panel(void) { return panel_seen() && panel_has(PART_TASK); }
 static bool folio_on_panel(void) { return panel_seen() && panel_has(PART_FOLIO); }
+static bool war_on_panel(void) { return panel_seen() && panel_has(PART_WAR); }
+static bool rss_on_panel(void) { return panel_seen() && panel_has(PART_RSS); }
 static bool docker_on_panel(void) { return panel_seen() && panel_has(PART_DOCKER); }
 
 /* The last two minutes of the load, each step the mean of some readings. */
@@ -3583,6 +3589,7 @@ static void draw_panel(void)
     panel_visualizer(visualizer);
     panel_busiest(docker_top);
     panel_coins(folio_top);
+    panel_headlines(rss_top);
     if (w) {
         bool many = both() && !files_alone();
         if (edges() == AS_LINES || (edges() == AS_BARS && !many)) /* bars tell where they end */
@@ -4675,6 +4682,7 @@ static void glance_mouse(const Event *ev)
 static uint64_t song_at; /* when to ask what dcamp plays */
 static uint64_t sound_at; /* and how loud the output is */
 static uint64_t folio_at; /* when dcfolio is asked */
+static uint64_t war_at, rss_at; /* and dcwar and dcrss */
 static uint64_t task_at; /* and the clock of dcboard */
 static uint64_t docker_at; /* and how the containers are */
 
@@ -6172,6 +6180,14 @@ static void panel_mouse(const Event *ev)
         if (!show_running("dcfolio") && (a = app_named("dcfolio")))
             run_app(a, NULL);
         break;
+    case ON_WAR:
+        if (!show_running("dcwar") && (a = app_named("dcwar")))
+            run_app(a, NULL);
+        break;
+    case ON_RSS:
+        if (!show_running("dcrss") && (a = app_named("dcrss")))
+            run_app(a, NULL);
+        break;
     case ON_SONG:
         if (!show_running("dcamp"))
             say("dcamp runs outside this dcos");
@@ -7142,7 +7158,7 @@ static struct {
     {"panel_width", NULL, &panel_width, 26, 20, 60, ""}, {"zoom_panel", &zoom_panel, NULL, 1, 0, 1, ""}, {"split", NULL, &split, 40, 15, 80, ""},
     {"hidden", &files.hidden, NULL, 0, 0, 1, ""}, {"load", &show_load, NULL, 1, 0, 1, ""},
     {"song", &show_song, NULL, 1, 0, 1, ""}, {"visualizer", &visualizer, NULL, 1, 0, 1, ""},
-    {"docker_top", NULL, &docker_top, 3, 0, 9, ""}, {"folio_top", NULL, &folio_top, 5, 1, 9, ""}, {"docker_news", &docker_news, NULL, 1, 0, 1, ""}, {"git", &show_git, NULL, 1, 0, 1, ""},
+    {"docker_top", NULL, &docker_top, 3, 0, 9, ""}, {"folio_top", NULL, &folio_top, 5, 1, 9, ""}, {"rss_top", NULL, &rss_top, 3, 1, 9, ""}, {"docker_news", &docker_news, NULL, 1, 0, 1, ""}, {"git", &show_git, NULL, 1, 0, 1, ""},
     {"follow", &follow, NULL, 1, 0, 1, ""}, {"follow_shell", &follow_shell, NULL, 1, 0, 1, ""},
     {"shine", &shiny, NULL, 1, 0, 1, ""}, {"dim", &dimmed, NULL, 1, 0, 1, ""},
     {"quiet", NULL, &quiet_after, 10, 0, 86400, ""}, {"icons", &icons, NULL, 0, 0, 1, ""}, {"marks", &marks, NULL, 1, 0, 1, ""},
@@ -7583,6 +7599,17 @@ int main(int argc, char **argv)
             folio_ask(folio->path, redraw);
             folio_at = t + FOLIO_EVERY;
         }
+        App *app_war = app_named("dcwar"), *app_rss = app_named("dcrss");
+        bool wars = term_attached() && war_on_panel() && app_war && app_war->path[0];
+        if (wars && t >= war_at) {
+            war_ask(app_war->path, redraw);
+            war_at = t + NEWS_EVERY;
+        }
+        bool articles = term_attached() && rss_on_panel() && app_rss && app_rss->path[0];
+        if (articles && t >= rss_at) {
+            rss_ask(app_rss->path, redraw);
+            rss_at = t + NEWS_EVERY;
+        }
         /* Another dc program, such as one in a tab, may save a theme for all. */
         bool follows = theme_pick == DK_SHARED && mode != M_THEMES && term_attached();
         if (follows && t >= theme_at) {
@@ -7645,6 +7672,10 @@ int main(int argc, char **argv)
             wait = (int)(task_at - t);
         if (coins && (wait < 0 || t + (uint64_t)wait > folio_at))
             wait = (int)(folio_at - t);
+        if (wars && (wait < 0 || t + (uint64_t)wait > war_at))
+            wait = (int)(war_at - t);
+        if (articles && (wait < 0 || t + (uint64_t)wait > rss_at))
+            wait = (int)(rss_at - t);
         if (follows && (wait < 0 || t + (uint64_t)wait > theme_at))
             wait = (int)(theme_at - t);
         if (sound && (wait < 0 || t + (uint64_t)wait > sound_at))

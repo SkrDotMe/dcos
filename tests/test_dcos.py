@@ -1363,7 +1363,7 @@ def test_every_setting_is_told(t):
     with open(top + "/src/main.c") as f:
         table = f.read().split("} settings[] = {")[1].split("};")[0]
     names = re.findall(r'\{(?:\.key = )?"(\w+)"', table)
-    assert len(names) == 30
+    assert len(names) == 31
     assert sorted(names) == sorted(re.findall(r"^#?(\w+) = ", said, re.M))
     # The values that are told to be the default ones are.
     usual = dict(re.findall(r'\{"(\w+)", \S+ \S+ (\d+)', table))
@@ -3114,6 +3114,91 @@ exit 1
     t.see("PROGRAMS")
     time.sleep(1)
     assert "DCFOLIO" not in t.screen()
+
+
+WAR = """{
+  "date": "%s",
+  "losses": {
+    "personnel": {
+      "day": 1614,
+      "average_30_days": 1917.83,
+      "total": 1711000
+    },
+    "tanks": { "day": 4 }
+  },
+  "front": { "date": "2026-12-27", "occupied_km2": 117008.29, "occupied_percent": 19.38 },
+  "regions_under_air_alert": %s
+}"""
+
+
+def test_news_on_the_panel(t):
+    for name, what in (("dcwar", "--offline --json summary"), ("dcrss", "--list")):
+        t.program(name, f"""#!/bin/sh
+[ "$*" = "{what}" ] || exec sh -c 'echo "{name} <$*>"; exec sleep 60'
+echo {name} >> "$HOME/asked"
+cat "$HOME/{name}.says"
+""")
+    day = time.time()
+    short = lambda s: time.strftime("%d %b", time.localtime(s)).lstrip("0")
+    war = lambda alerts, when=day: t.file("dcwar.says", WAR % (time.strftime("%Y-%m-%d", time.localtime(when)), alerts), t.home)
+    war(11)
+    t.file("dcrss.says", "".join(f"2026-12-29 21:0{9 - i}\t{f}\t{h}\thttps://example.com/{i}\n" for i, (f, h) in enumerate(
+        [("LWN", "Kernel released"), ("BBC", "Storm closes ferry routes today"), ("Yle", "Uusi ratayhteys p\u00e4\u00e4ttyi"), ("LWN", "The fourth")])), t.home)
+    t.window()
+    t.start(h=40)
+    t.see("PROGRAMS")
+    time.sleep(1)
+    assert not os.path.exists(t.home + "/asked") and "DCWAR" not in t.screen() and "DCRSS" not in t.screen()   # not in use: they are not run
+    t.tmux("kill-server")
+    t.file(".cache/dcwar/personnel.json", "{}", t.home)
+    t.file(".config/dcrss/feeds", "https://example.com\n", t.home)
+    t.start("--new", boot=False, h=40)
+    head(t, "DCWAR", short(day))
+    head(t, "DCRSS", "4 unread")
+    k, j = at(t, "DCWAR")[1], at(t, "DCRSS")[1]
+    rows = [re.sub(" +", " ", r.strip(" \u2502")) for r in side(t)]
+    assert rows[k + 1:k + 4] == ["Air alert 11 regions", "Losses +1,614 avg 1,918", "Occupied 117,008 km\u00b2"], rows
+    assert rows[j + 1:j + 4] == ["LWN Kernel released", "BBC Storm closes ferry\u2026", "Yle Uusi ratayhteys p\u00e4\u2026"], rows
+    assert j == 34 and "fourth" not in t.screen(), rows
+    click(t, *at(t, "Air alert"))
+    t.see("dcwar <>")
+    click(t, *at(t, "Storm"))
+    t.see("dcrss <>")
+    assert sorted(open(t.home + "/asked").read().split()) == ["dcrss", "dcwar"]      # not at each drawing
+    click(t, *at(t, "DCWAR"))
+    t.wait(lambda: re.search("\u25b8 DCWAR \u2500+ 11 regions \u2500", t.screen()), "not folded")
+    click(t, *at(t, "DCRSS"))
+    t.wait(lambda: re.search("\u25b8 DCRSS \u2500+ 4 unread \u2500", t.screen()), "not folded")
+    t.gone("Storm")
+    t.tmux("kill-server")
+    war("null", day - 5 * 86400)
+    t.window("panel_width = 34\nrss_top = 1\npanel_folded = none\n")
+    t.start("--new", boot=False, h=40)                                              # wider: everything has room
+    t.wait(lambda: re.search("Air alert +no new data", t.screen()) and re.search(r"Personnel +\+1,614 avg 1,918", t.screen())
+           and re.search("Occupied +117,008 km\u00b2 19.4%", t.screen()) and "Kernel released" in t.screen(), "not wide")
+    assert short(day - 5 * 86400) in t.screen() and "Storm" not in t.screen(), t.screen()
+    t.tmux("kill-server")
+    war(1)
+    t.window("panel = low\npanel_parts = cpu war rss\n")
+    t.start("--new --ascii", boot=False, w=120, h=30)
+    t.wait(lambda: re.search("Air alert +1 region ", t.screen()) and "LWN Kernel released" in t.screen(), "not low")
+    t.tmux("kill-server")
+    war(0)
+    t.file("dcrss.says", "", t.home)
+    t.window("panel = side\n")
+    t.start("--new", boot=False, h=40)
+    t.wait(lambda: re.search("Air alert +none", t.screen()), "no peace")
+    assert "DCRSS" not in t.screen()                                                 # all is read
+    for h in (24, 18, 14, 10):
+        t.tmux("resize-window", "-t", "t", "-x", "120", "-y", str(h))
+        t.wait(lambda: len(t.screen().rstrip().split("\n")) <= h and ("DCWAR" in t.screen()) == (h > 10) and "PROGRAMS" in t.screen(), f"not in {h} rows")
+    t.tmux("kill-server")
+    t.window("panel_parts = cpu programs docker task folio song\n")                  # they were left out
+    t.file("asked", "", t.home)
+    t.start("--new", boot=False, h=40)
+    t.see("PROGRAMS")
+    time.sleep(1)
+    assert "DCWAR" not in t.screen() and open(t.home + "/asked").read() == ""
 
 
 def test_order_of_the_panel(t):
