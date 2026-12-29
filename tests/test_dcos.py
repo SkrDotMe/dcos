@@ -385,13 +385,13 @@ def test_two_programs(t):
     t.keys("C-Space", "s")              # a shell comes below, on the same tab
     t.see("size 13 71")
     t.see("\u2502$")
-    t.see("1 shell +1 \u00d7")
+    t.see("1 dctop\u00b7shell \u00d7")
     assert [n[2] for n in names_seen(t)] == ["dctop", "shell"], t.screen()
     t.type("stty size")
     t.keys("Enter")
     t.see("13 71")
     t.keys("C-Space", "o")
-    t.see("1 dctop +1 \u00d7")
+    t.see("\u2500 dctop \u00d7")
     t.type("k")
     t.see("key k")
     t.keys("C-Space", "Down")
@@ -455,7 +455,7 @@ def test_four_programs(t):
     t.keys("Enter")
     t.see("four")
     t.see("\u256f\u2570")
-    t.see("1 shell +3")
+    t.see("1 shell\u00b7shell\u00b7shell\u00b7shell")
     for key in "sv":
         t.keys("C-Space", key)
         t.see("There are 4 programs on this tab")
@@ -518,13 +518,13 @@ def test_each_tab_has_its_own_parts(t):
     t.start(w=140, h=36)
     t.see("$")
     t.keys("C-Space", "v")
-    t.see("1 shell +1")
+    t.see("1 shell\u00b7shell")
     t.keys("C-Space", "$")
     t.see("2 shell \u00d7")
     t.wait(lambda: not names_seen(t), "divided")
     t.see("PROGRAMS")                    # there is room at the side again
     t.keys("C-Space", "s")
-    t.see("2 shell +1")
+    t.see("2 shell\u00b7shell")
     a, b = names_seen(t)
     assert a[0] < b[0] and a[1] == b[1], t.screen()
     x = at(t, "\u251c\u25be PROGRAMS")[0]
@@ -539,8 +539,8 @@ def test_each_tab_has_its_own_parts(t):
     assert [r[0] for r in do_list(t)] == ["1.1", "1.2", "2.1", "2.2"]
     t.keys("C-Space", "w")
     t.see("Esc back")
-    t.see("1 shell +1")
-    t.see("2 shell +1")
+    t.see("1 shell \u00b7 shell \u00d7")
+    t.see("2 shell \u00b7 shell \u00d7")
     t.keys("2")
     t.gone("Esc back")
     t.see("PROGRAMS")
@@ -606,7 +606,7 @@ def test_program_to_another_tab(t):
     do(t, "run", "dctop")
     t.see("2 dctop \u00d7")
     t.keys("C-Space", "b")               # beside the one that was used before
-    t.see("1 dctop +1 \u00d7")
+    t.see("1 shell\u00b7dctop \u00d7")
     t.see("one")
     assert [n[2] for n in names_seen(t)] == ["shell", "dctop"]
     t.type("k")
@@ -615,7 +615,7 @@ def test_program_to_another_tab(t):
     t.see("2 dctop \u00d7")
     t.gone("one")
     t.keys("C-Space", "b")
-    t.see("1 dctop +1 \u00d7")
+    t.see("1 shell\u00b7dctop \u00d7")
     t.see("one")
     for i in range(2):
         assert do(t, "split" if i else "beside")[0] == (0 if i else 1)
@@ -627,6 +627,392 @@ def test_program_to_another_tab(t):
     t.see("2 shell \u00d7")
     t.keys("C-Space", "b")
     t.see("There are 4 programs on")
+
+
+def first_row(t):
+    return t.screen().split("\n")[0]
+
+
+def programs(t, n):
+    """n tabs, each with a program of its own name: p1, p2 ..."""
+    for i in range(1, n + 1):
+        t.program(f"p{i}")
+        assert do(t, "run", f"p{i}")[0] == 0
+        t.see(f"{i + 1} p{i} \u00d7")
+
+
+def order(t):
+    """The names on the tabs, in their order: ["shell", "p1+p2"]"""
+    out = {}
+    for r in do_list(t):
+        out.setdefault(r[0].split(".")[0], []).append(r[1])
+    return ["+".join(v) for v in out.values()]
+
+
+def ordered(t, *names):
+    t.wait(lambda: order(t) == list(names), f"not {names}, but {order(t)}")
+
+
+def test_move_with_the_keys(t):
+    t.window()
+    t.start(w=150, h=40)
+    t.see("1 shell")
+    programs(t, 3)
+    t.keys("C-Space", "M")
+    t.see("MOVE")
+    t.see("Esc undo")
+    t.keys("Left")
+    t.see("It is alone on its tab")
+    t.type("7")
+    t.see("There is no tab 7")
+    t.type("n")
+    t.see("It has a tab of its own already")
+    t.type(">")
+    t.see("It is the last one already")
+    t.type("<")
+    ordered(t, "shell", "p1", "p3", "p2")
+    t.type("<<<")
+    ordered(t, "p3", "shell", "p1", "p2")
+    t.see("It is the first one already")
+    t.type("3")                          # beside p1, on its tab
+    ordered(t, "shell", "p1+p3", "p2")
+    assert [n[2] for n in names_seen(t)] == ["p1", "p3"], t.screen()
+    t.keys("Left")
+    ordered(t, "shell", "p3+p1", "p2")
+    assert [n[2] for n in names_seen(t)] == ["p3", "p1"], t.screen()
+    t.keys("Up")
+    t.see("Nothing is there")
+    t.type("m")                          # one above the other
+    t.wait(lambda: names_seen(t)[0][0] < names_seen(t)[1][0], "not turned")
+    t.keys("Down")
+    ordered(t, "shell", "p1+p3", "p2")
+    t.type("o")                          # the other one of them
+    t.type("n")
+    ordered(t, "shell", "p3", "p1", "p2")
+    t.keys("Enter")
+    t.gone("MOVE")
+    t.see("3 p1 \u00d7")
+    t.type("k")                          # and it has the keys
+    t.see("key k")
+    t.keys("C-Space", "M")
+    t.see("MOVE")
+    t.type("1<")
+    t.see("1 shell\u00b7p1")
+    ordered(t, "shell+p1", "p3", "p2")
+    t.keys("Escape")                     # all is as it was
+    t.gone("MOVE")
+    ordered(t, "shell", "p3", "p1", "p2")
+    t.see("3 p1 \u00d7")
+    t.keys("C-Space", "M")
+    t.see("MOVE")
+    assert do(t, "run", "dctop")[0] == 1
+    do(t, "close", "2")
+    t.type("z")                          # is for nothing here
+    t.keys("Enter")
+    t.gone("MOVE")
+    assert do(t, "close", "2")[0] == 0
+    ordered(t, "shell", "p1", "p2")
+
+
+def test_move_among_four(t):
+    t.window()
+    t.start(w=150, h=40)
+    t.see("1 shell")
+    programs(t, 4)
+    for i in range(3):
+        t.keys("C-Space", "M")
+        t.see("MOVE")
+        t.type("2" if i else "5")
+        t.keys("Enter")
+        t.gone("MOVE")
+        t.keys("C-Space", "3")
+    t.keys("C-Space", "2")
+    t.keys("C-Space", "M")
+    t.see("MOVE")
+    was = set(sum((n.split("+") for n in order(t)), []))
+    for key in ("Left", "Up", "Right", "Down", "Left", "Up"):
+        t.keys(key)
+    assert set(sum((n.split("+") for n in order(t)), [])) == was == {"shell", "p1", "p2", "p3", "p4"}
+    t.keys("Escape")
+    t.gone("MOVE")
+    for w, h in ((40, 10), (60, 14)):    # only one of them is seen
+        t.tmux("resize-window", "-t", "t", "-x", str(w), "-y", str(h))
+        t.keys("C-Space", "M")
+        t.see("MOVE")
+        t.keys("Left", "Right")
+        t.keys("Escape")
+        t.gone("MOVE")
+
+
+def drag(t, a, b, up=True):
+    t.type(f"\x1b[<0;{a[0] + 1};{a[1] + 1}M")
+    t.type(f"\x1b[<32;{b[0] + 1};{b[1] + 1}M")
+    if up:
+        t.type(f"\x1b[<0;{b[0] + 1};{b[1] + 1}m")
+
+
+def test_move_with_the_mouse(t):
+    t.window()
+    t.start(w=150, h=40)
+    t.see("1 shell")
+    programs(t, 3)
+    x = lambda text: first_row(t).index(text)
+    drag(t, (x("p3"), 0), (x("p1"), 0))  # a tab
+    ordered(t, "shell", "p3", "p1", "p2")
+    drag(t, (x("p3"), 0), (120, 0), up=False)
+    ordered(t, "shell", "p1", "p2", "p3")
+    t.see("The tab goes with the mouse")
+    t.type("\x1b[<32;1;1M\x1b[<0;1;1m")
+    ordered(t, "p3", "shell", "p1", "p2")
+    t.gone("The tab goes with the mouse")
+    t.keys("C-Space", "M")
+    t.type("3")
+    t.keys("Enter")
+    ordered(t, "shell", "p1+p3", "p2")
+    names = lambda: {n[2]: (n[1], n[0]) for n in names_seen(t)}
+    t.wait(lambda: len(names()) == 2, "not two")
+    drag(t, names()["p3"], (10, 20), up=False)
+    t.see("Release: p3 and p1 change places")
+    t.type("\x1b[<0;11;21m")
+    ordered(t, "shell", "p3+p1", "p2")
+    drag(t, names()["p1"], (60, 39), up=False)
+    t.see("Take p1 onto another program")
+    t.keys("Escape")                     # lets go
+    t.gone("Take p1")
+    t.type("\x1b[<0;11;21m")
+    ordered(t, "shell", "p3+p1", "p2")
+    drag(t, names()["p1"], (x("p2"), 0), up=False)
+    t.see("Release: to tab 3, p2")
+    t.type(f"\x1b[<0;{x('p2') + 1};1m")
+    ordered(t, "shell", "p3", "p2+p1")
+    drag(t, names()["p2"], (90, 0), up=False)
+    t.see("Release: to a tab of its own")
+    t.see("new tab")
+    t.type("\x1b[<0;91;1m")
+    ordered(t, "shell", "p3", "p1", "p2")
+    t.type("k")
+    t.see("key k")
+    drag(t, (x("p2"), 0), (x("p1"), 0), up=False)
+    do(t, "close", ".")                  # it goes away from the hand
+    t.type("\x1b[<32;3;1M\x1b[<0;3;1m")
+    ordered(t, "shell", "p3", "p1")
+
+
+def group(t, tab, name=None):
+    assert do(t, "group", str(tab), *([name] if name else []))[0] == 0
+
+
+def test_groups(t):
+    t.window()
+    t.start(w=150, h=40)
+    t.see("1 shell")
+    programs(t, 4)
+    t.keys("C-Space", "g")
+    t.see("Name of a new group:")
+    t.type("lantern\n")
+    t.see("\u258clantern 5 p4 \u00d7")
+    t.keys("C-Space", "2")
+    t.keys("C-Space", "g")
+    t.see("Group (lantern, or a new one):")
+    t.type("LANTERN\n")
+    t.see("\u258clantern 4 p4  5 p1 \u00d7")
+    ordered(t, "shell", "p2", "p3", "p4", "p1")
+    group(t, 2, "server")
+    t.see("\u258cserver 2 p2  3 p3 \u258clantern 4 p4")
+    assert "\u258c4 p4" in t.screen(), t.screen()   # on the panel too
+    t.program("p5")                      # a new one comes to the group that is in use
+    do(t, "run", "p5")
+    t.see("4 p4  5 p1  6 p5 \u00d7")
+    group(t, 3, "lantern")
+    ordered(t, "shell", "p2", "p4", "p1", "p5", "p3")
+    t.keys("C-Space", "G")               # the chosen one is still there
+    t.see("\u258clantern 4  5 p5 \u00d7")
+    assert "p4" not in first_row(t)
+    t.keys("C-Space", "n")               # goes over the others
+    t.see("1 shell \u00d7")
+    t.wait(lambda: first_row(t).split("~")[0].rstrip().endswith("\u258clantern 4"), "not folded")
+    t.keys("C-Space", "p")
+    t.see("2 p2 \u00d7")
+    t.keys("C-Space", "4")
+    t.see("4 p1 \u00d7")
+    x = first_row(t).index("lantern")
+    click(t, x, 0)
+    t.see("\u258clantern 3 p4  4 p1 \u00d7  5 p5  6 p3")
+    click(t, x, 0)
+    t.see("\u258clantern 4  4 p1")
+    t.keys("C-Space", ":")
+    t.type("group another name")
+    t.see("Group: another name")
+    t.keys("Enter")
+    t.see("New name of the group: lantern")
+    t.keys("C-u")
+    t.type("server\n")
+    t.see("There is a group server already")
+    t.keys("C-Space", "g")
+    t.see("Group (")
+    t.keys("C-u", "Enter")               # out of it
+    ordered(t, "shell", "p2", "p4", "p5", "p3", "p1")
+    t.see("\u258clantern 3  6 p1 \u00d7")
+    t.keys("C-Space", "G")
+    t.see("This tab is in no group")
+    for i in range(3, 9):
+        assert do(t, "group", "1", f"g{i}")[0] == 0   # the one before is not there any more
+    t.wait(lambda: "g3" not in first_row(t) and "g8" in first_row(t), "not the last one alone")
+    group(t, 1)
+    group(t, 2)
+    t.gone("server")
+
+
+def one_space(s):
+    return re.sub(" +", " ", s)
+
+
+def test_moving_in_groups(t):
+    t.window()
+    t.start(w=150, h=40)
+    t.see("1 shell")
+    programs(t, 5)
+    for tab, name in ((2, "a"), (3, "a"), (4, "b"), (5, "b")):
+        group(t, tab, name)
+    t.wait(lambda: "1 shell \u258ca 2 p1 3 p2 \u258cb 4 p3 5 p4 6 p5 \u00d7" in one_space(first_row(t)), "not in that order")
+    t.keys("C-Space", "M")
+    t.see("MOVE")
+    for key, want in (("<", "\u258cb 4 p3 5 p4 6 p5"), ("<", "\u258cb 4 p3 5 p5 \u00d7 6 p4"), ("<", "\u258cb 4 p5 \u00d7 5 p3"),
+                      ("<", "3 p2 4 p5 \u00d7 \u258cb 5 p3"), ("<", "\u258ca 2 p1 3 p2 4 p5 \u00d7 \u258cb"),
+                      ("}", "1 shell \u258cb 2 p3 3 p4 \u258ca 4 p1 5 p2 6 p5 \u00d7"), ("{", "\u258ca 2 p1 3 p2 4 p5 \u00d7 \u258cb"),
+                      ("{", " files \u258ca 1 p1 2 p2 3 p5 \u00d7 4 shell \u258cb")):
+        t.type(key)
+        t.wait(lambda: want in one_space(first_row(t)), f"{key} does not make {want}")
+    t.keys("Escape")
+    t.wait(lambda: "1 shell \u258ca 2 p1 3 p2 \u258cb 4 p3 5 p4 6 p5 \u00d7" in one_space(first_row(t)), "not in that order")
+    t.keys("C-Space", "4")
+    t.keys("C-Space", "G")               # over one that is folded
+    t.keys("C-Space", "6")
+    t.wait(lambda: "\u258cb 2 6 p5 \u00d7" in one_space(first_row(t)), "not in that order")
+    t.keys("C-Space", "M")
+    t.type("<")
+    t.wait(lambda: "3 p2 4 p5 \u00d7 \u258cb 2" in one_space(first_row(t)), "not in that order")
+    t.keys("Enter")
+    t.gone("MOVE")
+    x = first_row(t).index("p5")
+    drag(t, (x, 0), (first_row(t).index("shell"), 0))    # through the other group
+    t.wait(lambda: " files 1 p5 \u00d7 2 shell \u258ca 3 p1" in one_space(first_row(t)), "not in that order")
+
+
+def test_order_at_a_glance(t):
+    t.window()
+    t.start(w=150, h=40)
+    t.see("1 shell")
+    programs(t, 4)
+    group(t, 2, "lantern")
+    group(t, 3, "lantern")
+    t.keys("C-Space", "w")
+    t.see("Esc back")
+    assert t.screen().count("\u258clantern") == 2, t.screen()
+    t.keys("Home")
+    t.keys("g")                          # a question comes over it
+    t.see("Group (lantern, or a new one):")
+    t.see("5 p4 \u00d7")
+    t.type("lantern\n")
+    ordered(t, "p1", "p2", "shell", "p3", "p4")
+    t.wait(lambda: t.screen().count("\u258clantern") == 3, "not in the group")
+    t.keys("r")
+    t.see("Name of the tab:")
+    t.type("logs\n")
+    t.see("3 logs \u00d7")
+    t.type("<")
+    ordered(t, "p1", "logs", "p2", "p3", "p4")
+    t.see("Esc back")
+    t.type("M")
+    t.see("MOVE")
+    t.type("5")                          # to the tab of p4
+    ordered(t, "p1", "p2", "p3", "p4+logs")
+    t.see("4 p4 \u00b7 logs \u00d7")
+    t.keys("Left")
+    ordered(t, "p1", "p2", "p3", "logs+p4")
+    t.keys("Escape")
+    ordered(t, "p1", "logs", "p2", "p3", "p4")
+    t.see("Esc back")
+    t.type("M4")
+    ordered(t, "p1", "p2", "p3+logs", "p4")
+    t.keys("Enter")
+    t.see("Esc back")
+    drag(t, [c + d for c, d in zip(at(t, "4 p4"), (3, 5))], [c + d for c, d in zip(at(t, "1 p1"), (3, 5))], up=False)
+    t.see("Release: to the place of tab 1, in the group lantern")
+    x, y = at(t, "1 p1")
+    t.type(f"\x1b[<0;{x + 4};{y + 6}m")
+    ordered(t, "p4", "p1", "p2", "p3+logs")
+    t.wait(lambda: t.screen().count("\u258clantern") == 3, "not in the group")
+    t.keys("Escape")
+    t.gone("Esc back")
+    t.see("1 p4 \u00d7")                 # the keys are where they were
+    t.type("k")
+    t.see("key k")
+    t.keys("C-Space", "w")
+    t.see("Esc back")
+    for w, h in ((40, 10), (60, 14), (200, 50)):
+        t.tmux("resize-window", "-t", "t", "-x", str(w), "-y", str(h))
+        t.type("M")
+        t.see("MOVE")
+        t.keys("Left", "Down", "Enter")
+        t.gone("MOVE")
+        t.type("><")
+
+
+def test_groups_in_a_layout(t):
+    t.window()
+    t.start(w=150, h=40)
+    t.see("1 shell")
+    for name in ("dctop", "dcedit"):
+        do(t, "run", name)
+        t.see(f"{name} \u00d7")
+    group(t, 1, "home base")
+    group(t, 2, "work")
+    group(t, 3, "work")
+    t.keys("C-Space", "1")
+    t.keys("C-Space", "G")
+    t.see("\u258chome base 1  1 shell")
+    row = first_row(t).split("~")[0]
+    t.keys("C-Space", ":")
+    t.type("save layout")
+    t.see("Save the layout")
+    t.keys("Enter")
+    t.see("Name of the layout:")
+    t.type("two\n")
+    t.see("Saved.")
+    with open(t.home + "/.config/dcos/layouts/two") as f:
+        text = f.read()
+    assert "\ntab = 1\ngroup = home base\ncolor = 1\nfolded = yes\n" in text and text.count("group = work\ncolor = 2\n") == 2, text
+    t.keys("C-Space", "q")
+    t.see("Quit, and")
+    t.type("y")
+    t.see("code 0 done")
+    t.tmux("kill-server")
+    t.start("@two", w=150, h=40, boot=False)
+    t.see("Layout two")
+    t.wait(lambda: first_row(t).split("~")[0] == row, f"not {row}")
+
+
+def test_groups_without_room_and_colors(t):
+    for args in ("--ascii", "--colors 0", "--colors 16"):
+        t.window("borders = bar\n")
+        t.start(args + " --new", w=70, h=20, boot="ascii" in args)   # only the first time
+        t.see("1 shell")
+        t.keys("C-Space", "v")
+        both = "1 shell,shell" if "ascii" in args else "1 shell\u00b7shell"
+        t.see(both)
+        for name in ("\u00e4\u00e4kk\u00f6set ja pitk\u00e4 nimi", "x"):
+            t.keys("C-Space", "g")
+            t.see("roup")
+            t.keys("C-u")
+            t.type(name + "\n")
+            t.wait(lambda: name[:4] in first_row(t), "no name")
+        t.see(("|" if "ascii" in args else "\u258c") + "x " + both)
+        t.keys("C-Space", "M")
+        t.see("MOVE")
+        t.keys("Left", "Up", "Enter")
+        t.gone("MOVE")
+        t.tmux("kill-server")
 
 
 def test_name_of_a_divided_tab(t):
@@ -722,7 +1108,7 @@ def test_old_layout_with_two_programs(t):
                "\nprogram = dcedit\n\nshow = 1 3\nkeys = lower\n", t.home)
         t.start("--new @old", w=140, h=36, boot=not at_side)
         t.see("Layout old")
-        t.see("1 dcedit +1")
+        t.see("1 dctop\u00b7dcedit")
         t.see("2 shell")
         t.wait(lambda: len(names_seen(t)) == 2, "not two")
         a, b = names_seen(t)
@@ -736,7 +1122,7 @@ def test_keys_go_to_the_new_part(t):
         t.keys("C-Space", "$")
         t.see(f"{n} shell \u00d7")
         t.keys("C-Space", key)
-        t.see(f"{n} shell +1")
+        t.see(f"{n} shell\u00b7shell")
         t.type(f"echo in''to_{key}")
         t.keys("Enter")
         t.wait(lambda: re.search(f"\u2502 ?into_{key}", t.screen()), "not there")
@@ -926,7 +1312,7 @@ def test_panel_columns_setting(t):
         t.start("--new", h=40, boot=not n)
         t.see("1 shell")
         t.keys("C-Space", "v")
-        t.see("1 shell +1")
+        t.see("1 shell\u00b7shell")
         t.wait(lambda: len(names_seen(t)) == 2, "not two")
         s = t.screen()
         low = any(r.startswith("\u256d\u2500 CPU ") for r in s.split("\n"))
@@ -1439,11 +1825,11 @@ def test_view_tab(t):
     click(t, 3, 1)
     t.see("first words")
     t.keys("C-Space", "s")              # two programs: it takes the place of the upper one
-    t.see("1 shell +1")
+    t.see("1 dctop\u00b7shell")
     t.see("dctop <>")
     t.keys("C-Space", "0")
     t.see("first words")
-    t.see("1 shell +1")
+    t.see("1 dctop\u00b7shell")
     t.see("\u2502$")
     click(t, *[c + 2 for c in at(t, "\u2502$")])
     t.see("dctop <>")
@@ -2572,7 +2958,7 @@ def test_layout(t):
     t.keys("Enter")
     t.see("dcjson <")
     t.keys("C-Space", "s")
-    t.see("1 shell +1")
+    t.see("1 dcjson\u00b7shell")
     t.see("\u2502$")
     t.type("cd sub")
     t.keys("Enter")
@@ -2721,7 +3107,7 @@ def test_files_as_a_tab(t):
     click(t, at(t, "1 shell")[0], 0)     # as any tab
     t.see("so-42")
     t.keys("C-Space", "v")               # over two programs too
-    t.see("1 shell +1 \u00d7")
+    t.see("1 shell\u00b7shell \u00d7")
     t.keys("C-Space", "f")
     t.see("words of b")
     assert not names_seen(t), t.screen()
@@ -2939,7 +3325,7 @@ def test_programs_by_a_letter(t):
     t.window()
     t.start()
     t.keys("C-Space", "a")
-    t.see("The letter after dc or Enter starts, / searches")
+    t.see("dc letter or Enter: a new tab, capital or Tab: this tab, / searches")
     t.type("k")                          # nothing has it
     time.sleep(.2)
     t.see("/ searches")
@@ -2947,7 +3333,7 @@ def test_programs_by_a_letter(t):
     t.see("2 dcamp")
     t.keys("C-Space", "a")
     t.see("/ searches")
-    t.type("T")
+    t.type("t")
     t.see("3 dctop")
     t.keys("C-Space", "a")
     t.see("/ searches")
@@ -2976,6 +3362,93 @@ def test_programs_by_a_letter(t):
     t.type("e")
     t.see("5 dcedit")
     t.see("a.txt>")
+
+
+def test_programs_on_this_tab(t):
+    t.program("dcrss")
+    t.window()
+    t.start(w=160, h=40)
+    t.see("1 shell")
+    t.keys("C-Space", "a")
+    t.see("/ searches")
+    t.type("t")
+    t.see("2 dctop \u00d7")
+    def add(*keys):
+        n = len(do_list(t))
+        t.keys("C-Space", "a")
+        t.see("/ searches")
+        t.keys(*keys)
+        t.wait(lambda: len(do_list(t)) == n + 1, f"{keys} started nothing")
+    add("R")                             # beside it
+    t.see("2 dctop\u00b7dcrss \u00d7")
+    t.keys("C-Space", "1")
+    t.see("1 shell \u00d7")
+    add("T")                             # another one, though it runs on tab 2
+    ordered(t, "shell+dctop", "dctop+dcrss")
+    t.see("1 shell\u00b7dctop \u00d7 2 dctop\u00b7dcrss".replace(" 2", "  2"))
+    t.type("k")
+    t.see("key k")
+    t.keys("C-Space", "a")               # the one on this tab is shown
+    t.see("/ searches")
+    t.type("t")
+    t.see("key k")
+    assert next(r[0] for r in do_list(t) if r[4] == "*") == "1.2"
+    t.keys("C-Space", ":")               # the same from the search
+    t.type("dcjson")
+    t.wait(lambda: re.search(r"\u2502 +dcjson ", t.screen()), "not found")
+    t.keys("Tab")
+    t.wait(lambda: order(t)[0].count("+") == 2, "not on this tab")
+    add("Tab")                           # the first one of the list
+    t.keys("C-Space", "a")
+    t.see("/ searches")
+    t.type("T")
+    t.see("There are 4 programs on")
+    assert len(do_list(t)) == 6
+    was = sorted(order(t))
+    t.keys("C-Space", ":")
+    t.type("save layout")
+    t.see("Save the layout")
+    t.keys("Enter")
+    t.see("Name of the layout:")
+    t.type("both\n")
+    t.see("Saved.")
+    t.keys("C-Space", "q")
+    t.see("Quit, and")
+    t.type("y")
+    t.see("code 0 done")
+    t.tmux("kill-server")
+    t.start("@both", w=160, h=40, boot=False)
+    t.see("Layout both")
+    t.wait(lambda: sorted(order(t)) == was, "not the same programs twice")
+
+
+def test_names_of_programs_on_the_tabs(t):
+    t.window()
+    t.start(w=160, h=40)
+    t.see("1 shell")
+    programs(t, 2)
+    for name in ("p1", "p2"):
+        do(t, "show", name)
+        do(t, "split")
+    t.see("2 p1\u00b7shell  3 p2\u00b7shell \u00d7")
+    t.type("dctop\n")                    # a shell tells what is used in it
+    t.see("3 p2\u00b7dctop \u00d7")
+    t.keys("C-Space", "1")
+    for w, want in ((160, "2 p1\u00b7shell  3 p2\u00b7dctop"), (50, "2 shell +1  3 shell: dctop +1"), (160, "2 p1\u00b7shell")):
+        t.tmux("resize-window", "-t", "t", "-x", str(w), "-y", "40")
+        t.see(want)
+    do(t, "show", "3")
+    do(t, "beside")
+    t.see("3 p2\u00b7dctop\u00b7shell \u00d7")
+    t.keys("C-Space", "2")
+    t.see("3 p2\u00b7dctop\u00b7shell")
+    t.tmux("resize-window", "-t", "t", "-x", "70", "-y", "40")
+    t.see("2 p1\u00b7shell \u00d7  3 shell +2")   # the chosen one first
+    t.tmux("resize-window", "-t", "t", "-x", "160", "-y", "40")
+    t.keys("C-Space", "r")
+    t.see("Name of the tab:")
+    t.type("work\n")
+    t.see("2 work +1 \u00d7")
 
 
 def test_date_and_time(t):
@@ -4343,7 +4816,7 @@ def test_do_split(t):
     t.see("1 shell")
     assert do(t, "split", "echo be''low; sleep 60")[0] == 0
     t.see("below")
-    t.see(" 1 echo +1")
+    t.see(" 1 shell\u00b7echo")
     assert do(t, "beside", "echo ri''ght; sleep 60")[0] == 0    # the lower half is divided
     t.see("right")
     row = next(r for r in t.screen().split("\n") if "right" in r)
@@ -4374,7 +4847,7 @@ def test_commands_are_not_in_layouts(t):
     t.type("$")
     t.see("1 shell")
     do(t, "split", "sleep 60")
-    t.see("1 sleep +1")
+    t.see("1 shell\u00b7sleep")
     t.keys("C-Space", ":")
     t.type("save the layout")
     t.keys("Enter")
@@ -5364,7 +5837,7 @@ def test_close_with_the_mouse(t):
     t.gone("Close dctop?")
     t.see("1 dctop")
     t.keys("C-Space", "s")
-    t.see("1 shell +1")
+    t.see("1 dctop\u00b7shell")
     t.see("\u2502$")
     crossed = lambda name: [(l.index("\u00d7"), i) for i, l in enumerate(t.screen().split("\n")) if i and re.search(f" {name} .*\u00d7", l)]
     x, line = crossed("shell")[0]
@@ -5376,7 +5849,7 @@ def test_close_with_the_mouse(t):
     t.see("Close shell?")
     x, y = at(t, "y yes")
     click(t, x, y)
-    t.gone("+1")
+    t.gone("dctop\u00b7shell")
     t.see("1 dctop \u00d7")
 
 

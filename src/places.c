@@ -293,6 +293,12 @@ bool layout_read(const char *name, Layout *l)
                 to[i] = iclamp(to[i], 10, 90);
         } else if (!strcmp(k, "named") && l->ntabs) {
             snprintf(l->tab[l->ntabs - 1].label, sizeof l->tab[0].label, "%s", trim(v));
+        } else if (!strcmp(k, "group") && l->ntabs) {
+            snprintf(l->tab[l->ntabs - 1].group, sizeof l->tab[0].group, "%s", trim(v));
+        } else if (!strcmp(k, "color") && l->ntabs) {
+            l->tab[l->ntabs - 1].color = iclamp(atoi(v), 1, 8) - 1;
+        } else if (!strcmp(k, "folded") && l->ntabs) {
+            l->tab[l->ntabs - 1].folded = !strcmp(trim(v), "yes");
         } else if (!strcmp(k, "program") && l->n < LAYOUT_MAX) {
             l->program[l->n++] = (LayoutProgram){xstrdup(trim(v)), NULL, NULL, NULL};
         } else if (!strcmp(k, "file") && p && !p->file) {
@@ -365,6 +371,8 @@ static void write_tab(FILE *f, const LayoutTab *t)
     fprintf(f, "\n");
     if (t->label[0])
         fprintf(f, "named = %s\n", t->label);
+    if (t->group[0])
+        fprintf(f, "group = %s\ncolor = %d\n%s", t->group, t->color + 1, t->folded ? "folded = yes\n" : "");
 }
 
 bool layout_write(const char *name, const Layout *l)

@@ -30,6 +30,9 @@ typedef struct {
     bool beside;
     int sizes[3];     /* of the first half, and of the first one in each half, per cent */
     char label[32];
+    char group[32];   /* or "" */
+    int color;        /* of the group, from 0 */
+    bool folded;
 } LayoutTab;
 
 typedef struct {

@@ -97,6 +97,110 @@ void tab_take(Tab *t, const Pane *p)
     tab_tidy(t);
 }
 
+void tab_swap(Tab *t, const Pane *a, const Pane *b)
+{
+    Pane **x = NULL, **y = NULL;
+    for (int i = 0; i < TAB_PANES; i++) {
+        Pane **c = &t->cell[i / 2][i % 2];
+        x = *c && *c == a ? c : x;
+        y = *c && *c == b ? c : y;
+    }
+    if (x && y) {
+        Pane *p = *x;
+        *x = *y;
+        *y = p;
+    }
+}
+
+/* Takes one from its place and puts it to another. The ones between them move by one. */
+static void carry(Tab *t, int from, int to)
+{
+    Tab one = t[from];
+    for (int by = to < from ? -1 : 1; from != to; from += by)
+        t[from] = t[from + by];
+    t[to] = one;
+}
+
+void tabs_gather(Tab *t, int n)
+{
+    for (int i = 0; i < n; i++)
+        for (int k = i + 1, end = i + 1; t[i].group && k < n; k++)
+            if (t[k].group == t[i].group)
+                carry(t, k, end++);
+}
+
+static bool in_group(const Tab *t, int n, int i, int group) { return i >= 0 && i < n && t[i].group == group; }
+
+int tabs_step(Tab *t, int n, int i, int by, const Group *groups)
+{
+    int own = t[i].group, to = i + by;
+    if (own && in_group(t, n, to, own)) {
+        carry(t, i, to);
+        return to;
+    }
+    if (own && in_group(t, n, i - by, own)) { /* it is at the edge */
+        t[i].group = 0;
+        return i;
+    }
+    if (to < 0 || to >= n)
+        return -1;
+    int other = t[to].group;
+    if (other && !own && !groups[other].folded) {
+        t[i].group = other;
+        return i;
+    }
+    while (other && in_group(t, n, to + by, other))
+        to += by;
+    carry(t, i, to);
+    return to;
+}
+
+int tabs_step_group(Tab *t, int n, int i, int by)
+{
+    int own = t[i].group, first = i, last = i;
+    while (own && in_group(t, n, first - 1, own))
+        first--;
+    while (own && in_group(t, n, last + 1, own))
+        last++;
+    int to = by < 0 ? first - 1 : last + 1, size = 1;
+    if (to < 0 || to >= n)
+        return -1;
+    for (int other = t[to].group; other && in_group(t, n, to + by * size, other);)
+        size++;
+    for (int k = 0; k < size; k++) /* what is beside it goes to its other side */
+        carry(t, by < 0 ? first - 1 - k : last + 1 + k, by < 0 ? last - k : first + k);
+    return i + by * size;
+}
+
+int tabs_place(Tab *t, int n, int i, int to)
+{
+    int group = t[to].group;
+    if (i == to)
+        return i;
+    t[i].group = group;
+    carry(t, i, to);
+    const Pane *p = t[to].cell[0][0];
+    tabs_gather(t, n);
+    for (int k = 0; k < n; k++)
+        if (t[k].cell[0][0] == p)
+            return k;
+    return to;
+}
+
+int tabs_join(Tab *t, int n, int i, int group)
+{
+    int beside = group ? group : t[i].group, last = -1;
+    for (int k = 0; k < n; k++)
+        if (k != i && beside && t[k].group == beside)
+            last = k;
+    t[i].group = group;
+    if (last < 0)
+        return i;
+    int to = last < i ? last + 1 : last;
+    carry(t, i, to);
+    return to;
+}
+
 static int gap = 1; /* columns between two side by side */
 
 void tab_close(bool yes) { gap = !yes; }

@@ -15,8 +15,11 @@ plain C with nothing but libc.
   music in dcamp, captures in dcprobe, and any other text in dcedit.
 - **Up to nine tabs of programs.** They go on running while you look at
   something else.
+- **Groups of tabs** with a name and a color, which fold out of the way.
+- **Everything can be moved:** drag a tab or a program with the mouse, or press `Ctrl+Space` `M`
+  and use the arrows. `Esc` puts all back.
 - **All programs at a glance:** `Ctrl+Space` `w` shows them side by side, alive, to
-  choose or close one.
+  choose, close, move or group them.
 - **Up to four programs on a tab**, one above the other and side by side, such as an editor and two
   shells. Each tab is divided in its own way.
 - **Commands as blocks:** in a shell each command has `✓` or `✗` and its time beside it.
@@ -300,12 +303,14 @@ it, a panel shows what can follow, and a click on it does the same. The keys are
 | `w` | all programs at a glance |
 | `z` | the program in the whole window with the panel below it, and back |
 | `:` | find an action, a program or a file |
-| `a`, `$` | the list of programs, a shell |
+| `a`, `$` | [the list of programs](#starting-a-program), a shell |
 | `1`-`9`, `n`, `p` | choose a tab, the next, the previous |
 | `s`, `v` | [divide the tab](#many-programs-on-a-tab): a shell below, or at the right side |
 | `o`, arrows | to the other programs of the tab |
 | `b` | the program to a tab of its own, or to the tab before |
 | `m` | turn the tab: what is side by side comes one above the other, and back |
+| `M` | [move programs and tabs](#moving-programs-and-tabs) |
+| `g`, `G` | [the group of the tab](#groups-of-tabs), and fold it |
 | `<` `>` | the width: of the programs side by side, or else of the panel or the list of files |
 | `+` `-` | the height of the programs one above the other |
 | `PgUp` `PgDn` | read what has scrolled away in a shell; also `Shift+PgUp` |
@@ -372,6 +377,23 @@ starts one at once: `a` is dcamp, `t` is dctop and `9` is dc96. It is underlined
 A program that runs already is shown instead. `/` searches by the name and by what the
 program does, and the arrows and `Enter` choose one, which is the way to your own programs
 whose names do not begin with `dc`. The same letters work in *Open with* (`o` in the files).
+
+That gives the program a tab of its own. A capital letter, `Tab` in place of `Enter` or the middle button
+starts it on the tab where you are, beside or below the others: `Ctrl+Space` `a` `T` brings dctop
+there. It is always a new one, so the same program can be on many tabs. `Tab` does this
+for a program that `:` has found, too.
+
+### Tabs as workspaces
+
+A tab with its [one to four programs](#many-programs-on-a-tab) is a workspace. Such as:
+
+```
+ 0 files  1 shell  2 dcwar·dctop  3 shell·dcrss·shell·dctop
+```
+
+Tab 2 is `Ctrl+Space` `a` `w` and `Ctrl+Space` `a` `T`. `Ctrl+Space` `2` goes there, and
+`Ctrl+Space` `w` shows [all of them at a glance](#all-at-a-glance). `Ctrl+Space` `r` gives one a name, and
+[a layout](#layouts) keeps them for the next time.
 
 ### The panel
 
@@ -520,7 +542,12 @@ and then every 10 seconds; it rests when you have not touched anything for a min
 `w` in the files, or `Ctrl+Space` `w`, shows a part of every program, and it goes on
 living there. Choose one with the arrows and `Enter`, by its number, or with a click. `x`
 or the `×` closes it, and `Esc` goes back. After the name is the file that is open, or the
-command that runs in a shell.
+command that runs in a shell. A tab with many programs has the names of all of them, and one in a
+group has its color and name.
+
+This is also the place to put things in order: `<` and `>` move the chosen tab, `g` puts it into a
+group, `r` names it, and `M` moves its programs with [the same keys](#moving-programs-and-tabs) as elsewhere. With the
+mouse, drag a tab to the place of another one; it comes to the same group too.
 
 ### Many programs on a tab
 
@@ -548,10 +575,52 @@ round. The programs go on running, and the same key turns them back.
 you used before, so the same key brings it back. That is also how two programs that run on their own
 tabs come together.
 
-The tab has the name of the program that has the keys, and tells how many others there are:
-`1 dcedit +2`. `r` gives it a name of its own. The cross of the tab closes all of its programs, and the
+### Moving programs and tabs
+
+`Ctrl+Space` `M` takes hold of the program that has the keys. It has a yellow border, and the last
+line tells the keys:
+
+| Key | Action |
+|---|---|
+| arrows | swap it with the program in that direction |
+| `1`-`9` | take it to that tab |
+| `n` | give it a tab of its own |
+| `<` `>` | move the whole tab on the first line, also into a group and out of it |
+| `{` `}` | move the whole group |
+| `m`, `o` | turn the tab, take hold of the next program there |
+| `Enter`, `Esc` | ready, or everything back as it was |
+
+With the mouse, drag a tab along the first line. Drag a program by its name: onto another program they
+change places, onto a tab it goes there, and beside the tabs it gets one of its own. Before you let go,
+the place is yellow and the last line tells what will happen. The rest of the line that has the
+name moves the line, as before.
+
+### Groups of tabs
+
+`Ctrl+Space` `g` asks for the name of a group, such as `lantern` or `server`. A new name makes a group, and an
+empty one takes the tab out of its own. The tabs of a group are side by side after its name, and
+their numbers have its color, also on the panel and at a glance:
+
+```
+ 0 files ▌lantern 1 dcedit  2 shell·dctop ▌server 3 ssh  4 dcrss ▌other 3
+```
+
+A click on the name, or `Ctrl+Space` `G`, folds the group: only its name and the number of its
+tabs are left, and the chosen tab if it is there. `n` and `p` go past folded tabs, and the numbers still open
+them. When something happens in one, the name turns yellow and has a `!`.
+
+A program that you start comes to the group you are in. `:` gives a group another name or color.
+There can be eight groups. They are kept in [layouts](#layouts).
+
+### Names on the tabs
+
+The tab has the names of its programs: `1 dcedit·shell·dctop`. When there is no room for that, only the
+chosen tab has them all, and the others tell of one program and how many more there are: `1 dcedit +2`. So does a tab
+with a name of its own, and one where something has happened. `r` gives it a name of its own. The cross of the tab closes all of its programs, and the
 one beside the name of a program closes only that. In a window that is too small, only the one that
 has the keys is shown.
+
+### Borders
 
 What is around the programs, and between the parts of the panel, is chosen with `Ctrl+Space` `B`, with `:` *Borders of the programs*, or in the
 settings:
@@ -615,8 +684,8 @@ signs out, but the keys work.
 
 ### Layouts
 
-`:` and *Save the layout* keeps the folder, the programs with their files, and how they
-are placed on the tabs. `dcos @name` opens it, and so does `:`. Programs that run already are used
+`:` and *Save the layout* keeps the folder, the programs with their files, how they
+are placed on the tabs, and the groups. `dcos @name` opens it, and so does `:`. Programs that run already are used
 as they are. A shell opens in the folder where it was, but the commands that ran in it
 are not started. `Del` in the search removes a layout.
 
@@ -924,6 +993,7 @@ dcos --do beside "tail -f server.log"
 | `read TAB [LINES]` | prints what is on its screen, so many of its last lines, or `all` |
 | `wait TAB` | waits until the command in a shell is ready, or another program has ended. The exit code is the one of the command |
 | `name TAB NAME` | gives a name to a tab |
+| `group TAB [NAME]` | puts a tab into a group, or without a name takes it out |
 | `close TAB` | closes a tab, without asking |
 | `list` | the programs: number, name, state (`idle`, `busy` or `ended`), folder and `*` for the chosen one, with tabs between them |
 | `chosen` | the marked files, or else the one under the cursor, one on a line |
