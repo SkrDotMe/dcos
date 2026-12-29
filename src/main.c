@@ -44,7 +44,7 @@
 #include "term.h"
 #include "text.h"
 
-#define VERSION "0.33.0"
+#define VERSION "0.33.1"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -169,6 +169,12 @@ static void complain(const char *f, ...) __attribute__((format(printf, 1, 2)));
 
 static void say(const char *f, ...) { FORMAT_MESSAGE(false); }
 static void complain(const char *f, ...) { FORMAT_MESSAGE(true); }
+
+/* What is told at the start goes away by itself. Where the files are a window it is in the
+ * middle of the last line, in the place of the name, and elsewhere it is a message. */
+#define WELCOME_MS 5000
+static char welcome[80];     /* empty when it has been seen */
+static uint64_t welcome_end; /* 0 until somebody sees it */
 
 /* The setting files. */
 enum { FILES_TAB, FILES_WINDOW, FILES_SIDE, FILES_PLACES };
@@ -3197,13 +3203,14 @@ static void draw_status(void)
     }
     if (in_program) {
         /* The name is in the middle, or as near to it as what is at the right lets. */
-        static const char name[] = "dcos " VERSION;
-        int n = (int)sizeof name - 1, left = 1 + scr_width(prefix_name);
+        bool fresh = windowed && welcome[0];
+        const char *name = fresh ? welcome : "dcos " VERSION;
+        int n = (int)strlen(name), left = 1 + scr_width(prefix_name);
         width -= draw_song(y, width, 60);
         scr_text(1, y, width - 2, scr_style(DK_ACCENT, DK_PANEL, VA_BOLD), prefix_name);
         int x = imin((W - n) / 2, width - n - 2);
         if (x > left)
-            scr_text(x, y, n, scr_style(DK_DIM, DK_PANEL, 0), name);
+            scr_text(x, y, n, scr_style(fresh ? DK_GOOD : DK_DIM, DK_PANEL, 0), name);
         return;
     }
     int marked = files_marked(&files);
@@ -6019,6 +6026,31 @@ static void take_mouse(void)
     }
 }
 
+static void welcome_user(void)
+{
+    if (windowed) {
+        snprintf(welcome, sizeof welcome, "%d of %d dc programs ready", apps_found(), apps_family());
+    } else if (mode != M_BOOT) {
+        snprintf(welcome, sizeof welcome, "%d of %d dc programs ready. Press ? for help", apps_found(), apps_family());
+        say("%s", welcome);
+    }
+}
+
+static void look_after_welcome(uint64_t t)
+{
+    if (!welcome[0] || mode == M_BOOT || !term_attached())
+        return;
+    if (!welcome_end)
+        welcome_end = t + WELCOME_MS;
+    if (t < welcome_end)
+        return;
+    if (strcmp(message, welcome) == 0)
+        message[0] = 0;
+    dirty = true;
+    welcome[0] = 0;
+    welcome_end = 0;
+}
+
 /* A click on a card goes to the tab that it tells of, and one on the cross does not. */
 static bool cards_mouse(const Event *ev)
 {
@@ -7252,10 +7284,7 @@ int main(int argc, char **argv)
     use_theme(theme_pick);
     if (changed || check)
         mode = M_BOOT;
-    if (windowed)
-        say("%d of %d dc programs ready. %s f opens the files, and %s ? is help", apps_found(), apps_family(), prefix_name, prefix_name);
-    else if (mode != M_BOOT)
-        say("%d of %d dc programs ready. Press ? for help", apps_found(), apps_family());
+    welcome_user();
     load_own();
     if (apps_problem[0])
         complain("%s", apps_problem);
@@ -7364,6 +7393,7 @@ int main(int argc, char **argv)
             palette_work();
         if (mouse_back && t >= mouse_back)
             take_mouse();
+        look_after_welcome(t);
         if (ncards && t >= cards_at) {
             int next = cards_wait(t, false);
             cards_at = next < 0 ? t + 60000 : t + (uint64_t)next;
@@ -7413,6 +7443,8 @@ int main(int argc, char **argv)
             wait = (int)(turn_at - t);
         if (mouse_back && (wait < 0 || t + (uint64_t)wait > mouse_back))
             wait = (int)(mouse_back - t);
+        if (welcome_end && (wait < 0 || t + (uint64_t)wait > welcome_end))
+            wait = (int)(welcome_end - t);
         if (prefixed && hint_at > t && (wait < 0 || t + (uint64_t)wait > hint_at))
             wait = (int)(hint_at - t);
         int look = panes_wait(t);

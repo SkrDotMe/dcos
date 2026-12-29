@@ -2618,13 +2618,30 @@ def test_files_as_a_tab(t):
     t.see("\u252c")
 
 
+def test_welcome_goes_by_itself(t):
+    t.window("files = window\n")
+    t.start(h=36)
+    last = lambda *a: t.screen(*a).rstrip("\n").split("\n")[-1]
+    begin = lambda: last("-e").split("Ctrl+Space")[0]
+    t.wait(lambda: re.match(r" Ctrl\+Space +3 of 15 dc programs ready", last()), "no welcome")
+    assert "dcos 0." not in last(), last()
+    at, colors = last().index("3 of 15"), begin()
+    assert abs(at + 13 - 60) <= 1, last()        # in the middle of 120
+    t.type("true\n")                     # a key does not take it away
+    time.sleep(2)
+    assert "programs ready" in last(), last()
+    t.gone("dc programs ready")
+    assert re.match(r" Ctrl\+Space +dcos 0\.", last()), last()
+    assert begin() == colors, (begin(), colors)  # what is at the left stays as it was
+
+
 def test_files_in_a_window(t):
     t.file("a.json", '{"key": 1}')
     t.file("b.txt", "words of b\n")
     t.window("files = window\n")
     t.start(h=36)
     t.see("$")
-    t.see("Ctrl+Space f opens the files")
+    t.see("dc programs ready")
     assert " 0 files  1 shell" in tab_row(t) and "a.json" not in t.screen()
     assert "~/work" in tab_row(t) and re.search(r"\d\d:\d\d$", tab_row(t).rstrip())
     t.type("echo so-$((40+2))\n")
