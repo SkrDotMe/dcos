@@ -30,7 +30,15 @@ install: dcos
 uninstall:
 	rm -f $(DESTDIR)$(PREFIX)/bin/dcos $(DESTDIR)$(MANDIR)/man1/dcos.1
 
+# The PDFs to print, from docs/*.html.
+CHROMIUM ?= chromium
+PRINT     = $(CHROMIUM) --headless --disable-gpu --no-pdf-header-footer --print-to-pdf=docs/
+cheatsheets:
+	$(PRINT)cheatsheet.pdf "file://$(CURDIR)/docs/cheatsheet.html"
+	$(PRINT)cheatsheet-a4.pdf "file://$(CURDIR)/docs/cheatsheet.html?a4"
+	$(PRINT)cheatsheet-full.pdf "file://$(CURDIR)/docs/cheatsheet-full.html"
+
 clean:
 	rm -f dcos dcos-static dcos-debug
 
-.PHONY: static debug test install uninstall clean
+.PHONY: static debug test install uninstall cheatsheets clean

@@ -1,0 +1,23 @@
+/* Both cheat sheets. The colors tell the parts apart, and are dark enough to be read when printed in gray. */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: "Segoe UI", "Noto Sans", "DejaVu Sans", sans-serif; color: #16181d; background: #fff; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.sheet { overflow: hidden; display: flex; flex-direction: column; break-after: page; }
+.sheet:last-of-type { break-after: auto; }
+header { display: flex; justify-content: space-between; align-items: baseline; padding-bottom: 1mm; margin-bottom: 1.6mm; border-bottom: .6mm solid #16181d; }
+h1 { font-size: 15pt; line-height: 1; }
+h1 small { font-size: 9pt; font-weight: 400; color: #555; margin-left: 1.5mm; }
+.columns { flex: 1; min-height: 0; display: grid; column-gap: 3.5mm; }
+.column { display: flex; flex-direction: column; justify-content: space-between; min-width: 0; }
+.box { --c: #333; }
+.go { --c: #0b6a8f; } .tab { --c: #7a3fa0; } .text { --c: #9a5b00; } .file { --c: #1f7a3d; } .mouse { --c: #a8324a; } .shell { --c: #3d4656; }
+h2 { font-size: 1.12em; line-height: 1.25; color: #fff; background: var(--c); border-radius: .7mm; padding: .25mm 1.3mm .4mm; margin-bottom: .6mm; }
+h2 code { color: #fff; }
+h2 kbd { color: #fff; border-color: #fff; background: none; }
+.row { display: grid; grid-template-columns: var(--k, 17mm) 1fr; column-gap: 1.2mm; align-items: baseline; padding: .16mm 0; border-bottom: .1mm solid #ddd; }
+.row:last-child { border-bottom: 0; }
+.keys { overflow-wrap: anywhere; }
+.line { padding: .3mm 0; }
+kbd, code { font: 600 .92em/1.25 "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace; }
+kbd { color: var(--c); border: .15mm solid var(--c); border-radius: .6mm; padding: 0 .5mm; margin-right: .25mm; display: inline-block; white-space: nowrap; background: #fff; }
+code { color: var(--c); }
+pre { font: .9em/1.25 "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace; background: #f3f4f6; border-left: .6mm solid var(--c); padding: .5mm 1mm; margin: .4mm 0; white-space: pre-wrap; }

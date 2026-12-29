@@ -1,120 +1,116 @@
 <!DOCTYPE html>
-<!-- The keys of dcos on a card of A6, a quarter of A4. To make the PDFs again:
-     chrome -headless -no-pdf-header-footer -print-to-pdf=cheatsheet.pdf    file:///.../cheatsheet.html
-     chrome -headless -no-pdf-header-footer -print-to-pdf=cheatsheet-a4.pdf file:///.../cheatsheet.html?a4 -->
+<!-- The keys of dcos on A5, half of A4. make cheatsheets makes the PDFs again;
+     with ?a4 there are two of them on a sheet of A4. The one with everything is cheatsheet-full.html. -->
 <html lang="en">
 <meta charset="utf-8">
 <title>dcos cheat sheet</title>
+<link rel="stylesheet" href="cheatsheet.css">
 <style>
-* { box-sizing: border-box; margin: 0; padding: 0; }
-body { font: 6.7pt/1.2 "Segoe UI", "Noto Sans", "DejaVu Sans", sans-serif; color: #111; background: #fff; }
-main { display: flex; flex-wrap: wrap; }
-.card { width: 105mm; height: 148mm; padding: 5mm 6mm; overflow: hidden; display: flex; flex-direction: column; justify-content: space-between; }
-.a4 .card { outline: .15mm dashed #aaa; }
-header { display: flex; justify-content: space-between; align-items: baseline; border-bottom: .5mm solid #111; padding-bottom: .8mm; }
-h1 { font-size: 14pt; line-height: 1; }
-h2 { font-size: 7.6pt; margin-bottom: .7mm; border-bottom: .15mm solid #999; padding-bottom: .4mm; }
-.two { display: grid; grid-template-columns: 1fr 1fr; column-gap: 4mm; }
-dl { display: grid; grid-template-columns: 16.5mm 1fr; row-gap: .3mm; align-items: baseline; }
-.wide dl { grid-template-columns: 24mm 1fr; }
-dt { white-space: nowrap; }
-kbd, code { font: 600 6.3pt/1 "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace; }
-kbd { border: .15mm solid #666; border-radius: .6mm; padding: 0 .6mm .25mm; margin-right: .3mm; display: inline-block; line-height: 1.3; }
+body { font-size: 7.8pt; line-height: 1.25; }
+.sheet { width: 148mm; height: 210mm; padding: 6mm 7mm; }
+.columns { grid-template-columns: 1fr 1fr; }
+.a4 { display: flex; width: 297mm; height: 210mm; }
+.a4 .sheet { break-after: auto; }
+.a4 .sheet + .sheet { border-left: .15mm dashed #aaa; }
 </style>
-<main><section class="card">
-<header><h1>dcos</h1><span>Stop after <kbd>Ctrl+Space</kbd> and the keys are shown &nbsp;·&nbsp; 0.38</span></header>
-
-<div>
-<h2><kbd>Ctrl+Space</kbd> and then</h2>
-<div class="two">
-<dl>
-<dt><kbd>f</kbd></dt><dd>files, and back</dd>
-<dt><kbd>:</kbd></dt><dd>find anything</dd>
-<dt><kbd>a</kbd> <kbd>$</kbd></dt><dd>start a program, a shell</dd>
-<dt><kbd>a</kbd> <kbd>t</kbd></dt><dd>dc<b>t</b>op, by its letter</dd>
-<dt><kbd>1</kbd>-<kbd>9</kbd></dt><dd>choose a tab</dd>
-<dt><kbd>n</kbd> <kbd>p</kbd></dt><dd>the next, the previous</dd>
-<dt><kbd>w</kbd></dt><dd>all at a glance</dd>
-<dt><kbd>/</kbd> <kbd>c</kbd></dt><dd>find text, choose to copy</dd>
-<dt><kbd>x</kbd></dt><dd>close the program</dd>
-<dt><kbd>d</kbd> <kbd>q</kbd></dt><dd>leave running, quit</dd>
-<dt><kbd>?</kbd></dt><dd>help</dd>
-</dl>
-<dl>
-<dt><kbd>i</kbd></dt><dd>panel: side, low, none</dd>
-<dt><kbd>z</kbd></dt><dd>whole window, and back</dd>
-<dt><kbd>s</kbd> <kbd>v</kbd></dt><dd>divide: below, beside</dd>
-<dt><kbd>o</kbd> <kbd>b</kbd> <kbd>m</kbd> <kbd>B</kbd></dt><dd>next; to a tab; turn; borders</dd>
-<dt><kbd>&lt;</kbd> <kbd>&gt;</kbd></dt><dd>width</dd>
-<dt><kbd>+</kbd> <kbd>-</kbd></dt><dd>height</dd>
-<dt><kbd>PgUp</kbd></dt><dd>read back in a shell</dd>
-<dt><kbd>[</kbd> <kbd>]</kbd></dt><dd>earlier, later command</dd>
-<dt><kbd>y</kbd> <kbd>P</kbd></dt><dd>copy its output, paste</dd>
-<dt><kbd>r</kbd></dt><dd>name the tab</dd>
-<dt><kbd>t</kbd> <kbd>,</kbd></dt><dd>theme, settings</dd>
-</dl>
+<main><article class="sheet">
+<header><h1>dcos</h1><span>Wait after <kbd>Ctrl+Space</kbd> and the keys are shown &nbsp;·&nbsp; 0.43</span></header>
+<div class="columns">
+<div class="column">
+<script type="text/plain" class="go" title="`Ctrl+Space` and then: go">
+`f` `Tab` | the files, and back
+`1`-`9` `n` `p` | choose a tab, the next, the previous
+`w` | all programs at a glance
+`:` | find any action, folder, file or program
+`a` `t` | dc**t**op by its letter, to a new tab
+`a` `T` | the same **on this tab**
+`A` `t` | the same **in the place of** this program
+`$` | a new shell
+`x` | close the program
+`d` `q` | leave all running, quit
+`t` `,` `?` | theme, settings, help
+</script>
+<script type="text/plain" class="tab" title="`Ctrl+Space` and then: tabs">
+`s` `v` | divide: a shell below, at the right
+`o` arrows | to the other programs of the tab
+`z` | whole window, and back
+`b` | to a tab of its own, or back
+`m` | turn: side by side, one above another
+`<` `>` `+` `-` | width, height
+`r` | **name this tab**
+`g` `G` | group of many tabs, fold it
+`M` | move programs and tabs (below)
+`i` `B` | panel: side, low, none; borders
+</script>
+<script type="text/plain" class="tab" title="Moving: `Ctrl+Space` `M`">
+arrows | swap with the program there
+`1`-`9` `n` | to that tab, to one of its own
+`<` `>` | move the tab; `{` `}` its group
+`Enter` `Esc` | ready, all back as it was
+</script>
+<script type="text/plain" class="text" title="`Ctrl+Space` and then: text">
+`PgUp` `PgDn` | read what has scrolled away
+`/` | find in what was written
+`c` | choose text: `Space` marks, `y` copies
+`[` `]` | an earlier command, a later one
+`y` `P` | copy what it wrote, paste
+</script>
+<script type="text/plain" class="go" title="All at a glance: `Ctrl+Space` `w`" data-keys="19mm">
+arrows `Enter` | choose; or its number, or a click
+`<` `>` `g` `r` | move the tab, group it, name it
+`M` `x` | move its programs, close it
+</script>
+</div>
+<div class="column">
+<script type="text/plain" class="file" title="In the files" data-keys="19.5mm">
+`Enter` | open the file or folder, or run it
+`→` `←` | open a folder in its place, close it
+`Backspace` `~` | the folder above, home
+`[` `]` | the folder before, forward
+`Space` `*` | mark, turn the marks around
+`c` `x` `v` | copy, cut, paste
+`d` `u` | to the trash, undo
+`n` `N` `R` | new folder, new file, rename
+`e` `o` | edit as text, open with
+`/` `F` | filter names, find text in files
+`.` `s` `z` | hidden files, order, count folders
+`J` `K` | scroll the preview
+`m` `M` | changes or whole file; only changed files
+`+` `-` | stage, unstage (git)
+`$` `g` | a shell here, take the shell here
+`i` `y` | name to a shell, copy the path
+`b` `r` | bookmark, read the folder again
+`:` `a` `w` | find, programs, all at a glance
+`Esc` | clear the filter and marks; go back
+</script>
+<script type="text/plain" class="mouse" title="Mouse" data-keys="13mm">
+Tab | click: choose. `×` or middle button: close. Drag: move
+Program | drag its name onto another or onto a tab
+Border | drag: size
+File | double click: open. Right button: mark
+Text | drag in a shell: copy. Right button twice: paste
+Panel | a name folds it; a click goes to what is told
+</script>
+<script type="text/plain" class="shell" title="From the shell" data-keys="26mm">
+{dcos} | start, or come back to what runs
+{dcos ~/projects} | in that folder
+{dcos @work} | open a layout; {dcos @} lists them
+{dcos --new} | another one, not to be detached
+{dcos --do say Hi} | orders from scripts: {--do help}
+**Save a layout:** `Ctrl+Space` `:`, write {save layout} and a name.
+</script>
 </div>
 </div>
-
-<div>
-<h2>In the files</h2>
-<div class="two">
-<dl>
-<dt><kbd>Enter</kbd></dt><dd>open, or run</dd>
-<dt><kbd>→</kbd> <kbd>←</kbd></dt><dd>unfold a folder, fold it</dd>
-<dt><kbd>Backspace</kbd></dt><dd>the folder above</dd>
-<dt><kbd>[</kbd> <kbd>]</kbd> <kbd>~</kbd></dt><dd>back, forward, home</dd>
-<dt><kbd>Space</kbd> <kbd>*</kbd></dt><dd>mark, turn marks around</dd>
-<dt><kbd>c</kbd> <kbd>x</kbd> <kbd>v</kbd></dt><dd>copy, cut, paste</dd>
-<dt><kbd>d</kbd> <kbd>u</kbd></dt><dd>trash, undo</dd>
-<dt><kbd>n</kbd> <kbd>N</kbd> <kbd>R</kbd></dt><dd>new folder, file; rename</dd>
-<dt><kbd>i</kbd> <kbd>y</kbd></dt><dd>name to a shell, copy path</dd>
-</dl>
-<dl>
-<dt><kbd>e</kbd> <kbd>o</kbd></dt><dd>edit, open with</dd>
-<dt><kbd>/</kbd> <kbd>F</kbd></dt><dd>filter, find text in files</dd>
-<dt><kbd>.</kbd> <kbd>s</kbd></dt><dd>hidden files, order</dd>
-<dt><kbd>J</kbd> <kbd>K</kbd></dt><dd>scroll the preview</dd>
-<dt><kbd>m</kbd> <kbd>M</kbd></dt><dd>git changes; only them</dd>
-<dt><kbd>+</kbd> <kbd>-</kbd></dt><dd>stage, unstage</dd>
-<dt><kbd>g</kbd> <kbd>b</kbd></dt><dd>shell here, bookmark</dd>
-<dt><kbd>z</kbd> <kbd>r</kbd></dt><dd>count folders, read again</dd>
-<dt><kbd>Esc</kbd></dt><dd>clear, then go back</dd>
-</dl>
-</div>
-</div>
-
-<div class="wide">
-<h2>Mouse</h2>
-<dl>
-<dt>Tab</dt><dd>click: choose; middle button or ×: close</dd>
-<dt>File</dt><dd>double click: open; right button: mark</dd>
-<dt>Panel</dt><dd>name: fold; load, containers, task, coins, program: go to it</dd>
-<dt>Song</dt><dd>buttons and time line; wheel: volume</dd>
-<dt>Paste</dt><dd>right button twice in a shell, or <kbd>Shift+Insert</kbd></dd>
-<dt>Drag</dt><dd>a border: move it; text in a shell: copy it</dd>
-</dl>
-</div>
-
-<div class="wide">
-<h2>From the shell</h2>
-<dl>
-<dt><code>dcos</code></dt><dd>start, or come back to what was left running</dd>
-<dt><code>dcos ~/projects</code></dt><dd>in that folder</dd>
-<dt><code>dcos @work</code></dt><dd>a layout; <kbd>:</kbd> "Save the layout" makes one</dd>
-<dt><code>dcos --new</code></dt><dd>another dcos, which cannot be detached</dd>
-<dt><code>dcos --do say Hi</code></dt><dd>a message on a card; <code>--do help</code> lists them</dd>
-</dl>
-</div>
-</section></main>
+</article></main>
+<script src="cheatsheet.js"></script>
 <script>
 const a4 = location.search === "?a4", page = document.createElement("style");
-page.textContent = `@page { size: ${a4 ? "210mm 297mm" : "105mm 148mm"}; margin: 0 }`;
+page.textContent = `@page { size: ${a4 ? "297mm 210mm" : "148mm 210mm"}; margin: 0 }`;
 document.head.append(page);
 if (a4) {
-  const main = document.querySelector("main"), card = main.firstElementChild;
+  const main = document.querySelector("main");
   main.className = "a4";
-  for (let i = 0; i < 3; i++) main.append(card.cloneNode(true));
+  main.append(main.firstElementChild.cloneNode(true));
 }
 </script>
 </html>

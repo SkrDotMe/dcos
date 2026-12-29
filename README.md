@@ -156,9 +156,14 @@ dcos --do say Hi  # tells the session to do something
 
 dcos starts with a shell in that folder.
 
-The keys on a card to print: [cheatsheet.pdf](docs/cheatsheet.pdf) is A6, a quarter of A4, and
-[cheatsheet-a4.pdf](docs/cheatsheet-a4.pdf) has four of them on a sheet of A4 with lines to
-cut along. Print them in their actual size (100%).
+To print:
+
+- [cheatsheet.pdf](docs/cheatsheet.pdf): the keys on A5, half of A4.
+  [cheatsheet-a4.pdf](docs/cheatsheet-a4.pdf) has two of them on a sheet of A4 with a line to cut along.
+- [cheatsheet-full.pdf](docs/cheatsheet-full.pdf): everything on both sides of A4, with examples, the
+  orders for scripts and the settings.
+
+Print them in their actual size (100%). `make cheatsheets` makes them again with Chromium.
 
 ### In the files
 

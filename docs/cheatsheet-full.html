@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<!-- Everything in dcos on both sides of a sheet of A4: the keys, and then examples, orders and
+     settings. make cheatsheets makes the PDF again. -->
+<html lang="en">
+<meta charset="utf-8">
+<title>dcos: all of it on a sheet</title>
+<link rel="stylesheet" href="cheatsheet.css">
+<style>
+@page { size: 210mm 297mm; margin: 0 }
+body { font-size: 7.3pt; line-height: 1.22; }
+.sheet { width: 210mm; height: 297mm; padding: 6mm 7mm; }
+.sheet + .sheet { font-size: 7pt; }
+.columns { grid-template-columns: 1fr 1fr 1fr; }
+</style>
+<main>
+<article class="sheet">
+<header><h1>dcos <small>all the keys</small></h1><span>Wait half a second after <kbd>Ctrl+Space</kbd> and the keys are shown &nbsp;·&nbsp; 0.43 &nbsp;·&nbsp; 1/2</span></header>
+<div class="columns">
+<div class="column">
+<script type="text/plain" class="go" title="`Ctrl+Space` and then: go and start">
+`f` `Tab` | the files, and back
+`1`-`9` | choose a tab
+`n` `p` | the next tab, the previous
+`0` | the preview of the file, or the files
+`w` | all programs at a glance
+`:` | find an action, folder, layout, program, file
+`a` | programs (letters below)
+`A` | another program in the place of this one
+`$` | a new shell in the folder of the files
+`x` | close the program
+`d` | detach: all goes on; {dcos} comes back
+`q` | quit, which ends the programs
+`t` `,` `?` | theme, settings, help
+`Ctrl+Space` | sends {Ctrl+Space} to the program
+</script>
+<script type="text/plain" class="go" title="List of programs: `Ctrl+Space` `a`">
+small letter | to a new tab, or shows the one that runs
+CAPITAL | a new one on this tab
+`/` | search by name or use
+`Enter` `Tab` | to a new tab, on this tab
+`a` `e` `t` `m` | dc**a**mp, dc**e**dit, dc**t**op, dc**m**on
+`n` `b` `j` | dc**n**otes, dc**b**oard, dc**j**son
+`d` `p` `r` | dc**d**ocker, dc**p**robe, dc**r**ss
+`f` `w` `g` | dc**f**olio, dc**w**ar, dc**g**ame
+`s` `9` | dc**s**aver, dc**9**6
+</script>
+<script type="text/plain" class="tab" title="`Ctrl+Space` and then: the tab">
+`s` `v` | divide: a shell below, at the right side
+`o` | the next program on the tab
+arrows | the program in that direction
+`z` | the program in the whole window, and back
+`b` | to a tab of its own, or to the tab before
+`m` | turn: side by side, or one above the other
+`<` `>` | width; also of the panel and the files
+`+` `-` | height
+`r` | name the tab; an empty name takes it away
+`g` | put the tab in a group of many tabs
+`G` | fold the group, open it
+`M` | move programs and tabs
+`i` | panel: at the side, low, none
+`B` | borders: frames, lines, bars
+</script>
+<script type="text/plain" class="tab" title="Moving: `Ctrl+Space` `M`">
+arrows | swap with the program there; also `h` `j` `k` `l`
+`1`-`9` | take it to that tab
+`n` | give it a tab of its own
+`<` `>` | move the whole tab, also in and out of a group
+`{` `}` | move the whole group
+`m` `o` | turn the tab, take the next program
+`Enter` `Esc` | ready, everything back as it was
+</script>
+<script type="text/plain" class="go" title="All at a glance: `Ctrl+Space` `w`">
+arrows `Enter` | choose; or its number, or a click
+`<` `>` `{` `}` | move the tab, move its group
+`g` `r` | group the tab, name it
+`M` | move its programs
+`x` `Esc` | close the tab, go back
+</script>
+</div>
+<div class="column">
+<script type="text/plain" class="file" title="In the files: go and look" data-keys="18.5mm">
+`↑` `↓` | move; also `k` `j` `PgUp` `PgDn` `Home` `End`
+`Enter` | open the file or folder, or run the file
+`→` `←` | open a folder in its place, close it
+`Backspace` `~` | the folder above, home
+`[` `]` | the folder before, forward; `Alt+←` `Alt+→`
+`/` | filter the names
+`F` | find text in the files here and below
+`.` `s` | hidden files, order
+`z` | count how much there is in folders
+`r` | read the folder again
+`J` `K` | scroll the preview; `Shift+PgDn`
+`m` | preview: what has changed, or whole file
+`0` | the preview in the place of the program
+`b` | bookmark the folder, or not
+`:` `Ctrl+P` | find anything
+`w` `a` | all at a glance, programs
+`t` `,` `?` | theme, settings, help
+`Tab` `q` `Esc` | back to the program; `Esc` first clears
+</script>
+<script type="text/plain" class="file" title="In the files: do">
+`Space` `*` | mark, turn the marks around; `Esc` clears
+`c` `x` `v` | copy, cut, paste into this folder
+`d` `Del` | move to the trash
+`u` | undo the last change
+`n` `N` | new folder, new file
+`R` `F2` | rename; many marked ones in the editor
+`e` `o` | edit as text, open with another program
+`i` | names to the command line of a shell
+`y` | copy the whole paths
+`$` | a shell in this folder
+`g` | take the waiting shell to this folder
+</script>
+<script type="text/plain" class="file" title="Git in the files">
+`M` | only what has changed, and back
+`+` `-` | stage the file, unstage it
+{M} {A} {?} {U} | changed, added, unknown, in conflict
+green | all of it goes to the next commit
+{main +1 -2} | one commit to push, two to pull
+</script>
+<script type="text/plain" class="file" title="Asked before a file is run">
+`y` `a` | run once, run and never ask again
+`e` `n` | edit the script, do nothing
+</script>
+<script type="text/plain" class="go" title="Finding: `:`">
+words | in any order: {plan docs} finds {docs/plan.md}
+letters | some are enough: {lntrn} finds {lantern.c}
+`Enter` | do it, open it
+`Tab` | show the file in its folder; a program on this tab
+`Del` | remove a bookmark or a layout
+</script>
+<script type="text/plain" class="go" title="Only in the search `:`">
+layout | save this folder and its programs
+group | another name, another color
+panel | fold or open a part of it
+song | play or pause, the next, the previous
+files | as a tab, in a window, always at the left
+icons | on or off; they need a Nerd Font
+load | show or hide it on the last line
+saver | now, or after 10 minutes
+follow | files go along with {cd} in the shell
+own actions | edit the file of them
+</script>
+</div>
+<div class="column">
+<script type="text/plain" class="text" title="`Ctrl+Space` and then: text">
+`PgUp` `PgDn` | read what has scrolled away; `Shift+PgUp`
+`/` | find in what the program has written
+`c` | choose text with the keys
+`[` `]` | an earlier command of the shell, a later one
+`y` | copy what that command wrote, or the last
+`P` | paste what was copied last in dcos
+</script>
+<script type="text/plain" class="text" title="After `/` or `c`">
+`n` `N` | the place before, the one after
+arrows | move; also `h` `j` `k` `l` `PgUp` `PgDn`
+`w` `b` | the next word, the one before
+`Home` `End` | the ends of the line
+`g` `G` | the first line of all, the last one
+`Space` `V` `r` | mark letters, whole lines, a block
+`y` `Enter` | copy and go back
+`/` `Esc` | find something else, go back
+</script>
+<script type="text/plain" class="mouse" title="Mouse" data-keys="13mm">
+Tab | click: choose. `×` or middle button: close
+ | drag: move it along the line
+Name | drag a program by it: onto another they change places, onto a tab it goes there, beside the tabs it gets its own
+Group | click the name: fold it, open it
+Border | drag: size
+File | click, double click: open. Right button: mark
+Shell | drag: copy. Right button twice: paste. `Shift` and drag: the terminal chooses
+Sign | {✓} {✗} beside a command: choose it, again: copy what it wrote
+Panel | a name folds the part. Load, container, task, coins, war, news, program: go to it
+Song | buttons and time line; wheel: volume
+Card | click: go to its tab. `×`: take it away
+List | capital letters or middle button: on this tab
+</script>
+<script type="text/plain" class="tab" title="What a tab tells" data-keys="21mm">
+{2 dcwar·dctop} | the programs on it
+{2 server} | its own name, given with `r`
+{2 dcedit +2} | no room: two more programs
+{▌lantern 3} | a folded group of three tabs
+{⠹ 12 s} | a command has run for 12 seconds
+{✓ 12 s} {✗ 12 s} | it went well, it failed
+{ready} {ended} | a command, a program has ended
+{bell} {quiet} | it rang, it has stopped writing
+{shell: top} | what is used in the shell
+</script>
+<script type="text/plain" class="shell" title="Panel" data-keys="15mm">
+CPU MEM | yellow at 80 %, red at 95 %
+DISK | yellow at 90 %, red at 95 %
+PROGRAMS | how it goes, and % of one processor
+DCDOCKER | {✗} ended badly, {↻} starts again, {!} not healthy
+DCBOARD | the task of the clock; {?} the machine slept
+DCFOLIO | your coins: price and change in 24 h
+DCWAR | alerts, losses of the day, occupied area
+DCRSS | not read: how many, and the newest
+DCAMP | the song that plays
+</script>
+<script type="text/plain" class="shell" title="Pasting from your computer" data-keys="20mm">
+`Ctrl+V` | Windows Terminal
+`Shift+Insert` | PuTTY and most others
+</script>
+</div>
+</div>
+</article>
+
+<article class="sheet">
+<header><h1>dcos <small>examples, orders and settings</small></h1><span><kbd>C-S</kbd> is <kbd>Ctrl+Space</kbd> here &nbsp;·&nbsp; 0.43 &nbsp;·&nbsp; 2/2</span></header>
+<div class="columns">
+<div class="column">
+<script type="text/plain" class="go" title="Example: three workspaces" data-keys="23mm">
+You want {1 shell}, {2 dcwar·dctop} and {3 shell·dctop·dcrss·shell}:
+start | {1 shell} is there
+`C-S` `a` `w` | dcwar to a tab of its own
+`C-S` `a` `T` | dctop beside it: CAPITAL is this tab
+`C-S` `$` | a new tab with a shell
+`C-S` `a` `R` | dcrss beside it
+`C-S` `s` | a shell below dcrss
+`C-S` `a` `T` | dctop to the place that is left
+`C-S` `w` | see them all; `1` `2` `3` goes there
+</script>
+<script type="text/plain" class="tab" title="Example: name a tab, keep it all" data-keys="23mm">
+`C-S` `r` | write {news} and `Enter`: {3 news}
+`C-S` `:` | write {save layout}, `Enter`, {work}, `Enter`
+{dcos @work} | opens the same tabs the next time
+In a shell that had a dc program it starts again. Other commands, such as {ssh server}, wait there for your `Enter`.
+</script>
+<script type="text/plain" class="tab" title="Example: change places" data-keys="26mm">
+`C-S` `M` `→` `Enter` | swap with the program at the right
+`C-S` `M` `2` `Enter` | take it to tab 2
+`C-S` `M` `<` `Enter` | the tab one step to the left
+`C-S` `b` | out to its own tab; again: back
+`C-S` `A` `j` | dcjson in the place of this program; `y` if asked
+</script>
+<script type="text/plain" class="tab" title="Example: groups, for many tabs" data-keys="23mm">
+`C-S` `g` | on tab 2 write {lantern}, on tab 3 the same
+> 1 shell ▌lantern 2 dcedit  3 shell
+`C-S` `G` | fold it when you do not need it
+> 1 shell ▌lantern 2          (it has 2 tabs)
+`C-S` `g` | an empty name takes the tab out
+</script>
+<script type="text/plain" class="file" title="Example: files" data-keys="23mm">
+`Space` `Space` `c` | copy two files, then go elsewhere
+`v` | and paste; `u` if it was a mistake
+`Space` … `R` | names of many in the editor: change, save
+`s` … `z` | order by size, count: the largest folder first
+`F` {TODO} | every line with it; `Enter` opens it there
+`M` `↓` `+` | go through the changes and stage them
+**Names to a command:** write {tar czf old.tgz } in a shell, `C-S` `f`, mark files, `i`, `Enter`.
+</script>
+<script type="text/plain" class="shell" title="Starting" data-keys="25mm">
+{dcos} | start, or come back to the session
+{dcos ~/projects} | in that folder
+{dcos @work} | open a layout; {dcos @} lists them
+{dcos --new} | another one; it cannot be detached
+{dcos --list} | which programs there are
+{dcos --config} | the settings with explanations
+{dcos --check} | the start-up check
+{-t nord} | a theme; {-t list} shows them
+{--prefix ctrl-a} | another key in place of {Ctrl+Space}
+{--colors 256} | or {0}, {16}, {24bit}
+{--ascii} | no line characters
+{-h} {-V} | help, version
+</script>
+</div>
+<div class="column">
+<script type="text/plain" class="shell" title="Orders from scripts: {dcos --do} …" data-keys="25mm">
+{say TEXT} | a message on a card
+{warn TEXT} | the same in red; stays until a key
+{open FILE[:LINE]} | the file in its program, or a folder
+{run COMMAND} | a program or a command, new tab
+{split [COMMAND]} | the same on this tab, below
+{beside [COMMAND]} | the same at the right side
+{show TAB} | go to a tab, or to the {files}
+{send TAB TEXT} | write the text and `Enter` there
+{keys TAB KEY…} | press keys: {a enter esc up f5 ctrl-c alt-x}
+{read TAB [LINES]} | what is on its screen; or {all}
+{wait TAB} | until its command is ready; its exit code
+{name TAB NAME} | name a tab or a program
+{group TAB [NAME]} | into a group, or out of it
+{close TAB} | close it without asking
+{action NAME} | an action of your own
+{list} | number, name, state, folder, `*` chosen
+{chosen} | the marked files, one on a line
+TAB is a number, a name, or {.} for the chosen one. {2.1} is the first program of tab 2. Exit code: 0 done, 1 not possible, 2 not understood.
+</script>
+<script type="text/plain" class="shell" title="Example: orders">
+A card when the build is ready:
+> make && dcos --do say "The build is ready" \
+>      || dcos --do warn "The build failed"
+An editor at a line, a log beside it:
+> dcos --do open src/main.c:120
+> dcos --do beside "tail -f server.log"
+A server, and tests when it answers:
+> dcos --do beside && dcos --do name . server
+> dcos --do send server "npm start"
+> until dcos --do read server | grep -q Ready
+> do sleep 1; done
+> npm test; dcos --do keys server ctrl-c
+Something for the files that are marked:
+> dcos --do chosen | while read -r f
+> do wc -l "$f"; done
+</script>
+<script type="text/plain" class="text" title="Example: copy from a shell" data-keys="23mm">
+`C-S` `y` | all that the last command wrote
+`C-S` `[` `[` `y` | what the one before it wrote
+`C-S` `/` {error} | and `Enter`: the last place; `n` the one before
+`C-S` `c` `V` `↑` `y` | two whole lines
+`C-S` `P` | paste it to another program
+</script>
+<script type="text/plain" class="file" title="Your own actions: {~/.config/dcos/actions}">
+> [Shrink the pictures]
+> key = P
+> command = mogrify -resize 50% "$@"
+> tab = no
+>
+> [Commit what is staged]
+> command = git commit
+{"$@"} is the marked files. {key} works in the files, and `:` finds it by its name. {tab = no}: in the background, a card tells when it is ready.
+</script>
+<script type="text/plain" class="file" title="Your own programs: {~/.config/dcos/apps}">
+> [vim]
+> command = vim -p
+> files = c h py text
+> about = Text editor
+</script>
+<script type="text/plain" class="text" title="Signs of commands in zsh: {~/.zshrc}">
+> precmd() { printf '\033]133;D;%s\033\\' $? }
+> preexec() { printf '\033]133;C\033\\' }
+bash tells them without anything.
+</script>
+</div>
+<div class="column">
+<script type="text/plain" class="go" title="Settings: `C-S` `,`" data-keys="28.5mm">
+{theme = shared} | that of all dc programs, or a name
+{prefix = ctrl-space} | or {ctrl-a}, or {f1} to {f12}
+{files = tab} | {window} over the program; {side} always at the left
+{split = 40} | width of the files, per cent (15-80)
+{hidden = no} | {yes}: hidden files from the start
+{follow = yes} | {no} keeps the program when you move in the files at the side
+{follow_shell = yes} | files go along with {cd} in a shell
+{git = yes} | {no} leaves git alone
+{borders = frame} | {line}, {bar}
+{dim = yes} | the sides without the keys are dimmer
+{icons = no} | {yes} needs a Nerd Font
+{tabs = round} | with icons: {slant}, {arrow}, {plain}
+{shine = yes} | the gleam on the names of dc programs
+{history = 3000} | lines kept of a program (100-50000)
+{marks = yes} | how the commands of a shell ended
+{quiet = 10} | seconds of silence before it is told, 0 never
+{notices = 8} | seconds that a card is seen, 0 none
+{saver = 0} | minutes before dcsaver, 0 never
+{load = yes} | the load on the last line
+{song = yes} | the song on the last line
+The file is in use as soon as you save it. It is {~/.config/dcos/config}, and every line is optional.
+</script>
+<script type="text/plain" class="tab" title="Settings of the panel" data-keys="28.5mm">
+{panel = side} | {low}, {none}
+{panel_columns = same} | with programs side by side: {side}, {low}, {none}
+{panel_width = 26} | columns (20-60)
+{zoom_panel = yes} | {no}: `z` hides the panel too
+{panel_folded = none} | parts that are one line, such as {war rss}
+{docker_top = 3} | busiest containers (0-9)
+{docker_news = yes} | a card when one gets into trouble
+{folio_top = 5} | coins (1-9)
+{rss_top = 3} | articles (1-9)
+{visualizer = yes} | the bars of the song
+What there is, and in which order (all on one line):
+> panel_parts = cpu memory disk network battery
+>   programs docker task folio war rss song
+</script>
+<script type="text/plain" class="shell" title="Files that dcos keeps" data-keys="35.5mm">
+{~/.config/dcos/layouts/} | layouts, as text
+{~/.config/dcos/bookmarks} | one folder on a line
+{~/.config/dcos/run} | files that are run without asking
+{~/.config/dc/config} | theme of all dc programs
+{~/.local/state/dcos/} | the folders used last
+</script>
+<script type="text/plain" class="mouse" title="Good to know">
+**Lost?** `Ctrl+Space` `?` is the help, and `Esc` goes back.
+**Detach or quit?** `d` leaves everything running, also when the window is closed. `q` ends the programs.
+**New version?** The session goes on with the old one: save a layout, quit, start again.
+**Too small?** At the side the panel needs 90 columns. In a smaller window it is left out.
+**Trash:** `d` never deletes for good, and dcos does not empty the trash.
+**At most** nine tabs, four programs on a tab, eight groups.
+</script>
+</div>
+</div>
+</article>
+</main>
+<script src="cheatsheet.js"></script>
+</html>
