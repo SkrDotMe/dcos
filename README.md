@@ -375,9 +375,9 @@ whose names do not begin with `dc`. The same letters work in *Open with* (`o` in
 
 ### The panel
 
-`Ctrl+Space` `i` moves it from the side to two lines below the programs, takes it away and
-brings it back. A program in the whole window (`z`) has the two lines too, unless
-`zoom_panel = no`. Programs side by side need the width, so the panel is on two lines
+`Ctrl+Space` `i` moves it from the side to below the programs, takes it away and
+brings it back. A program in the whole window (`z`) has it there too, unless
+`zoom_panel = no`. Programs side by side need the width, so the panel is below them
 on the tabs that have them. `Ctrl+Space` `i` on such a tab takes it away, moves it to the side and brings
 it back low, and the choice is remembered for these tabs only. At the side it needs a window of 102 columns
 there.
@@ -451,7 +451,7 @@ many tabs, the date is the first to give room.
 
 `panel_parts` tells what there is and in which order. The programs are at the bottom of
 the panel when they are the last ones, as they are by default. When the window is low, the parts
-get closer to each other and the graphs become smaller. At the side the panel needs a
+get closer to each other and have no lines between them. At the side the panel needs a
 window of 90 columns, and below the programs 60 columns and 16 lines. Without it the load
 and the song are on the last line, as told below.
 
@@ -527,7 +527,7 @@ The tab has the name of the program that has the keys, and tells how many others
 one beside the name of a program closes only that. In a window that is too small, only the one that
 has the keys is shown.
 
-What is around the programs is chosen with `Ctrl+Space` `B`, with `:` *Borders of the programs*, or in the
+What is around the programs, and between the parts of the panel, is chosen with `Ctrl+Space` `B`, with `:` *Borders of the programs*, or in the
 settings:
 
 | `borders =` | |

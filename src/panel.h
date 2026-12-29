@@ -1,5 +1,5 @@
 /* panel.h - how the machine is doing, the containers of Docker, the task that a clock runs
- * for, what dcamp plays and which programs there are: at the right side of the window, or on two lines below the programs */
+ * for, what dcamp plays and which programs there are: at the right side of the window, or low, below the programs */
 #ifndef DCOS_PANEL_H
 #define DCOS_PANEL_H
 
@@ -11,6 +11,9 @@ typedef enum { PART_CPU, PART_MEMORY, PART_DISK, PART_NETWORK, PART_BATTERY, PAR
 /* Names between spaces, "" for all. False, and nothing changes, if one is not known. */
 bool panel_choose(const char *names);
 bool panel_has(Part p);
+
+/* How its parts, and the programs of a divided tab, are kept apart. */
+typedef enum { AS_FRAMES, AS_LINES, AS_BARS, BORDERS } Borders;
 
 typedef struct {
     Load load;
@@ -27,11 +30,13 @@ typedef struct {
     void (*program)(int i, int x, int y, int w);
 } Programs;
 
-enum { LOW_ROWS = 2 };
-
-void panel_side(int x, int y, int w, int h, const Facts *f, const Programs *p);
-/* line: there is one above it, on the line before y. */
-void panel_low(int y, int w, const Facts *f, bool line);
+/* The names of the parts are on the lines or the bars between them. A frame begins on the column
+ * before x, where there is a line already if there are lines. joined: another line comes to
+ * the top of that one. */
+void panel_side(int x, int y, int w, int h, const Facts *f, const Programs *p, Borders how, bool joined);
+/* A line with the names, one with the rest, and the end of a frame. */
+static inline int low_rows(Borders how) { return how == AS_FRAMES ? 3 : 2; }
+void panel_low(int y, int w, const Facts *f, Borders how);
 
 /* The volume of the output, when there is a song, on another line, before the column right. Returns the
  * columns it took. */

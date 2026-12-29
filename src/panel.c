@@ -116,6 +116,7 @@ Spot panel_at(int x, int y, int *ref)
 /* ---- pictures ---------------------------------------------------------- */
 
 static bool plain; /* ASCII alone */
+static Borders look;
 
 static int hot(int v, int usual) { return v >= 95 ? DK_BAD : v >= 80 ? DK_WARN : usual; }
 
@@ -186,6 +187,47 @@ static void at_right(int x, int y, int w, Style s, const char *t)
     scr_text(x + w - n, y, n, s, t);
 }
 
+/* ---- the lines between the parts ---------------------------------------- */
+
+/* A title is so far from the end of its line. */
+static int title_in(void) { return look == AS_BARS ? 1 : 2; }
+static int title_back(void) { return look == AS_BARS ? DK_PANEL : DK_BG; }
+
+/* The line, or the bar, that a part begins with. It goes from edge to edge. */
+static void rule(int x, int y, int w)
+{
+    if (look == AS_BARS) {
+        scr_fill(x, y, w, 1, scr_style(DK_DIM, DK_PANEL, 0));
+        return;
+    }
+    scr_hline(x, y, w, scr_style(DK_LINE, DK_BG, 0));
+    scr_meet(x - 1, y, MEET_RIGHT);
+    scr_meet(x + w, y, MEET_LEFT);
+}
+
+/* What is told on it: a name at the left end, and something at the right end. */
+static void title(int x, int y, int w, const char *icon, int hue, const char *name, int role, const char *right, int right_role)
+{
+    int bg = title_back(), rn = scr_width(right), n = scr_width(name);
+    x += title_in();
+    w -= 2 * title_in();
+    int room = w - (rn ? rn + (look == AS_BARS ? 1 : 3) : 0), in = icon && room >= n + 2 ? 2 : 0;
+    if (n > room && (n <= 4 || room < 3))
+        n = 0; /* a part of a short name tells nothing */
+    n = imin(n, room - in);
+    if (n > 0) {
+        scr_fill(x - 1, y, in + n + 2, 1, scr_style(DK_TEXT, bg, 0));
+        if (in)
+            scr_text(x, y, 1, scr_style(hue, bg, 0), icon);
+        scr_text(x + in, y, n, scr_style(role, bg, VA_BOLD), name);
+    }
+    if (rn) {
+        rn = imin(rn, w);
+        scr_fill(x + w - rn - 1, y, rn + 2, 1, scr_style(DK_TEXT, bg, 0));
+        scr_text(x + w - rn, y, rn, scr_style(right_role, bg, look == AS_BARS || right_role != DK_DIM ? VA_BOLD : 0), right);
+    }
+}
+
 /* ---- the machine ------------------------------------------------------- */
 
 typedef struct { const char *name, *icon; int value, hue, role; char text[16]; } Meter;
@@ -225,15 +267,13 @@ static int label(int x, int y, int w, const char *icon, int hue, const char *nam
     return in + scr_text(x + in, y, w - in, scr_style(DK_DIM, DK_BG, VA_BOLD), name);
 }
 
-/* "down 1.2M  up 80K" with arrows, at the right end. Returns the columns. */
-static int net_text(int x, int y, int w, const Net *n)
+/* "down 1.2M  up 80K" with arrows. */
+static void net_text(char out[48], const Net *n, bool narrow)
 {
-    char down[16], up[16], t[48];
+    char down[16], up[16];
     rate(down, n->down);
     rate(up, n->up);
-    snprintf(t, sizeof t, plain ? "in %s out %s" : "\u2193 %s  \u2191 %s", down, up);
-    at_right(x, y, w, scr_style(DK_TEXT, DK_BG, 0), t);
-    return scr_width(t);
+    snprintf(out, 48, plain ? "in %s out %s" : narrow ? "\u2193%s \u2191%s" : "\u2193 %s  \u2191 %s", down, up);
 }
 
 /* ---- the containers ---------------------------------------------------- */
@@ -268,25 +308,22 @@ static void trouble(int x, int y, int w, const Container *c)
 }
 
 /* How many of all of them run. */
-static void docker_title(int x, int y, int w)
+static int docker_count(char out[32])
 {
     const Containers *c = docker_get();
-    char t[32];
-    int n = label(x, y, w, I_DOCKER, DK_S3, "DOCKER");
-    snprintf(t, sizeof t, "%d/%d", c->running, c->n);
-    at_right(x + n, y, w - n, scr_style(c->bad ? trouble_role(c->of) : DK_TEXT, DK_BG, VA_BOLD), t);
+    snprintf(out, 32, "%d/%d", c->running, c->n);
+    return c->bad ? trouble_role(c->of) : DK_TEXT;
 }
 
-static void side_docker(int x, int y, int w, int rows)
+/* Those in trouble and the busiest ones. */
+static void side_docker(int x, int y, int w)
 {
     const Containers *c = docker_get();
     const Container *busy[BUSIEST];
     char t[32];
-    int all = y;
-    docker_title(x, y++, w);
-    for (int i = 0; rows > 1 && i < imin(c->bad, WORST); i++)
+    for (int i = 0; i < imin(c->bad, WORST); i++)
         trouble(x, y++, w, &c->of[i]);
-    if (rows > 1 && c->bad > WORST) {
+    if (c->bad > WORST) {
         snprintf(t, sizeof t, "+%d more", c->bad - WORST);
         scr_text(x + 2, y++, w - 2, scr_style(DK_DIM, DK_BG, 0), t);
     }
@@ -300,29 +337,25 @@ static void side_docker(int x, int y, int w, int rows)
         scr_text(x + 2, y, w - 3 - scr_width(t), scr_style(DK_DIM, DK_BG, 0), busy[i]->name);
         at_right(x, y, w, scr_style(cpu >= 800 ? DK_WARN : cpu ? DK_TEXT : DK_DIM, DK_BG, 0), t);
     }
-    spot(ON_DOCKER, 0, x, all, w, rows); /* after those on its lines: the first one counts */
 }
 
 /* ---- the task ---------------------------------------------------------- */
 
-/* Its key and how long the clock has run, and on another line its title. */
-static void draw_task(int x, int y, int w, int rows)
+/* How long its clock has run. */
+static int task_time(char out[32])
 {
     const Task *k = task_get();
-    int hue = k->unsure ? DK_WARN : DK_GOOD;
-    char t[32];
-    snprintf(t, sizeof t, "%d:%02d%s", k->minutes / 60, k->minutes % 60, k->unsure ? "?" : "");
-    int in = 2, room = w - scr_width(t) - 1;
-    scr_text(x, y, 1, scr_style(hue, DK_BG, VA_BOLD), plain ? "*" : icon_or(I_TASK, "\u25cf"));
-    scr_text(x + in, y, room - in, scr_style(DK_S1 + k->color - 1, DK_BG, VA_BOLD), k->key);
-    at_right(x, y, w, scr_style(hue, DK_BG, VA_BOLD), t);
-    if (rows > 1) {
-        bool cut = scr_width(k->title) > w;
-        int n = scr_text(x, y + 1, cut ? w - 1 : w, scr_style(DK_TEXT, DK_BG, 0), k->title);
-        if (cut)
-            scr_text(x + n, y + 1, 1, scr_style(DK_DIM, DK_BG, 0), plain ? "~" : "\u2026");
-    }
-    spot(ON_TASK, 0, x, y, w, rows);
+    snprintf(out, 32, "%d:%02d%s", k->minutes / 60, k->minutes % 60, k->unsure ? "?" : "");
+    return k->unsure ? DK_WARN : DK_GOOD;
+}
+
+static void task_title(int x, int y, int w)
+{
+    const char *t = task_get()->title;
+    bool cut = scr_width(t) > w;
+    int n = scr_text(x, y, cut ? w - 1 : w, scr_style(DK_TEXT, DK_BG, 0), t);
+    if (cut)
+        scr_text(x + n, y, 1, scr_style(DK_DIM, DK_BG, 0), plain ? "~" : "\u2026");
 }
 
 /* ---- the song ---------------------------------------------------------- */
@@ -436,38 +469,91 @@ int panel_volume(int right, int y)
     return n + 2;
 }
 
-/* ---- at the side ------------------------------------------------------- */
+/* ---- the first line of a part ------------------------------------------- */
 
-/* From the roomy one to the one that needs the fewest lines. */
-enum { ROOMY, CLOSE, TIGHT };
+static bool grouped(Part p) { return p == PART_DOCKER || p == PART_TASK || p == PART_SONG || p == PART_PROGRAMS; }
+static Spot spot_of(Part p) { return p == PART_DOCKER ? ON_DOCKER : p == PART_TASK ? ON_TASK : p == PART_SONG ? ON_SONG : p == PART_PROGRAMS ? ON_NOTHING : ON_LOAD; }
 
-static int rows_of(Part p, const Facts *f, int level, int programs)
+static bool here(Part p, const Facts *f, int programs)
 {
-    const Song *s = song_get();
     Meter m;
     switch (p) {
-    case PART_NETWORK: return f->net.down < 0 && npast > 2 ? 0 : level == ROOMY ? 2 : 1;
-    case PART_SONG: return !s->on ? 0 : (s->duration > 0) + (level == ROOMY ? 3 + (s->artist[0] != 0) + (level_room && song_levels(&(int){0})) : 2);
-    case PART_PROGRAMS: return programs ? programs + 1 : 0;
-    case PART_DOCKER: return !docker_get()->n ? 0 : level == TIGHT ? 1 : 1 + imin(docker_get()->bad, WORST + 1) + (level == ROOMY) * busy_rows;
-    case PART_TASK: return !task_get()->on ? 0 : level == TIGHT || !task_get()->title[0] ? 1 : 2;
-    default: return !meter(p, f, &m) ? 0 : level == TIGHT ? 1 : 2;
+    case PART_NETWORK: return f->net.down >= 0 || npast <= 2;
+    case PART_SONG: return song_get()->on;
+    case PART_PROGRAMS: return programs > 0;
+    case PART_DOCKER: return docker_get()->n > 0;
+    case PART_TASK: return task_get()->on;
+    default: return meter(p, f, &m);
     }
 }
 
-static bool grouped(Part p) { return p == PART_DOCKER || p == PART_TASK || p == PART_SONG || p == PART_PROGRAMS; }
+/* The name and the most important number, on the line x..x+w, or without a line for one that
+ * needs the room. */
+static void head(Part p, int x, int y, int w, bool line)
+{
+    const Song *s = song_get();
+    const char *icon = NULL, *name = "SYSTEM";
+    char t[48] = "";
+    int hue = DK_ACCENT, role = DK_DIM, right = DK_DIM;
+    if (p == PART_DOCKER) {
+        icon = I_DOCKER, hue = DK_S3, name = "DOCKER";
+        right = docker_count(t);
+    } else if (p == PART_TASK) {
+        icon = plain ? "*" : icon_or(I_TASK, "\u25cf"), name = task_get()->key;
+        role = DK_S1 + task_get()->color - 1;
+        hue = right = task_time(t);
+    } else if (p == PART_SONG) {
+        icon = I_SONG, hue = DK_ACCENT2, name = s->playing ? "PLAYING" : "PAUSED";
+        if (s->index && s->queue > 1)
+            snprintf(t, sizeof t, "%d/%d", s->index, s->queue);
+    } else if (p == PART_PROGRAMS) {
+        icon = I_LAYOUT, name = "PROGRAMS";
+    } else {
+        icon = I_LOAD;
+    }
+    if (p != PART_TASK && !icons_on())
+        icon = NULL;
+    spot(spot_of(p), 0, x, y, w, 1);
+    if (line) {
+        title(x, y, w, icon, hue, name, role, t, right);
+        return;
+    }
+    int in = icon ? 2 : 0, room = w - 2 - scr_width(t) - 1;
+    if (icon)
+        scr_text(x + 1, y, 1, scr_style(hue, DK_BG, 0), icon);
+    scr_text(x + 1 + in, y, room - in, scr_style(role, DK_BG, VA_BOLD), name);
+    at_right(x + 1, y, w - 2, scr_style(right, DK_BG, VA_BOLD), t);
+}
 
-/* Is there a line between two parts? */
-static bool apart(Part a, Part b, int level) { return level != TIGHT && (grouped(a) || grouped(b)); }
+/* ---- at the side ------------------------------------------------------- */
+
+/* From the roomy one to the one that needs the fewest lines, which has no lines between its parts. */
+enum { ROOMY, CLOSE, TIGHT };
+
+/* Below the line that it begins with, if there is one. */
+static int rows_of(Part p, int level, int programs)
+{
+    const Song *s = song_get();
+    bool first = level == TIGHT; /* its name needs a line */
+    switch (p) {
+    case PART_SONG: return 2 + (s->duration > 0) + (level == ROOMY) * ((s->artist[0] != 0) + (level_room && song_levels(&(int){0})));
+    case PART_PROGRAMS: return programs + first;
+    case PART_DOCKER: return first ? 1 : imin(docker_get()->bad, WORST + 1) + (level == ROOMY) * busy_rows;
+    case PART_TASK: return first || task_get()->title[0];
+    default: return 1;
+    }
+}
+
+/* Does the part begin with a line? last: the one above it, or -1. */
+static bool lined(int last, Part p, int level) { return level != TIGHT && (last < 0 || grouped((Part)last) || grouped(p)); }
 
 static int rows_all(const Facts *f, int level, int programs)
 {
     int n = 0, last = -1;
     for (int i = 0; i < nparts; i++) {
-        int r = rows_of(parts[i], f, level, programs);
-        if (!r)
+        if (!here(parts[i], f, programs))
             continue;
-        n += r + (last >= 0 && apart((Part)last, parts[i], level));
+        n += rows_of(parts[i], level, programs) + lined(last, parts[i], level);
         last = (int)parts[i];
     }
     return n;
@@ -476,21 +562,11 @@ static int rows_all(const Facts *f, int level, int programs)
 static void side_song(int x, int y, int w, int level)
 {
     const Song *s = song_get();
-    int n;
-    if (level == ROOMY) {
-        char place[32] = "";
-        label(x, y, w, I_SONG, DK_ACCENT2, s->playing ? "PLAYING" : "PAUSED");
-        if (s->index && s->queue > 1)
-            snprintf(place, sizeof place, "%d/%d", s->index, s->queue);
-        at_right(x + 11, y, w - 11, scr_style(DK_DIM, DK_BG, 0), place);
-        spot(ON_SONG, 0, x, y, w, 2 + (s->artist[0] != 0));
-        y++;
-    } else {
-        spot(ON_SONG, 0, x, y, w, 1);
-    }
-    int in = level == ROOMY ? 0 : scr_text(x, y, 2, scr_style(DK_ACCENT2, DK_BG, 0), plain ? "" : icon_or(I_SONG " ", "\u266a "));
+    int n, in = level != TIGHT ? 0 : scr_text(x, y, 2, scr_style(DK_ACCENT2, DK_BG, 0), plain ? "" : icon_or(I_SONG " ", "\u266a "));
+    bool artist = level == ROOMY && s->artist[0];
+    spot(ON_SONG, 0, x, y, w, 1 + artist);
     slide(x + in, y++, w - in, scr_style(s->playing ? DK_BRIGHT : DK_TEXT, DK_BG, VA_BOLD), s->title);
-    if (level == ROOMY && s->artist[0])
+    if (artist)
         slide(x, y++, w, scr_style(DK_DIM, DK_BG, 0), s->artist);
     y += song_bar(x, y, w);
     controls(x, y, w);
@@ -498,80 +574,105 @@ static void side_song(int x, int y, int w, int level)
         draw_levels(x, y + 1, w);
 }
 
-
-void panel_side(int x, int y, int w, int h, const Facts *f, const Programs *p)
+/* A graph and the rates after it, or the rates alone if there is no room. */
+static void net_line(int x, int y, int w, const Net *n)
 {
-    int level = ROOMY, last = -1, end = y + h;
+    char t[48];
+    net_text(t, n, true);
+    int room = w - imax(scr_width(t), 10) - 1; /* it does not move with each number */
+    at_right(x, y, w, scr_style(DK_TEXT, DK_BG, 0), t);
+    if (room >= 3)
+        graph(x, y, room, 1, true, most_net(room), DK_S5);
+}
+
+/* A name, a picture and a number on a line. */
+static void side_meter(Part p, int x, int y, int w, const Facts *f)
+{
+    int in = icons_on() ? 7 : 5, bw = w - in - 5;
+    if (p == PART_NETWORK) {
+        label(x, y, w, I_NETWORK, DK_S5, "NET");
+        net_line(x + in, y, w - in, &f->net);
+        return;
+    }
+    Meter m;
+    if (!meter(p, f, &m))
+        return;
+    label(x, y, w, m.icon, m.hue, m.name);
+    at_right(x + 5, y, w - 5, scr_style(m.role, DK_BG, VA_BOLD), m.text);
+    if (p == PART_CPU)
+        graph(x + in, y, bw, 1, false, 1, m.hue);
+    else
+        bar(x + in, y, bw, m.value / 100.0, m.hue);
+}
+
+void panel_side(int x, int y, int w, int h, const Facts *f, const Programs *p, Borders how, bool joined)
+{
+    int level = ROOMY, last = -1, top = y;
     start();
     plain = scr_ascii_only();
+    look = how;
     scr_fill(x, y, w, h, scr_style(DK_TEXT, DK_BG, 0));
-    x++;
-    w -= 2;
+    if (look == AS_FRAMES) {
+        scr_frame(x - 1, y, w + 1, h, scr_style(DK_LINE, DK_BG, 0));
+        w--;
+        h--;
+    }
+    int end = y + h, cw = w - 2; /* the text has a column of air at both sides */
     while (level < TIGHT && rows_all(f, level, p->programs) > h)
         level++;
+    if (level == TIGHT)
+        y += look == AS_FRAMES;
     /* The other parts do not get smaller for the visualizer, nor for the busiest containers. */
     if (visualizer && song_get()->on && panel_has(PART_SONG) && level == ROOMY && rows_all(f, level, p->programs) < h)
-        level_room = w;
+        level_room = cw;
     if (panel_has(PART_DOCKER) && level == ROOMY)
         busy_rows = iclamp(h - rows_all(f, level, p->programs), 0, docker_busiest((const Container *[BUSIEST]){0}, busiest));
-    y += level == ROOMY && rows_all(f, level, p->programs) < h;
     for (int i = 0; i < nparts; i++) {
         Part part = parts[i];
-        int r = rows_of(part, f, level, p->programs);
-        if (!r)
+        if (!here(part, f, p->programs))
             continue;
-        bool line = last >= 0 && apart((Part)last, part, level);
-        y += line;
+        int r = rows_of(part, level, p->programs);
+        bool line = lined(last, part, level);
         if (part == PART_PROGRAMS)
-            r = imin(r, end - y);
-        if (y + r > end || r <= 0)
+            r = imin(r, end - y - line);
+        if (y + line + r > end || r < 0 || (part == PART_PROGRAMS && r < 1))
             continue; /* a smaller one may have room */
         last = (int)part;
-        if (line)
-            scr_hline(x + 3, y - 1, w - 6, scr_style(DK_LINE, DK_BG, 0)); /* shorter than a bar */
         if (part == PART_PROGRAMS && i == nparts - 1)
-            y = end - r; /* the last ones are at the bottom */
-        Meter m;
-        if (part == PART_SONG) {
-            side_song(x, y, w, level);
-        } else if (part == PART_DOCKER) {
-            side_docker(x, y, w, r);
-        } else if (part == PART_TASK) {
-            draw_task(x, y, w, r);
-        } else if (part == PART_PROGRAMS) {
-            label(x, y, w, I_LAYOUT, DK_ACCENT, "PROGRAMS");
-            for (int k = 0; k < r - 1; k++) {
-                p->program(k, x - 1, y + 1 + k, w + 2);
-                spot(ON_PROGRAM, k, x - 1, y + 1 + k, w + 2, 1);
-            }
-        } else if (part == PART_NETWORK) {
-            label(x, y, w, I_NETWORK, DK_S5, "NET");
-            net_text(x + 5, y, w - 5, &f->net);
-            if (r > 1)
-                graph(x, y + 1, w, 1, true, most_net(w), DK_S5);
-        } else if (meter(part, f, &m)) {
-            int n = label(x, y, w, m.icon, m.hue, m.name);
-            at_right(x + n, y, w - n, scr_style(m.role, DK_BG, VA_BOLD), m.text);
-            int in = icons_on() ? 7 : 5, bw = w - in - 5; /* on the same line */
-            if (part == PART_CPU)
-                graph(r > 1 ? x : x + in, y + r - 1, r > 1 ? w : bw, 1, false, 1, m.hue);
-            else
-                bar(r > 1 ? x : x + in, y + r - 1, r > 1 ? w : bw, m.value / 100.0, m.hue);
+            y = end - r - line; /* the last ones are at the bottom */
+        if (line) {
+            if (look != AS_FRAMES || y > top)
+                rule(x, y, w);
+            if (look == AS_LINES && y == top)
+                scr_text(x - 1, y, 1, scr_style(DK_LINE, DK_BG, 0), plain ? "+" : joined ? "\u252c" : "\u256d");
+            head(part, x, y++, w, true);
         }
-        if (!grouped(part))
-            spot(ON_LOAD, 0, x, y, w, r);
+        bool first = level == TIGHT;
+        if (part == PART_SONG) {
+            side_song(x + 1, y, cw, level);
+        } else if (part == PART_DOCKER || part == PART_TASK) {
+            if (first)
+                head(part, x, y, w, false);
+            else if (part == PART_DOCKER)
+                side_docker(x + 1, y, cw);
+            else if (r)
+                task_title(x + 1, y, cw);
+        } else if (part == PART_PROGRAMS) {
+            if (first)
+                head(part, x, y, w, false);
+            for (int k = 0; k < r - first; k++) {
+                p->program(k, x, y + first + k, w);
+                spot(ON_PROGRAM, k, x, y + first + k, w, 1);
+            }
+        } else {
+            side_meter(part, x + 1, y, cw, f);
+        }
+        spot(spot_of(part), 0, x, y, w, r); /* after those on its lines: the first one counts */
         y += r;
     }
 }
 
-/* ---- on two lines ------------------------------------------------------ */
-
-static bool low_has(Part p, const Facts *f)
-{
-    Meter m;
-    return p == PART_NETWORK ? f->net.down >= 0 || npast <= 2 : p == PART_DOCKER ? docker_get()->n > 0
-           : p == PART_TASK ? task_get()->on : meter(p, f, &m);
-}
+/* ---- low --------------------------------------------------------------- */
 
 /* In the place of another one, if it is not there. Says whether it is now in that place. */
 static bool make_room(Part *show, int n, int at, Part p)
@@ -584,27 +685,98 @@ static bool make_room(Part *show, int n, int at, Part p)
     return true;
 }
 
-static void low_column(int x, int y, bool line)
+/* A part between two columns: its name on the line y, and the rest below that. */
+static void low_part(Part p, int x, int y, int w, const Facts *f)
 {
-    scr_vline(x, y, 2, scr_style(DK_LINE, DK_BG, 0));
-    if (line)
-        scr_meet(x, y - 1, MEET_DOWN);
+    int in = x + 1, cw = w - 2;
+    Meter m;
+    char t[48];
+    if (p == PART_DOCKER) {
+        const Containers *c = docker_get();
+        head(p, x, y, w, true);
+        if (c->bad)
+            trouble(in, y + 1, cw, c->of);
+        else
+            scr_text(in, y + 1, cw, scr_style(DK_DIM, DK_BG, 0), c->running == c->n ? "all are running" : "all is well");
+    } else if (p == PART_TASK) {
+        int hue = task_time(t), n = scr_width(t);
+        bool fits = scr_width(task_get()->key) + n + 3 <= w - 2 * title_in();
+        if (fits) {
+            head(p, x, y, w, true);
+        } else { /* the key is not cut for the time */
+            title(x, y, w, NULL, 0, task_get()->key, DK_S1 + task_get()->color - 1, "", 0);
+            at_right(in, y + 1, cw, scr_style(hue, DK_BG, VA_BOLD), t);
+        }
+        task_title(in, y + 1, fits ? cw : cw - n - 1);
+    } else if (p == PART_NETWORK) {
+        net_text(t, &f->net, false);
+        bool fits = scr_width(t) + (look == AS_BARS ? 4 : 6) <= w - 2 * title_in();
+        title(x, y, w, icons_on() ? I_NETWORK : NULL, DK_S5, "NET", DK_DIM, fits ? t : "", DK_TEXT);
+        if (fits)
+            graph(in, y + 1, cw, 1, true, most_net(cw), DK_S5);
+        else
+            net_line(in, y + 1, cw, &f->net);
+    } else if (meter(p, f, &m)) {
+        title(x, y, w, icons_on() ? m.icon : NULL, m.hue, m.name, DK_DIM, m.text, m.role);
+        if (p == PART_CPU)
+            graph(in, y + 1, cw, 1, false, 1, m.hue);
+        else
+            bar(in, y + 1, cw, m.value / 100.0, m.hue);
+    }
+    spot(spot_of(p), 0, x, y, w, 2);
 }
 
-void panel_low(int y, int w, const Facts *f, bool line)
+static void low_song(int x, int y, int w)
 {
     const Song *s = song_get();
-    bool song = s->on && panel_has(PART_SONG);
-    int room = song ? w - iclamp(w * 38 / 100, 30, 64) : w, n = 0;
+    int bg = title_back(), at = x + title_in(), tw = w - 2 * title_in(), used = scr_width(s->title), in = plain ? 0 : 2;
+    int artist = s->artist[0] && tw - in - used > 5 ? scr_width(s->artist) + 2 : 0;
+    spot(ON_SONG, 0, x, y, w, 1);
+    scr_fill(at - 1, y, imin(in + used + artist, tw) + 2, 1, scr_style(DK_TEXT, bg, 0));
+    if (in)
+        scr_text(at, y, 2, scr_style(DK_ACCENT2, bg, 0), icon_or(I_SONG " ", "\u266a "));
+    slide(at + in, y, tw - in, scr_style(s->playing ? DK_BRIGHT : DK_TEXT, bg, VA_BOLD), s->title);
+    if (artist)
+        scr_text(at + in + used + 2, y, tw - in - used - 2, scr_style(DK_DIM, bg, 0), s->artist);
+    x++;
+    w -= 2;
+    y++;
+    char t[40];
+    times(t, w);
+    int k = scr_width(t);
+    buttons(x, y, 4);
+    at_right(x, y, w, scr_style(DK_DIM, DK_BG, 0), t);
+    /* Between the buttons and the time: the visualizer and the time line, if there is one. */
+    int left = x + BUTTONS + 2, mid = w - BUTTONS - k - 4, levels;
+    int vw = !visualizer ? 0 : !s->duration ? mid : mid >= 18 ? (mid - 2) / 2 : 0;
+    level_room = vw >= 8 ? vw : 0;
+    if (level_room && song_levels(&levels)) {
+        draw_levels(left, y, vw);
+        left += vw + 2;
+        mid -= vw + 2;
+    }
+    song_bar(left, y, mid);
+}
+
+void panel_low(int y, int w, const Facts *f, Borders how)
+{
+    bool song = song_get()->on && panel_has(PART_SONG);
+    int n = 0;
     Part show[PARTS];
-    Meter m;
     start();
     plain = scr_ascii_only();
-    scr_fill(0, y, w, LOW_ROWS, scr_style(DK_TEXT, DK_BG, 0));
-    if (line)
-        scr_hline(0, y - 1, w, scr_style(DK_LINE, DK_BG, 0));
-    for (int i = 0; i < nparts && room / (n + 1) >= 16; i++) /* the first ones are the most useful */
-        if (low_has(parts[i], f))
+    look = how;
+    /* The columns between the parts. The first and the last one are seen only in a frame. */
+    int from = look == AS_FRAMES ? 0 : -1, to = look == AS_FRAMES ? w - 1 : w;
+    int room = song ? to - iclamp(w * 38 / 100 + (look == AS_FRAMES), 30, 64) : to;
+    Style line = scr_style(DK_LINE, DK_BG, 0);
+    scr_fill(0, y, w, low_rows(look), scr_style(DK_TEXT, DK_BG, 0));
+    if (look == AS_FRAMES)
+        scr_frame(0, y, w, 3, line);
+    else if (look == AS_LINES)
+        scr_hline(0, y, w, line);
+    for (int i = 0; i < nparts && (room - from) / (n + 1) >= 16; i++) /* the first ones are the most useful */
+        if (!(parts[i] == PART_SONG || parts[i] == PART_PROGRAMS) && here(parts[i], f, 0))
             show[n++] = parts[i];
     /* But a clock that runs and trouble are more useful than the last of them. */
     int last = n - 1;
@@ -612,68 +784,20 @@ void panel_low(int y, int w, const Facts *f, bool line)
         last -= make_room(show, n, last, PART_TASK);
     if (docker_get()->bad && panel_has(PART_DOCKER))
         make_room(show, n, imax(last, 0), PART_DOCKER);
-    for (int i = 0; i < n; i++) {
-        int x = room * i / n + 1, cw = room * (i + 1) / n - x - 1;
-        if (i)
-            low_column(x - 1, y, line);
-        if (i)
-            x++, cw--;
-        if (show[i] == PART_DOCKER) {
-            const Containers *c = docker_get();
-            docker_title(x, y, cw);
-            spot(ON_DOCKER, 0, x, y, cw, 1);
-            if (c->bad)
-                trouble(x, y + 1, cw, c->of);
-            else
-                scr_text(x, y + 1, cw, scr_style(DK_DIM, DK_BG, 0), c->running == c->n ? "all are running" : "all is well");
-            spot(ON_DOCKER, 0, x, y + 1, cw, 1);
-            continue;
+    if (!n)
+        room = from;
+    for (int i = 0; i < n + song; i++) {
+        int a = i == n ? room : from + (room - from) * i / n, b = i == n ? to : from + (room - from) * (i + 1) / n;
+        if (look == AS_BARS) {
+            rule(a + 1, y, b - a - 1);
+        } else if (i) {
+            scr_vline(a, y + 1, 1, line);
+            scr_meet(a, y, MEET_DOWN);
+            scr_meet(a, y + 2, MEET_UP); /* in a frame */
         }
-        if (show[i] == PART_TASK) {
-            draw_task(x, y, cw, 2);
-            continue;
-        }
-        spot(ON_LOAD, 0, x, y, cw, 2);
-        if (show[i] == PART_NETWORK) {
-            if (net_text(x, y, cw, &f->net) + 4 + 2 * icons_on() <= cw)
-                label(x, y, cw, I_NETWORK, DK_S5, "NET");
-            graph(x, y + 1, cw, 1, true, most_net(cw), DK_S5);
-            continue;
-        }
-        meter(show[i], f, &m);
-        label(x, y, cw, m.icon, m.hue, m.name);
-        at_right(x + 5, y, cw - 5, scr_style(m.role, DK_BG, VA_BOLD), m.text);
-        if (show[i] == PART_CPU)
-            graph(x, y + 1, cw, 1, false, 1, m.hue);
+        if (i == n)
+            low_song(a + 1, y, b - a - 1);
         else
-            bar(x, y + 1, cw, m.value / 100.0, m.hue);
+            low_part(show[i], a + 1, y, b - a - 1, f);
     }
-    if (!song)
-        return;
-    int x = n ? room + 1 : 1, sw = w - x - 1, at = x;
-    if (n)
-        low_column(room - 1, y, line);
-    if (!plain)
-        at += scr_text(x, y, 2, scr_style(DK_ACCENT2, DK_BG, 0), icon_or(I_SONG " ", "\u266a "));
-    int tw = x + sw - at;
-    spot(ON_SONG, 0, at, y, tw, 1);
-    int used = scr_width(s->title);
-    slide(at, y, tw, scr_style(s->playing ? DK_BRIGHT : DK_TEXT, DK_BG, VA_BOLD), s->title);
-    if (s->artist[0] && tw - used > 5)
-        scr_text(at + used + 2, y, tw - used - 2, scr_style(DK_DIM, DK_BG, 0), s->artist);
-    char t[40];
-    times(t, sw);
-    int k = scr_width(t);
-    buttons(x, y + 1, 4);
-    at_right(x, y + 1, sw, scr_style(DK_DIM, DK_BG, 0), t);
-    /* Between the buttons and the time: the visualizer and the time line, if there is one. */
-    int left = x + BUTTONS + 2, mid = sw - BUTTONS - k - 4, levels;
-    int vw = !visualizer ? 0 : !s->duration ? mid : mid >= 18 ? (mid - 2) / 2 : 0;
-    level_room = vw >= 8 ? vw : 0;
-    if (level_room && song_levels(&levels)) {
-        draw_levels(left, y + 1, vw);
-        left += vw + 2;
-        mid -= vw + 2;
-    }
-    song_bar(left, y + 1, mid);
 }

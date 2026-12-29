@@ -44,7 +44,7 @@
 #include "term.h"
 #include "text.h"
 
-#define VERSION "0.35.0"
+#define VERSION "0.36.0"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -177,8 +177,7 @@ static char welcome[80];     /* empty when it has been seen */
 static uint64_t welcome_end; /* 0 until somebody sees it */
 
 /* The setting files. */
-/* What is around the programs of a tab that has many of them. */
-typedef enum { AS_FRAMES, AS_LINES, AS_BARS, BORDERS } Borders;
+/* What is around the programs of a tab that has many of them, and the parts of the panel. */
 static const char *const borders_name[] = {"frame", "line", "bar"};
 static Borders borders = AS_FRAMES;
 
@@ -226,20 +225,14 @@ static Span program_span(void)
 }
 /* Bars need colors: without them there are lines. */
 static Borders edges(void) { return borders == AS_BARS && !scr_fine() ? AS_LINES : borders; }
-/* Frames and bars end where the panel begins, so there is no line above it. */
-static bool low_line(void)
-{
-    const Tab *t = &tab_list[cur_tab];
-    return edges() == AS_LINES || !windowed || !npanes || zoom || tab_panes(t, NULL) < 2 || !tab_fits(t, program_span().w, H - 2 - LOW_ROWS);
-}
-static int rows(void) { return H - 2 - (low_panel() ? LOW_ROWS + low_line() : 0); }
+static int rows(void) { return H - 2 - (low_panel() ? low_rows(edges()) : 0); }
 static Pane *pane(void) { return npanes ? panes[cur] : NULL; }
 
 /* The window of the files, with its border if it has one. */
 static Area window_area(void)
 {
     if (!framed)
-        return (Area){0, 1, program_span().w, rows() - (low_panel() && !low_line())}; /* but the files need it */
+        return (Area){0, 1, program_span().w, rows()};
     int high = rows() + 1, w = W < 100 ? W : iclamp(W * 86 / 100, 98, 170), h = high < 24 ? high : high * 86 / 100;
     return (Area){(W - w) / 2, (high - h) / 2, w, h};
 }
@@ -3581,15 +3574,14 @@ static void draw_panel(void)
     panel_visualizer(visualizer);
     panel_busiest(docker_top);
     if (w) {
-        if (!both() || edges() == AS_LINES || files_alone()) /* frames and bars tell where they end */
+        bool many = both() && !files_alone();
+        if (edges() == AS_LINES || (edges() == AS_BARS && !many)) /* bars tell where they end */
             scr_vline(W - w - 1, 1, rows(), scr_style(DK_LINE, DK_BG, 0));
-        panel_side(W - w, 1, w, rows(), &f, &(Programs){npanes, draw_listed});
+        panel_side(W - w, 1, w, rows(), &f, &(Programs){npanes, draw_listed}, edges(), many);
     } else if (low_panel()) {
-        panel_low(H - 1 - LOW_ROWS, W, &f, low_line() || files_alone());
-        if (files_alone() && view_area().w) /* the line beside the files */
-            scr_meet(files_area().x + files_area().w, H - 2 - LOW_ROWS, MEET_UP);
-        if (both() && edges() == AS_BARS && !files_alone())
-            scr_panel(0, H - 1 - LOW_ROWS, W, LOW_ROWS);
+        panel_low(rows() + 1, W, &f, edges());
+        if (edges() == AS_LINES && files_alone() && view_area().w) /* the line beside the files */
+            scr_meet(files_area().x + files_area().w, rows() + 1, MEET_UP);
     }
 }
 

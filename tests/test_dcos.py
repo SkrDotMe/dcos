@@ -375,7 +375,7 @@ def click(t, x, y, button=0, up=True):
 def names_seen(t):
     """The names above the programs of a tab, with their places."""
     return sorted((y, m.start(1), m[1]) for y, r in enumerate(t.screen().split("\n")) if y
-                  for m in re.finditer("\u2500 (\\w+)(?: [^\\s\u2500\u00d7]+)?(?: \u00d7)? (?=\u2500)", r))
+                  for m in re.finditer("\u2500 ([a-z]\\w*)(?: [^\\s\u2500\u00d7]+)?(?: \u00d7)? (?=\u2500)", r))
 
 
 def test_two_programs(t):
@@ -527,8 +527,10 @@ def test_each_tab_has_its_own_parts(t):
     t.see("2 shell +1")
     a, b = names_seen(t)
     assert a[0] < b[0] and a[1] == b[1], t.screen()
-    rows = [r[r.index("PROGRAMS"):].split() if "PROGRAMS" in r else re.split("[\u2502\u256e\u256f]", r)[-1].split() for r in t.screen().split("\n")]
-    listed = rows[next(i for i, r in enumerate(rows) if r == ["PROGRAMS"]) + 1:-2]
+    x = at(t, "\u251c\u2500 PROGRAMS")[0]
+    rows = [r[x:].strip() for r in t.screen().split("\n")]
+    begin = next(i for i, r in enumerate(rows) if "PROGRAMS" in r)
+    listed = [r.strip("\u2502").split() for r in rows[begin + 1:rows.index("\u2570" + "\u2500" * 25 + "\u256f")]]
     assert [r[0] for r in listed if r] == ["1", "shell", "2", "shell"], listed
     t.keys("C-Space", "p")
     t.gone("PROGRAMS")
@@ -572,7 +574,7 @@ def test_turn_a_tab(t):
             t.see("PROGRAMS")                # the panel has room at the side again
             t.see("stays")
             t.type("echo wi''dth-$(tput cols)\n")   # and it knows its new size
-            t.see(f"width-{t.screen().split(chr(10))[b[0] + 1].rindex(chr(0x2502)) - 1}")
+            t.see(f"width-{t.screen().split(chr(10))[b[0] + 1].index(2 * chr(0x2502)) - 1}")
             t.keys("C-Space", "m")
             t.wait(lambda: len(names_seen(t)) == 2 and names_seen(t)[1][0] == 1, "not turned back")
     t.wait(lambda: [n[2] for n in names_seen(t)] == ["one", "two", "three"], "not three")
@@ -760,7 +762,7 @@ def test_line_between_two_programs(t):
     t.start(h=40)
     t.see("1 shell")
     t.keys("C-Space", "s")
-    t.wait(lambda: sum(bool(re.match("\u2500 shell work (\u00d7 )?\u2500{70,}[\u2524\u253c]", r)) for r in t.screen().split("\n")) == 2, "no lines")
+    t.wait(lambda: sum(bool(re.match("\u2500 shell work (\u00d7 )?\u2500{70,}[\u2524\u252c]", r)) for r in t.screen().split("\n")) == 2, "no lines")
 
 
 def test_side_by_side(t):
@@ -814,7 +816,7 @@ def test_panel_goes_low_with_two_side_by_side(t):
     at_side = lambda: "PROGRAMS" in t.screen()
     t.see("PROGRAMS")
     t.keys("C-Space", "v")
-    t.wait(lambda: not at_side() and any(re.match(" CPU .* MEM .* DISK ", r) for r in t.screen().split("\n")), "not low")
+    t.wait(lambda: not at_side() and any(re.match("\u256d\u2500 CPU .*\u252c\u2500 MEM .*\u252c\u2500 DISK .*\u256e$", r) for r in t.screen().split("\n")), "not low")
     t.keys("C-Space", "i")
     t.see("No panel")
     t.gone("DISK")
@@ -826,12 +828,12 @@ def test_panel_goes_low_with_two_side_by_side(t):
     t.see("The panel is at the side")
     t.see("PROGRAMS")
     row = t.screen().split("\n")[1]
-    assert row.count("\u256d") == 2 and row.rstrip()[92:] == "\u256e", row
+    assert row.count("\u256d") == 3 and row[92:94] == "\u256e\u256d", row
     assert "panel_columns = side" in t.config() and "\npanel = " not in t.config(), t.config()
     t.type("tput cols\n")
     t.wait(lambda: re.search("\u2502(4[45])\\s", t.screen()), "not the new width")
     t.type("\x1b[<0;94;20M\x1b[<32;34;20M\x1b[<0;34;20m")     # wider, but not over the programs
-    t.wait(lambda: border(t) == 80, "not 40 columns for each program")
+    t.wait(lambda: border(t) == 81, "not 40 columns for each program")
     t.tmux("resize-window", "-t", "t", "-x", "101", "-y", "40")   # no room: low until there is
     t.gone("PROGRAMS")
     t.see("DISK")
@@ -901,13 +903,14 @@ def test_borders(t):
     t.see("Frames around the programs")
     t.wait(lambda: corners() == [1, 1, 1, 1], "not frames")
     t.keys("C-Space", "i")               # a low panel is right below them
-    t.wait(lambda: t.screen().split("\n")[27].startswith(" CPU"), "no panel")
+    t.wait(lambda: t.screen().split("\n")[26].startswith("\u256d\u2500 CPU"), "no panel")
     rows = t.screen().split("\n")
-    assert rows[26].startswith("\u2570") and rows[27].startswith(" CPU"), t.screen()
-    t.keys("C-Space", "f")               # but the files have a line above it
+    assert rows[25].startswith("\u2570") and rows[28].startswith("\u2570") and rows[28].rstrip().endswith("\u256f"), t.screen()
+    t.keys("C-Space", "f")
     t.see("Enter open")
-    t.wait(lambda: t.screen().split("\n")[26].startswith("\u2500\u2500"), "no line")
-    assert t.screen().split("\n")[26].count("\u2534") + t.screen().split("\n")[26].count("\u253c") == 1, t.screen()
+    t.keys("C-Space", "B")               # with lines the one beside the files comes to that of the panel
+    t.wait(lambda: t.screen().split("\n")[27].startswith("\u2500 CPU"), "no line")
+    assert t.screen().split("\n")[27].count("\u2534") + t.screen().split("\n")[27].count("\u253c") == 1, t.screen()
     t.tmux("kill-server")
     settings(t, "borders = bar\npanel = none\n")   # they need colors
     t.start("--new --colors 16", w=100, h=30, boot=False)
@@ -926,7 +929,7 @@ def test_panel_columns_setting(t):
         t.see("1 shell +1")
         t.wait(lambda: len(names_seen(t)) == 2, "not two")
         s = t.screen()
-        low = any(r.startswith(" CPU ") for r in s.split("\n"))
+        low = any(r.startswith("\u256d\u2500 CPU ") for r in s.split("\n"))
         assert ("PROGRAMS" in s) == (seen == "side") and low == (seen == "low"), text + s
         t.tmux("kill-server")
 
@@ -2675,7 +2678,13 @@ def test_bookmarks_and_last_folders(t):
 
 def border(t):
     """The column of the line beside the panel."""
-    return t.screen().split("\n")[3].rfind("\u2502")
+    row = t.screen().split("\n")[3].rstrip()
+    return row[:-1].rfind("\u2502")      # not the right side of its frame
+
+
+def head(t, name, right):
+    """Waits for the line that a part of the panel begins with. It goes from edge to edge."""
+    t.wait(lambda: re.search(f"[\u251c\u256d]\u2500 {re.escape(name)} \u2500+ {right} \u2500[\u2524\u256e]$", t.screen(), re.M), f"no line for {name}")
 
 
 def test_files_as_a_tab(t):
@@ -2701,7 +2710,7 @@ def test_files_as_a_tab(t):
     was = side()
     t.type(f"\x1b[<0;{was + 1};9M\x1b[<32;{was + 11};9M\x1b[<0;{was + 11};9m")
     t.wait(lambda: abs(side() - was - 10) <= 1, "the line did not move")
-    border = lambda: t.screen().split("\n")[y].rindex("\u2502")
+    border = lambda: t.screen().split("\n")[y].rstrip()[:-1].rindex("\u2502")
     was = border()
     t.type(f"\x1b[<0;{was + 1};9M\x1b[<32;{was - 4};9M\x1b[<0;{was - 4};9m")   # that of the panel
     t.wait(lambda: border() == was - 5, "the border of the panel did not move")
@@ -2715,11 +2724,11 @@ def test_files_as_a_tab(t):
     t.see("1 shell +1 \u00d7")
     t.keys("C-Space", "f")
     t.see("words of b")
-    assert "\u256d" not in t.screen() and "\u2570" not in t.screen()
+    assert not names_seen(t), t.screen()
     t.keys("Home", "Enter")
     t.see("dcjson <")
     t.keys("C-Space", "1")
-    t.see("\u256d")
+    t.wait(lambda: len(names_seen(t)) == 2, "not two")
 
 
 def test_welcome_goes_by_itself(t):
@@ -2881,16 +2890,16 @@ def test_panel(t):
     assert border(t) == 93
     t.see("dctop <> 28 93")
     rows = t.screen().split("\n")
-    assert [re.sub(r" +[\d.]+%$", "", r[94:].rstrip()).split() for r in rows if re.match(r" \d ", r[94:])] == [["1", "shell", "work"], ["2", "dctop"]]
+    assert [re.sub(r" +[\d.]+%$", "", r).split() for r in side(t) if re.match(r" \d ", r)] == [["1", "shell", "work"], ["2", "dctop"]]
     assert "CPU" not in rows[29]         # and not on the last line too
     cpu = next(i for i, r in enumerate(rows) if r[94:].startswith(" CPU"))
-    assert rows[cpu + 2][94:].startswith(" MEM") and rows[cpu + 4][94:].startswith(" DISK")
-    line = next(i for i, r in enumerate(rows) if r[93:].startswith("\u2502    \u2500"))
-    assert line > cpu + 6 and rows[line][98:].rstrip() == "\u2500" * 18
-    assert rows[26][94:].strip() == "PROGRAMS" and rows[28][94:].startswith(" 2 dctop")
+    assert cpu == 2 and rows[3][94:].startswith(" MEM") and rows[4][94:].startswith(" DISK")
+    assert rows[1][93:] == "\u256d\u2500 SYSTEM " + "\u2500" * 16 + "\u256e"
+    assert rows[25][93:] == "\u251c\u2500 PROGRAMS " + "\u2500" * 14 + "\u2524" and rows[27][94:].startswith(" 2 dctop")
+    assert rows[28][93:] == "\u2570" + "\u2500" * 25 + "\u256f"
     t.keys("C-Space", "z")               # the whole window: on two lines
     t.see("size 25 120")
-    assert "CPU" in t.screen().split("\n")[27] and "PROGRAMS" not in t.screen()
+    assert "CPU" in t.screen().split("\n")[26] and "PROGRAMS" not in t.screen()
     t.keys("C-Space", "i")
     t.see("size 28 120")
     t.see("No panel")
@@ -3127,21 +3136,21 @@ def test_docker_on_the_panel(t):
     t.program("dcdocker")
     t.window()
     t.start(h=40)
-    t.see("DOCKER               2/5")
+    head(t, "DOCKER", "2/5")
     assert d.asked[0] == "GET /containers/json?all=1 HTTP/1.0", d.asked
     rows = side(t)
     k = next(i for i, r in enumerate(rows) if "DOCKER" in r)
-    assert rows[k - 1].strip() == rows[k + 1].strip() == "\u2500" * 18, rows
+    assert not rows[k + 1].strip(), rows
     d.of.update(api=("exited", "Exited (1) 2 minutes ago"), db=("running", "Up 1 hour (unhealthy)"),
                 worker=("restarting", "Restarting (2) 3 seconds ago"))
-    t.see("DOCKER               3/8")
+    head(t, "DOCKER", "3/8")
     assert [r.split() for r in side(t)[k + 1:k + 4]] == [["\u2717", "api", "exited", "(1)"], ["\u21bb", "worker", "restarting"],
                                                         ["!", "db", "unhealthy"]], t.screen()
     d.of["worker"] = ("running", "Up 1 second")       # between two attempts
     d.of["a-container-with-a-very-long-name"] = ("dead", "Dead")
     d.of["b"] = ("exited", "Exited (127) About an hour ago")
     t.see("+2 more")
-    assert [r.split() for r in side(t)[k + 1:k + 5]] == [["\u2717", "a-container-with-a-very-lo"[:22]], ["\u2717", "api", "exited", "(1)"],
+    assert [r.split() for r in side(t)[k + 1:k + 5]] == [["\u2717", "a-container-with-a-very-lo"[:21]], ["\u2717", "api", "exited", "(1)"],
                                                         ["\u2717", "b", "exited", "(127)"], ["+2", "more"]], t.screen()
     click(t, *at(t, "DOCKER"))
     t.see("dcdocker <>")
@@ -3243,7 +3252,7 @@ def test_docker_busiest(t):
     t.wait(as_told, "not the busiest ones")
     used["d"] = 0.9
     t.wait(lambda: [x[0] for x in told()] == ["b", "d", "c"], "d is busy now")
-    t.tmux("resize-window", "-t", "t", "-x", "120", "-y", "16")
+    t.tmux("resize-window", "-t", "t", "-x", "120", "-y", "12")
     t.wait(lambda: "\u2717 api" in t.screen() and not told(), "no room for them")
     on[0] = False
     w.join()
@@ -3277,7 +3286,7 @@ def test_docker_news_can_be_left_out(t):
     d = Docker(t, {"api": ("running", "Up 1 minute")})
     t.window("docker_news = no\n")
     t.start()
-    t.see("DOCKER               1/1")
+    head(t, "DOCKER", "1/1")
     d.of["api"] = ("exited", "Exited (3) 1 second ago")
     t.see("\u2717 api")
     time.sleep(0.3)
@@ -3311,7 +3320,7 @@ def test_docker_in_ascii_and_a_low_window(t):
 
 
 def side(t):
-    return [r[94:].rstrip() for r in t.screen().split("\n")]
+    return [r[94:].rstrip(" \u2502") for r in t.screen().split("\n")]
 
 
 def clock_file(t, minutes, key="SPARK-42", title="Mouse lock in the arena", **more):
@@ -3337,16 +3346,16 @@ def test_task_on_the_panel(t):
     t.start(h=40)
     t.see("PROGRAMS")
     path = clock_file(t, 84)
-    t.see("\u25cf SPARK-42          1:24")
+    head(t, "\u25cf SPARK-42", "1:24")
     rows = side(t)
     k = next(i for i, r in enumerate(rows) if "SPARK-42" in r)
-    assert rows[k + 1].split()[:3] == ["Mouse", "lock", "in"] and rows[k - 1].strip() == rows[k + 2].strip() == "\u2500" * 18, t.screen()
+    assert rows[k + 1].split()[:3] == ["Mouse", "lock", "in"] and not rows[k + 2].strip(), t.screen()
     clock_file(t, 600, "HOME-2", "\u00c4iti \x1b[31m\u65e5\u672c")
     t.see("HOME-2")
     t.see("10:00")
     t.see("\u00c4iti")
     clock_file(t, 5, title="A title that is too long for the panel")
-    t.see("A title that is too lon\u2026")
+    t.see("A title that is too lo\u2026")
     clock_file(t, 59.95)                              # it goes on by itself
     t.see("0:59")
     t.see("1:00")
@@ -3404,7 +3413,7 @@ def test_task_elsewhere_in_ascii_and_left_out(t):
     t.start("--ascii")
     t.see("* SPARK-42")
     assert t.screen().isascii(), t.screen()
-    t.tmux("resize-window", "-t", "t", "-x", "120", "-y", "12")
+    t.tmux("resize-window", "-t", "t", "-x", "120", "-y", "11")
     t.gone("Mouse lock")
     t.see("* SPARK-42")
     t.keys("C-Space", "q")
@@ -3424,7 +3433,7 @@ def test_visualizer_on_the_low_panel(t):
     s, now, done, asked = play(t, True, title="Evening Walk")
     t.window("panel = low\n")
     t.start()
-    row = lambda: t.screen().rstrip("\n").split("\n")[-2]
+    row = lambda: t.screen().rstrip("\n").split("\n")[-3].strip(" \u2502")
     t.wait(lambda: re.search("\u25c2\u25c2  ..  \u25b8\u25b8 +[\u2581-\u2588]{8}  [^ ]{8}  \\d:\\d\\d / \\d:\\d\\d", row()), "no visualizer")
     assert asked[-1] == 8, asked[-5:]
     now["duration"] = 0                  # a station: all the room is for the visualizer
@@ -3439,10 +3448,10 @@ def test_long_song_and_visualizer(t):
     s, now, done, asked = play(t, True, title=title, artist=artist)
     t.window()
     t.start(h=40)
-    t.see(" A Very Long Evening Walk")
+    t.see(" A Very Long Evening Wal")
     bars = lambda: [r for r in side(t) if "\u2581" in r and "\u2588" in r and "\u2584" in r]
     t.wait(bars, "no visualizer")
-    assert asked[-1] == 24, asked[-5:]
+    assert asked[-1] == 23, asked[-5:]
     rows = side(t)
     assert rows.index(bars()[0]) > next(i for i, r in enumerate(rows) if "\u25b8\u25b8" in r)
     assert t.screen().split("\n")[39].endswith(" vol 70%")
@@ -3456,7 +3465,7 @@ def test_long_song_and_visualizer(t):
     assert len(seen) > 8
     now["state"] = "paused"
     t.see("PAUSED")
-    t.see(" A Very Long Evening Walk")
+    t.see(" A Very Long Evening Wal")
     n = len(asked)
     time.sleep(.5)
     assert len(asked) <= n + 1           # it rests
@@ -3476,7 +3485,7 @@ def test_long_song_and_visualizer(t):
 
 def test_radio_has_no_time_line(t):
     s, now, done, asked = play(t, True)
-    t.window("panel_parts = cpu song programs\n")
+    t.window("panel_parts = cpu memory song programs\n")
     t.start(h=40)
     t.see("3:20")
     line = lambda: [r for r in side(t) if r[:2] in (" \u2501", " \u2500", " \u2578")]
@@ -3487,8 +3496,8 @@ def test_radio_has_no_time_line(t):
     rows = [r.strip() for r in side(t)]
     i = rows.index("Night")
     assert rows[i + 1] == "Radio" and re.match("\u25c2\u25c2  \u25aa\u25aa  \u25b8\u25b8 +\\d+:\\d\\d$", rows[i + 2]), rows
-    assert "\u2588" in rows[i + 3] and rows[i + 4] == "\u2500" * 18 and not any(rows[i + 5:-4]) and rows[37] == "PROGRAMS", rows
-    t.tmux("resize-window", "-t", "t", "-x", "120", "-y", "11")
+    assert "\u2588" in rows[i + 3] and not any(rows[i + 4:36]) and rows[36].startswith("\u2500 PROGRAMS"), rows
+    t.tmux("resize-window", "-t", "t", "-x", "120", "-y", "10")
     t.gone("PLAYING")
     t.see("\u266a Night")
     rows = [r.strip() for r in side(t)]
@@ -3497,7 +3506,7 @@ def test_radio_has_no_time_line(t):
     t.see("PLAYING")
     t.keys("C-Space", "i")
     t.see("Night  Radio")
-    assert "\u2501" not in t.screen().split("\n")[38]
+    assert "\u2501" not in t.screen().split("\n")[37].split("\u25c2\u25c2")[1]
     s.close()
 
 
@@ -3649,7 +3658,7 @@ def test_song_on_the_panel(t):
     t.see("on two lines")
     t.type(" ")
     t.see("Evening Walk  The Lanterns")
-    assert re.search("\u25c2\u25c2  \u25b8   \u25b8\u25b8|\u25c2\u25c2  \u25aa\u25aa  \u25b8\u25b8", t.screen().split("\n")[38]) and " / 3:20" in t.screen().split("\n")[38]
+    assert re.search("\u25c2\u25c2  \u25b8   \u25b8\u25b8|\u25c2\u25c2  \u25aa\u25aa  \u25b8\u25b8", t.screen().split("\n")[37]) and " / 3:20" in t.screen().split("\n")[37]
     now.update(title="Radio - Night", artist="", duration=0)
     t.see("Night  Radio")
     now["state"] = "stopped"
