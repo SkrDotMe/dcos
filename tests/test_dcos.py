@@ -514,6 +514,51 @@ def test_each_tab_has_its_own_parts(t):
     t.wait(lambda: [r[0] for r in do_list(t)] == ["1.1", "1.2"], "not closed")
 
 
+def test_turn_a_tab(t):
+    t.window()
+    t.start(w=140, h=36)
+    t.see("$")
+    t.keys("C-Space", "m")
+    t.see("There is only one program on this tab")
+    do(t, "name", ".", "one")
+    for key, name in (("v", "two"), ("s", "three")):
+        n = len(do_list(t))
+        t.keys("C-Space", key)
+        t.wait(lambda: len(do_list(t)) == n + 1, "no shell")
+        do(t, "name", ".", name)
+        if name == "two":
+            t.wait(lambda: [n[2] for n in names_seen(t)] == ["one", "two"], "not two")
+            t.type("echo st''ays; stty size\n")
+            t.see("stays")
+            t.keys("C-Space", "m")           # from columns to rows
+            t.wait(lambda: len(names_seen(t)) == 2 and names_seen(t)[1][0] > 1, "not turned")
+            a, b = names_seen(t)
+            assert (a[2], b[2]) == ("one", "two") and a[1] == b[1], t.screen()
+            t.see("PROGRAMS")                # the panel has room at the side again
+            t.see("stays")
+            t.type("echo wi''dth-$(tput cols)\n")   # and it knows its new size
+            t.see(f"width-{t.screen().split(chr(10))[b[0] + 1].rindex(chr(0x2502))}")
+            t.keys("C-Space", "m")
+            t.wait(lambda: len(names_seen(t)) == 2 and names_seen(t)[1][0] == 1, "not turned back")
+    t.wait(lambda: [n[2] for n in names_seen(t)] == ["one", "two", "three"], "not three")
+    was = names_seen(t)
+    assert was[0][0] == was[1][0] < was[2][0], t.screen()
+    t.keys("C-Space", "z")
+    t.wait(lambda: not names_seen(t), "not alone")
+    t.keys("C-Space", "m")                   # the two of the right half are now side by side below
+    t.wait(lambda: len(names_seen(t)) == 3, "not three")
+    a, b, c = names_seen(t)
+    assert [a[2], b[2], c[2]] == ["one", "two", "three"] and a[0] < b[0] == c[0] and b[1] < c[1], t.screen()
+    assert next(r[1] for r in do_list(t) if r[4] == "*") == "three"
+    t.keys("C-Space", "m")
+    t.wait(lambda: names_seen(t) == was, "not as it was")
+    do(t, "close", "three")
+    t.tmux("resize-window", "-t", "t", "-x", "140", "-y", "10")
+    t.wait(lambda: len(t.screen().split("\n")) <= 11 and len(names_seen(t)) == 2, "not small")
+    t.keys("C-Space", "m")
+    t.see("The window is too low for that")
+
+
 def test_program_to_another_tab(t):
     t.window()
     t.start(w=140, h=36)

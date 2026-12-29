@@ -44,7 +44,7 @@
 #include "term.h"
 #include "text.h"
 
-#define VERSION "0.31.0"
+#define VERSION "0.32.0"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -2724,6 +2724,7 @@ static const Hint help[] = {
     {"s  v", "divide the tab: a shell below, or at the right side"},
     {"o  arrows", "to the other programs of the tab"},
     {"b", "the program to a tab of its own, or to the tab before"},
+    {"m", "turn the tab: side by side, or one above the other"},
     {"< > + -", "move the borders and the lines between programs"},
     {"PgUp PgDn", "read what has scrolled away in a shell"},
     {"[ ]", "choose an earlier or a later command of the shell"},
@@ -2827,6 +2828,7 @@ static const struct {
     {"Divide the tab: a shell below", "s", IN_PROGRAM, 's', I_HEIGHT},
     {"Divide the tab: a shell at the right side", "v", IN_PROGRAM, 'v', I_SPLIT},
     {"Program to a tab of its own, or to the tab before", "b", IN_PROGRAM, 'b', I_DETACH},
+    {"Turn the tab: side by side, or one above the other", "m", IN_PROGRAM, 'm', I_SWAP},
     {"Next program on the tab", "o", IN_PROGRAM, 'o', I_SWAP},
     {"Earlier command of the shell", "[", IN_PROGRAM, '[', I_HISTORY},
     {"Copy what the command wrote", "y", IN_PROGRAM, 'y', I_COPY},
@@ -3208,7 +3210,7 @@ static void draw_status(void)
 static const struct { const char *key, *text; int press; bool program; const char *icon; } after_keys[] = {
     {"Tab", "files or program", K_TAB, true, I_SWAP}, {"f", "files", 'f', false, I_FILES}, {"w", "all at a glance", 'w', true, I_LAYOUT},
     {"1-9", "choose a tab", 0, true, I_WINDOW}, {"n", "the next one", 'n', true, I_RIGHT}, {"p", "the previous one", 'p', true, I_LEFT},
-    {"z", "whole window", 'z', true, I_ZOOM}, {"i", "panel: side or low", 'i', false, I_LOAD}, {"s", "divide: one below", 's', true, I_HEIGHT}, {"v", "divide: side by side", 'v', true, I_SPLIT}, {"o", "the next on the tab", 'o', true, I_SWAP}, {"b", "to another tab", 'b', true, I_DETACH},
+    {"z", "whole window", 'z', true, I_ZOOM}, {"i", "panel: side or low", 'i', false, I_LOAD}, {"s", "divide: one below", 's', true, I_HEIGHT}, {"v", "divide: side by side", 'v', true, I_SPLIT}, {"o", "the next on the tab", 'o', true, I_SWAP}, {"b", "to another tab", 'b', true, I_DETACH}, {"m", "turn: columns, rows", 'm', true, I_SWAP},
     {"< >", "width", 0, true, I_WIDTH}, {"+ -", "height", 0, true, I_MOVE}, {"PgUp", "read back", K_PGUP, true, I_UP},
     {"a", "start a program", 'a', false, I_START}, {"$", "shell", '$', false, I_SHELL}, {":", "find anything", ':', false, I_SEARCH},
     {"[ ]", "commands of a shell", '[', true, I_HISTORY}, {"y", "copy its output", 'y', true, I_COPY},
@@ -4299,6 +4301,25 @@ static void move_program(void)
     complain(n == TAB_PANES ? "There are %d programs on %s already" : "The window has no room for more than %d programs on %s", n, tab_name(t));
 }
 
+/* What is side by side comes one above the other, and the other way round. */
+static void turn_tab(void)
+{
+    Tab *t = &tab_list[cur_tab];
+    if (!npanes || tab_panes(t, NULL) < 2) {
+        complain("There is only one program on this tab");
+        return;
+    }
+    t->beside = !t->beside;
+    if (!tab_fits(t, program_span().w, rows())) {
+        t->beside = !t->beside;
+        complain(t->beside ? "The window is too low for that" : "The window is too narrow for programs side by side");
+        return;
+    }
+    zoom = false;
+    show_pane(cur);
+    fit_panes();
+}
+
 /* To the program that is in that direction. */
 static void go_to(int dx, int dy)
 {
@@ -4581,6 +4602,7 @@ static void prefix_command(const Event *ev)
     case 's': divide(false); break;
     case 'v': divide(true); break;
     case 'b': move_program(); break;
+    case 'm': turn_tab(); break;
     case 'o': next_in_tab(); break;
     case K_UP: go_to(0, -1); break;
     case K_DOWN: go_to(0, 1); break;

@@ -305,6 +305,7 @@ it, a panel shows what can follow, and a click on it does the same. The keys are
 | `s`, `v` | [divide the tab](#many-programs-on-a-tab): a shell below, or at the right side |
 | `o`, arrows | to the other programs of the tab |
 | `b` | the program to a tab of its own, or to the tab before |
+| `m` | turn the tab: what is side by side comes one above the other, and back |
 | `<` `>` | the width: of the programs side by side, or else of the panel or the list of files |
 | `+` `-` | the height of the programs one above the other |
 | `PgUp` `PgDn` | read what has scrolled away in a shell; also `Shift+PgUp` |
@@ -511,6 +512,9 @@ The arrows after `Ctrl+Space` go to the program in that direction and `o` to the
 does a click. The line with the name of the one that has the keys is highlighted. `z` gives it the
 whole window for a while. Drag the lines, or move them with `Ctrl+Space` `+` `-` (height) and `<` `>`
 (width). When a program is closed, the one next to it gets its room.
+
+`Ctrl+Space` `m` turns the tab: what is side by side comes one above the other, and the other way
+round. The programs go on running, and the same key turns them back.
 
 `Ctrl+Space` `b` takes the program to a tab of its own. If it has one already, it goes to the tab that
 you used before, so the same key brings it back. That is also how two programs that run on their own
