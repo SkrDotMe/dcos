@@ -22,6 +22,8 @@ typedef struct {
     char *name;       /* as in the list of programs, or "shell" or "editor" */
     char *file, *dir; /* file may be NULL */
     char *label;      /* the name that the user has given to the tab, or NULL */
+    char *typed;      /* the command that ran in the shell, or NULL */
+    bool runs;        /* it is started again, if it is one of the dc programs */
 } LayoutProgram;
 
 /* As Tab in tabs.h, with the numbers of the programs or -1. */

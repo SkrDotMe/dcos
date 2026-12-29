@@ -300,13 +300,17 @@ bool layout_read(const char *name, Layout *l)
         } else if (!strcmp(k, "folded") && l->ntabs) {
             l->tab[l->ntabs - 1].folded = !strcmp(trim(v), "yes");
         } else if (!strcmp(k, "program") && l->n < LAYOUT_MAX) {
-            l->program[l->n++] = (LayoutProgram){xstrdup(trim(v)), NULL, NULL, NULL};
+            l->program[l->n++] = (LayoutProgram){.name = xstrdup(trim(v))};
         } else if (!strcmp(k, "file") && p && !p->file) {
             p->file = full(v);
         } else if (!strcmp(k, "in") && p && !p->dir) {
             p->dir = full(v);
         } else if (!strcmp(k, "called") && p && !p->label) {
             p->label = xstrdup(trim(v));
+        } else if (!strcmp(k, "typed") && p && !p->typed) {
+            p->typed = xstrdup(v);
+        } else if (!strcmp(k, "runs") && p) {
+            p->runs = !strcmp(trim(v), "yes");
         } else if (!strcmp(k, "show")) {
             int a = 1, b = 0;
             sscanf(v, "%d %d", &a, &b);
@@ -390,6 +394,8 @@ bool layout_write(const char *name, const Layout *l)
         put(f, "in", l->program[i].dir);
         if (l->program[i].label)
             fprintf(f, "called = %s\n", l->program[i].label);
+        if (l->program[i].typed)
+            fprintf(f, "typed = %s\n%s", l->program[i].typed, l->program[i].runs ? "runs = yes\n" : "");
     }
     for (int i = 0; i < l->ntabs; i++)
         write_tab(f, &l->tab[i]);
@@ -406,6 +412,7 @@ void layout_free(Layout *l)
         free(l->program[i].file);
         free(l->program[i].dir);
         free(l->program[i].label);
+        free(l->program[i].typed);
     }
     l->n = 0;
 }

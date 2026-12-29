@@ -63,6 +63,11 @@ void pane_close(Pane *p);
 bool pane_job_ended(Pane *p);
 /* Is it a shell that waits for a command? */
 bool pane_idle(const Pane *p);
+/* Does it read keys and not lines now? */
+bool pane_reads_keys(const Pane *p);
+/* The words of the command that runs in a shell, each ending in a 0, and *size bytes in all.
+ * NULL if there is none, or if they do not tell all of it, as those of a pipe. */
+char *pane_command(const Pane *p, size_t *size);
 /* The folder the program is in now. */
 void pane_dir(const Pane *p, char *out, size_t size);
 void panes_reap(void); /* waits for the programs of closed panes */

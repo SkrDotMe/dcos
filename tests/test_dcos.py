@@ -3012,6 +3012,98 @@ def test_layout(t):
     assert not os.path.exists(saved)
 
 
+def test_commands_of_shells_in_a_layout(t):
+    t.program("ask", "#!/bin/sh\necho asked >> $HOME/count\necho \"<$*>\"\nread x\n")
+    bash(t)                              # and sh in the next one
+    t.window()
+    t.start(w=160, h=40)
+    t.see("1 shell")
+    def shell(line, want):
+        n = len(do_list(t))
+        t.keys("C-Space", "$")
+        t.wait(lambda: len(do_list(t)) == n + 1, "no shell")
+        t.wait(lambda: do_list(t)[-1][2] == "idle", "not idle")
+        t.type(line)
+        t.keys("Enter")
+        t.see(want)
+    shell("dctop -x", "dctop <-x>")
+    shell("ask 'two words' it\\'s", "<two words it's>")
+    shell("ask piped | cat", "<piped>")
+    def save(name):
+        t.keys("C-Space", ":")
+        t.type("save layout")
+        t.see("Save the layout")
+        t.keys("Enter")
+        t.see("Name of the layout:")
+        t.keys("C-u")
+        t.type(name + "\n")
+        t.see(f"Saved. dcos @{name}")
+        with open(t.home + "/.config/dcos/layouts/" + name) as f:
+            return f.read()
+    text = save("first")
+    assert text.count("typed = ") == 2 and "typed = dctop -x\nruns = yes\n" in text, text
+    assert "typed = ask 'two words' 'it'\\''s'\n\n" in text, text
+    n = lambda: len(t_read(t, "count").split())
+    assert n() == 2
+    def reopen():
+        t.keys("C-Space", ":")
+        t.type("first")
+        t.see("Del remove")
+        t.keys("Enter")
+        t.see("Layout first")
+        time.sleep(0.3)
+        assert len(do_list(t)) == 4 and "Enter starts" not in t.screen(), t.screen()
+    reopen()                             # all of them run: nothing new
+    assert n() == 2, "it was run"
+    t.keys("C-Space", "q")
+    t.see("Quit, and")
+    t.type("y")
+    t.see("code 0 done")
+    t.tmux("kill-server")
+    t.start("@first", w=160, h=40, boot=False)
+    t.see("Layout first. Enter starts the command that is written in the shell")
+    t.wait(lambda: "dctop <-x>" in do(t, "read", "2")[1], "dctop does not run")
+    t.wait(lambda: "$ ask 'two words' 'it'\\''s'" in do(t, "read", "3")[1], "not written")
+    time.sleep(0.3)
+    assert n() == 2, "it was run"
+    assert len(do_list(t)) == 4, do_list(t)
+    at = next(r[0] for r in do_list(t) if "ask" in do(t, "read", r[0])[1])
+    do(t, "show", at)
+    t.keys("Enter")
+    t.see("<two words it's>")
+    assert n() == 3
+    reopen()
+    again = save("second")
+    assert again.count("typed = ") == 2, again
+
+
+def t_read(t, name):
+    with open(os.path.join(t.home, name)) as f:
+        return f.read()
+
+
+def test_layout_types_but_does_not_run(t):
+    lines = ("dctop; touch BAD", "touch BAD", "dctop $(touch BAD)", "dctop\ttouch BAD\r")
+    t.file(".config/dcos/layouts/x", "folder = ~/work\n" + "".join(
+        f"\nprogram = shell\nin = ~/work\ntyped = {s}\nruns = yes\n" for s in lines), base=t.home)
+    t.window()
+    t.start("@x", w=160, h=40)
+    t.see("Enter starts the command that is written in each shell")
+    t.wait(lambda: len(do_list(t)) == 4, "not four")
+    for i, s in enumerate(lines[:3]):
+        t.wait(lambda: s in do(t, "read", str(i + 1))[1], f"not written: {s}")
+    time.sleep(0.3)
+    assert "touch" not in do(t, "read", "4")[1]
+    assert not os.path.exists(t.dir + "/BAD") and all(r[2] == "idle" for r in do_list(t)), do_list(t)
+    t.keys("C-Space", ":")               # again: the same shells
+    t.type("x")
+    t.see("Del remove")
+    t.keys("Enter")
+    t.gone("Enter starts")
+    time.sleep(0.3)
+    assert len(do_list(t)) == 4 and do(t, "read", "2")[1].count("touch") == 1, do(t, "read", "2")
+
+
 def test_layout_that_does_not_fit_any_more(t):
     t.file(".config/dcos/layouts/a", f"folder = {t.dir}\nsplit = x\nprogram = dcmon\nprogram = dctop\nnonsense\nshow = 1 9\nkeys = lower\n", t.home)
     t.file(".config/dcos/layouts/b", "folder = /not/there\nprogram = dctop\n", t.home)

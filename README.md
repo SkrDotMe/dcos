@@ -695,8 +695,10 @@ signs out, but the keys work.
 
 `:` and *Save the layout* keeps the folder, the programs with their files, how they
 are placed on the tabs, and the groups. `dcos @name` opens it, and so does `:`. Programs that run already are used
-as they are. A shell opens in the folder where it was, but the commands that ran in it
-are not started. `Del` in the search removes a layout.
+as they are. A shell opens in the folder where it was. If one of the dc programs ran in it, it is
+started again. Any other command, such as `ssh server`, is written to the shell and waits for your `Enter`.
+A pipe is left out, and what a command read from or wrote to a file with `<` or `>` is not kept. The
+command is in `~/.config/dcos/layouts/` as it was, also a password if you wrote one in it. `Del` in the search removes a layout.
 
 ### Git
 

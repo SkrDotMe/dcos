@@ -266,6 +266,13 @@ static void name_job(Pane *p, bool last)
         snprintf(p->job_name, sizeof p->job_name, "The command");
 }
 
+/* Such a program has told the terminal so. */
+bool pane_reads_keys(const Pane *p)
+{
+    struct termios tio;
+    return p->vt->on_alt || (p->fd >= 0 && tcgetattr(p->fd, &tio) == 0 && !(tio.c_lflag & ICANON));
+}
+
 bool pane_job_ended(Pane *p)
 {
     uint64_t t = now_ms();
@@ -292,10 +299,9 @@ bool pane_job_ended(Pane *p)
         p->takes_keys = false;
         name_job(p, false);
     }
-    if (p->job) { /* a program that reads keys and not lines has told the terminal so */
-        struct termios tio;
+    if (p->job) {
         bool before = p->takes_keys;
-        p->takes_keys = p->vt->on_alt || (tcgetattr(p->fd, &tio) == 0 && !(tio.c_lflag & ICANON));
+        p->takes_keys = pane_reads_keys(p);
         if (p->takes_keys && !before)
             name_job(p, true);
     }
@@ -305,6 +311,65 @@ bool pane_job_ended(Pane *p)
 bool pane_idle(const Pane *p)
 {
     return p->fd >= 0 && p->home && !p->vt->on_alt && tcgetpgrp(p->fd) == p->home;
+}
+
+/* A script is run as "/bin/sh /usr/bin/name", but was written as "name". Returns where that begins. */
+static size_t script_at(char *s, size_t n, const char *name)
+{
+    size_t at = 0;
+    for (int i = 0; i < 3 && at < n; i++, at += strlen(s + at) + 1) {
+        const char *slash = strrchr(s + at, '/'), *base = slash ? slash + 1 : s + at;
+        if (strncmp(base, name, 15) != 0) /* the system knows no more of it */
+            continue;
+        if (!i)
+            return 0;
+        size_t k = slash ? (size_t)(slash - (s + at)) : 0;
+        for (const char *d = getenv("PATH"); d && *d && k;) {
+            size_t len = strcspn(d, ":");
+            if (len == k && strncmp(d, s + at, k) == 0)
+                return at + k + 1; /* found by its name alone */
+            d += len + (d[len] == ':');
+        }
+        return at;
+    }
+    return 0;
+}
+
+char *pane_command(const Pane *p, size_t *size)
+{
+    char name[32], other[32], path[64];
+    int parent = 0, group, up, g, same = 0;
+    pid_t pid = p->fd >= 0 && p->home ? tcgetpgrp(p->fd) : 0;
+    if (pid <= 0 || pid == p->home || !process(pid, name, &parent, &group))
+        return NULL;
+    for (int i = 0; parent != p->home; i++) { /* it may have been started in another shell or by a program */
+        pid = parent;
+        if (i == 50 || pid <= 1 || !process(pid, name, &parent, &group))
+            return NULL;
+    }
+    DIR *d = opendir("/proc");
+    for (struct dirent *e; d && (e = readdir(d));)
+        same += atoi(e->d_name) > 0 && process(atoi(e->d_name), other, &up, &g) && up == p->home && g == group;
+    if (d)
+        closedir(d);
+    if (same != 1)
+        return NULL;
+    snprintf(path, sizeof path, "/proc/%d/cmdline", (int)pid);
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return NULL;
+    enum { MOST = 1000 };
+    char *s = xmalloc(MOST + 1);
+    ssize_t n = read(fd, s, MOST + 1);
+    close(fd);
+    if (n <= 1 || n > MOST || s[n - 1] || !s[0] || s[0] == '-') {
+        free(s);
+        return NULL;
+    }
+    size_t at = script_at(s, (size_t)n, name);
+    *size = (size_t)n - at;
+    memmove(s, s + at, *size);
+    return s;
 }
 
 void pane_dir(const Pane *p, char *out, size_t size)

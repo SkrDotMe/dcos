@@ -46,7 +46,7 @@
 #include "term.h"
 #include "text.h"
 
-#define VERSION "0.42.1"
+#define VERSION "0.43.0"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -6253,6 +6253,39 @@ static void toggle_load(void)
 
 static char layout_name[64], wanted_layout[64]; /* wanted: to be opened when there is a window */
 
+/* The command that runs in a shell, as it could be written there, or NULL. */
+static char *typed_in(const Pane *p)
+{
+    size_t size, n = 0;
+    char *words = strcmp(p->name, "shell") == 0 && !p->told ? pane_command(p, &size) : NULL;
+    if (!words)
+        return NULL;
+    char *line = xmalloc(4 * size + 4 * size + 1); /* quotes, and spaces between */
+    for (const char *w = words; w < words + size; w += strlen(w) + 1) {
+        if (n)
+            line[n++] = ' ';
+        n += shell_word(line + n, w);
+    }
+    line[n] = 0;
+    free(words);
+    if (can_be_typed(line))
+        return line;
+    free(line);
+    return NULL;
+}
+
+/* A dc program without anything that the shell would understand as more than words. */
+static bool may_run_again(const char *line)
+{
+    char name[32];
+    size_t n = strcspn(line, " ");
+    if (n >= sizeof name || strpbrk(line, ";&|<>$`\\\"(){}*?[]!#~"))
+        return false;
+    snprintf(name, sizeof name, "%.*s", (int)n, line);
+    const App *a = app_named(name);
+    return a && a->path[0];
+}
+
 static void save_layout(void)
 {
     static Layout l;
@@ -6265,13 +6298,14 @@ static void save_layout(void)
         at[i] = -1;
         if (p->told || p->once)
             continue;
+        char *command = typed_in(p);
         if (p == pane())
             l.show = l.n;
         snprintf(dir, sizeof dir, "%s", p->dir);
         if (strcmp(p->name, "shell") == 0)
             pane_dir(p, dir, sizeof dir);
         at[i] = l.n;
-        l.program[l.n++] = (LayoutProgram){xstrdup(p->name), p->file ? xstrdup(p->file) : NULL, xstrdup(dir), p->label[0] ? xstrdup(p->label) : NULL};
+        l.program[l.n++] = (LayoutProgram){xstrdup(p->name), p->file ? xstrdup(p->file) : NULL, xstrdup(dir), p->label[0] ? xstrdup(p->label) : NULL, command, command && pane_reads_keys(p) && may_run_again(command)};
     }
     for (int i = 0; i < ntabs; i++) {
         const Tab *t = &tab_list[i];
@@ -6316,7 +6350,8 @@ static void layout_named(const char *name)
 }
 
 /* The program of a layout that runs already, and is not in use by it. */
-static Pane *running_one(const LayoutProgram *p, Pane *const *used, int n)
+/* With exact a shell has to run the same command too, or none. */
+static Pane *running_one(const LayoutProgram *p, Pane *const *used, int n, bool exact)
 {
     char dir[PATH_SIZE];
     for (int i = 0; i < npanes; i++) {
@@ -6328,6 +6363,10 @@ static Pane *running_one(const LayoutProgram *p, Pane *const *used, int n)
         if (!taken && strcmp(p->name, "shell") == 0) {
             pane_dir(q, dir, sizeof dir);
             taken = strcmp(dir, p->dir) != 0;
+            char *now = !taken && exact ? typed_in(q) : NULL;
+            if (!taken && exact)
+                taken = p->typed && now ? strcmp(p->typed, now) != 0 : p->typed || now;
+            free(now);
         }
         if (!taken)
             return q;
@@ -6340,7 +6379,7 @@ static void open_layout(const char *name)
     static Layout l;
     Pane *got[LAYOUT_MAX] = {0};
     char group[32];
-    int missing = 0;
+    int missing = 0, waiting = 0;
     if (!layout_read(name, &l)) {
         complain("The layout %s cannot be opened: %s", name, strerror(errno));
         layout_free(&l);
@@ -6355,6 +6394,8 @@ static void open_layout(const char *name)
     split = l.split;
     zoom = false;
     many_tabs = true;
+    for (int i = 0; i < l.n; i++)
+        got[i] = running_one(&l.program[i], got, l.n, true);
     for (int i = 0; i < l.n; i++) {
         const LayoutProgram *p = &l.program[i];
         App *a = app_named(p->name);
@@ -6365,9 +6406,18 @@ static void open_layout(const char *name)
         const char *with;
         if (command && a && command == a->command && !p->file && app_needs_root(a) && app_as_root(a, root, sizeof root, &with))
             command = root; /* it asks for the password in its tab */
-        got[i] = running_one(p, got, i);
-        if (!got[i] && command && start_pane(p->name, command, p->file, NULL, p->dir)) /* the same program may be there twice */
+        if (!got[i])
+            got[i] = running_one(p, got, l.n, false);
+        if (!got[i] && command && start_pane(p->name, command, p->file, NULL, p->dir)) { /* the same program may be there twice */
             got[i] = pane();
+            if (p->typed && p->typed[0] && !strcmp(p->name, "shell") && can_be_typed(p->typed)) {
+                bool again = p->runs && may_run_again(p->typed); /* others wait for Enter */
+                char *line = xmalloc(strlen(p->typed) + 2);
+                sprintf(line, "%s%s", p->typed, again ? "\r" : "");
+                got[i]->later = line;
+                waiting += !again;
+            }
+        }
         if (got[i] && p->label && good_label(p->label))
             set_label(got[i]->label, p->label);
         missing += !got[i];
@@ -6399,6 +6449,8 @@ static void open_layout(const char *name)
     focus(l.in_program);
     if (missing)
         complain("Layout %s: %d of its programs could not be started", name, missing);
+    else if (waiting)
+        say("Layout %s. Enter starts the command that is written in %s", name, waiting > 1 ? "each shell" : "the shell");
     else
         say("Layout %s", name);
     layout_free(&l);
