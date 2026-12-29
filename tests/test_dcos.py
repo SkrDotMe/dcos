@@ -3422,6 +3422,78 @@ def test_programs_on_this_tab(t):
     t.wait(lambda: sorted(order(t)) == was, "not the same programs twice")
 
 
+def test_replace_a_program(t):
+    t.program("dcrss")
+    t.window()
+    t.start(w=160, h=40)
+    t.see("$")
+    def put(key):
+        t.keys("C-Space", "A")
+        t.see("Replace the program")
+        t.type(key)
+    do(t, "run", "dctop")
+    t.see("2 dctop \u00d7")
+    for key in "vs":
+        n = len(do_list(t))
+        t.keys("C-Space", key)
+        t.wait(lambda: len(do_list(t)) == n + 1, "not divided")
+        t.wait(lambda: do_list(t)[-1][2] == "idle", "no shell")
+    group(t, 2, "work")
+    t.keys("C-Space", ">")
+    t.see("z zoom")
+    t.keys("Escape")
+    t.gone("z zoom")
+    places = lambda: [n[:2] for n in names_seen(t)]
+    was = places()
+    t.keys("C-Space", "Up")
+    t.wait(lambda: next(r[0] for r in do_list(t) if r[4] == "*") == "2.2", "not there")
+    put("r")                             # an idle shell goes without asking
+    ordered(t, "shell", "dctop+dcrss+shell")
+    t.wait(lambda: places() == was, "the places changed")
+    t.see("\u258cwork 2 dctop\u00b7dcrss\u00b7shell \u00d7")
+    t.type("k")
+    t.see("key k")
+    put("t")                             # it runs on this tab too, and a new one comes
+    t.see("Close dcrss and start dctop in its place?")
+    t.type("n")
+    t.gone("Close dcrss")
+    ordered(t, "shell", "dctop+dcrss+shell")
+    put("t")
+    t.see("Close dcrss and start")
+    t.type("y")
+    ordered(t, "shell", "dctop+dctop+shell")
+    t.wait(lambda: places() == was, "the places changed")
+    put("s")
+    t.see("dcsaver is not installed")
+    ordered(t, "shell", "dctop+dctop+shell")
+    t.keys("C-Space", "z")
+    t.wait(lambda: not names_seen(t), "not alone")
+    put("r")
+    t.see("in its place?")
+    t.type("y")
+    t.see("dcrss <>")
+    assert not names_seen(t), t.screen()  # still in the whole window
+    t.keys("C-Space", "z")
+    t.wait(lambda: places() == was, "the places changed")
+    t.keys("C-Space", "1")
+    t.see("1 shell \u00d7")
+    put("/dcj")
+    t.keys("Enter")                      # the only one on its tab
+    t.see("1 dcjson \u00d7")
+    ordered(t, "dcjson", "dctop+dcrss+shell")
+    t.keys("C-Space", "A")
+    t.see("Replace the program")
+    do(t, "close", "1")                  # refused or not, the list stays usable
+    t.keys("Escape")
+    t.gone("Replace the program")
+    for i in range(3, 10):
+        do(t, "run", "shell")
+        t.see(f"{i} shell")
+    put("r")                             # there are nine tabs, and it needs none
+    t.see("9 dcrss \u00d7")
+    assert len(order(t)) == 9
+
+
 def test_names_of_programs_on_the_tabs(t):
     t.window()
     t.start(w=160, h=40)

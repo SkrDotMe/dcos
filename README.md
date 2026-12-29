@@ -304,6 +304,7 @@ it, a panel shows what can follow, and a click on it does the same. The keys are
 | `z` | the program in the whole window with the panel below it, and back |
 | `:` | find an action, a program or a file |
 | `a`, `$` | [the list of programs](#starting-a-program), a shell |
+| `A` | [another program in the place of this one](#starting-a-program) |
 | `1`-`9`, `n`, `p` | choose a tab, the next, the previous |
 | `s`, `v` | [divide the tab](#many-programs-on-a-tab): a shell below, or at the right side |
 | `o`, arrows | to the other programs of the tab |
@@ -382,6 +383,10 @@ That gives the program a tab of its own. A capital letter, `Tab` in place of `En
 starts it on the tab where you are, beside or below the others: `Ctrl+Space` `a` `T` brings dctop
 there. It is always a new one, so the same program can be on many tabs. `Tab` does this
 for a program that `:` has found, too.
+
+`Ctrl+Space` `A` opens the same list to replace the program that has the keys: the new one comes to
+its place, and the others on the tab stay as they are. A shell that waits for a command is closed at
+once, and for anything else dcos asks first. The shell is not in the list; `Ctrl+Space` `s` or `v` starts one.
 
 ### Tabs as workspaces
 

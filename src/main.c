@@ -46,7 +46,7 @@
 #include "term.h"
 #include "text.h"
 
-#define VERSION "0.41.0"
+#define VERSION "0.42.0"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -936,18 +936,52 @@ static void run_here(const char *name, const char *command, const char *file)
         put_next_to(pane(), old, side);
 }
 
-static void ask_root(const App *a, bool there);
+static void drop_pane(int i);
+static Pane *replaced; /* a new program comes in the place of this one, or NULL */
 
-static void run_app_at(const App *a, const char *file, bool there)
+/* A new one in the place of another, which is closed. The rest of the tab stays as it is. */
+static void run_in_place(const char *name, const char *command, const char *file)
 {
-    if (!file && app_needs_root(a) && (there || running_plain(a->name) < 0))
-        ask_root(a, there);
+    Pane *old = replaced, *before = previous;
+    bool zoomed = zoom;
+    if (index_of(old) < 0) { /* it has ended meanwhile */
+        run(name, command, file);
+        return;
+    }
+    many_tabs = true;
+    bool well = start_pane(name, command, file, NULL, files.dir);
+    many_tabs = false;
+    if (!well)
+        return;
+    Pane *p = pane();
+    Tab *t = &tab_list[tab_index(old)], *own = &tab_list[tab_index(p)];
+    for (int i = 0; i < TAB_PANES; i++)
+        if (t->cell[i / 2][i % 2] == old)
+            t->cell[i / 2][i % 2] = p;
+    t->last = p;
+    own->cell[0][0] = own->last = old;
+    line_up(p);
+    drop_pane(index_of(old));
+    previous = index_of(before) >= 0 && before != p ? before : NULL;
+    zoom = zoomed;
+    show_pane(index_of(p));
+}
+
+typedef enum { NEW_TAB, THIS_TAB, IN_PLACE } Where; /* a program is started */
+static void (*const runs[])(const char *name, const char *command, const char *file) = {run, run_here, run_in_place};
+
+static void ask_root(const App *a, Where to);
+
+static void run_app_at(const App *a, const char *file, Where to)
+{
+    if (!file && app_needs_root(a) && (to != NEW_TAB || running_plain(a->name) < 0))
+        ask_root(a, to);
     else if (a->path[0])
-        (there ? run_here : run)(a->name, a->command, file);
+        runs[to](a->name, a->command, file);
     else
         complain("%s is not installed", a->name);
 }
-static void run_app(const App *a, const char *file) { run_app_at(a, file, false); }
+static void run_app(const App *a, const char *file) { run_app_at(a, file, NEW_TAB); }
 
 /* The editor when there is no dcedit, or NULL. */
 static const char *other_editor(void)
@@ -988,7 +1022,6 @@ static void edit(const char *path, int line)
 }
 
 static void ask_run(const char *path);
-static void drop_pane(int i);
 static void leave_cards_of(const Pane *p);
 
 /* Runs a file in a tab of its own, in the folder where it is. */
@@ -2996,12 +3029,14 @@ static void draw_apps(bool boot)
 {
     char t[200];
     list_apps();
-    open_box(72 + (icons_on() ? 2 : 0), nlisted + (boot ? 7 : 5), titled(I_START, boot ? "dcos " VERSION : with_file[0] ? "Open with" : "Programs"));
+    open_box(72 + (icons_on() ? 2 : 0), nlisted + (boot ? 7 : 5), titled(I_START, boot ? "dcos " VERSION : with_file[0] ? "Open with" : index_of(replaced) >= 0 ? "Replace the program" : "Programs"));
     int x = box.x + 1, w = box.w - 2, y = box.y + 1;
     if (boot)
         snprintf(t, sizeof t, "Looking for the dc programs in $PATH");
     else if (searching)
         snprintf(t, sizeof t, "/%s", typed);
+    else if (index_of(replaced) >= 0)
+        snprintf(t, sizeof t, "The letter after dc or Enter: in place of %s, / searches", called(replaced));
     else
         snprintf(t, sizeof t, npanes ? "dc letter or Enter: a new tab, capital or Tab: this tab, / searches" : "The letter after dc or Enter starts, / searches");
     scr_text(x + 1, y, w - 2, scr_style(!boot && searching ? DK_WARN : DK_DIM, DK_PANEL, 0), t);
@@ -3109,6 +3144,7 @@ static const Hint help[] = {
     {":", "find an action, a program or a file"},
     {"a  $", "start another program, a shell; in the list a capital"},
     {" ", "letter or Tab starts it on this tab"},
+    {"A", "another program in the place of this one, which is closed"},
     {"1-9 n p", "choose a tab, the next, the previous"},
     {"0", "the preview of the file under the cursor"},
     {"s  v", "divide the tab: a shell below, or at the right side"},
@@ -3244,6 +3280,7 @@ static const struct {
     {"Choose text to copy", "c", IN_PROGRAM, 'c', I_CHECK},
     {"Paste what was copied last in dcos", "P", IN_PROGRAM, 'P', I_PASTE},
     {"Name the tab", "r", IN_PROGRAM, 'r', I_EDIT},
+    {"Replace the program with another one", "A", IN_PROGRAM, 'A', I_SWAP},
     {"Close the program", "x", IN_PROGRAM, 'x', I_CLOSE},
 };
 
@@ -3661,7 +3698,7 @@ static const struct { const char *key, *text; int press; bool program; const cha
     {"1-9", "choose a tab", 0, true, I_WINDOW}, {"n", "the next one", 'n', true, I_RIGHT}, {"p", "the previous one", 'p', true, I_LEFT},
     {"z", "whole window", 'z', true, I_ZOOM}, {"i", "panel: side or low", 'i', false, I_LOAD}, {"s", "divide: one below", 's', true, I_HEIGHT}, {"v", "divide: side by side", 'v', true, I_SPLIT}, {"o", "the next on the tab", 'o', true, I_SWAP}, {"b", "to another tab", 'b', true, I_DETACH}, {"m", "turn: columns, rows", 'm', true, I_SWAP}, {"M", "move programs, tabs", 'M', true, I_MOVE}, {"B", "borders", 'B', false, I_WINDOW},
     {"< >", "width", 0, true, I_WIDTH}, {"+ -", "height", 0, true, I_MOVE}, {"PgUp", "read back", K_PGUP, true, I_UP},
-    {"a", "start a program", 'a', false, I_START}, {"$", "shell", '$', false, I_SHELL}, {":", "find anything", ':', false, I_SEARCH},
+    {"a", "start a program", 'a', false, I_START}, {"A", "replace this one", 'A', true, I_SWAP}, {"$", "shell", '$', false, I_SHELL}, {":", "find anything", ':', false, I_SEARCH},
     {"[ ]", "commands of a shell", '[', true, I_HISTORY}, {"y", "copy its output", 'y', true, I_COPY},
     {"/", "find in its text", '/', true, I_SEARCH}, {"c", "choose text to copy", 'c', true, I_CHECK}, {"P", "paste the copy", 'P', true, I_PASTE}, {"r", "name the tab", 'r', true, I_EDIT}, {"g", "group of the tab", 'g', true, I_FOLDER}, {"G", "fold the group", 'G', true, I_FOLDER},
     {"x", "close", 'x', true, I_CLOSE}, {"d", "detach", 'd', false, I_DETACH}, {"t", "theme", 't', false, I_THEME}, {",", "settings", ',', false, I_SETTINGS}, {"?", "help", '?', false, I_ASK},
@@ -4191,7 +4228,7 @@ static void confirm(void (*yes)(void), const char *f, ...)
 }
 
 static char root_name[32]; /* the program that needs the rights of root */
-static bool root_there;     /* it comes to this tab */
+static Where root_to;
 
 /* The password is asked in its tab, by sudo and not by us. */
 static void run_as_root(void)
@@ -4200,10 +4237,10 @@ static void run_as_root(void)
     const char *with;
     const App *a = app_named(root_name);
     if (a && app_as_root(a, command, sizeof command, &with))
-        (root_there ? run_here : run)(a->name, command, NULL);
+        runs[root_to](a->name, command, NULL);
 }
 
-static void ask_root(const App *a, bool there)
+static void ask_root(const App *a, Where to)
 {
     char command[PATH_SIZE + 64];
     const char *with;
@@ -4211,7 +4248,7 @@ static void ask_root(const App *a, bool there)
         complain("%s needs root rights, and there is no sudo here", a->name);
         return;
     }
-    root_there = there;
+    root_to = to;
     snprintf(root_name, sizeof root_name, "%s", a->name);
     confirm(run_as_root, "%s needs root rights. Log in with %s and start it?", a->name, with);
 }
@@ -4548,6 +4585,7 @@ static void open_themes(void)
 
 static void open_apps(const char *file)
 {
+    replaced = NULL;
     snprintf(with_file, sizeof with_file, "%s", file ? file : "");
     typed[0] = 0;
     searching = false;
@@ -5369,6 +5407,10 @@ static void prefix_command(const Event *ev)
     case 'w': open_glance(); break;
     case 'z': toggle_zoom(); break;
     case 'a': open_apps(NULL); break;
+    case 'A':
+        open_apps(NULL);
+        replaced = pane(); /* without one it is the list as usual */
+        break;
     case ':': open_palette(); break;
     case '$': open_shell(); break;
     case 'n': next_tab(1); break;
@@ -5991,12 +6033,36 @@ static void files_key(const Event *ev)
     }
 }
 
+static char put_name[32]; /* the program that comes in the place of another */
+
+static void put_in_place(void)
+{
+    const App *a = app_named(put_name);
+    if (a)
+        run_app_at(a, NULL, IN_PLACE);
+}
+
+/* From the list, which may be for the place of a program. If that has something to lose, it is asked first. */
+static void start_app(const App *a, bool there)
+{
+    const Pane *p = index_of(replaced) >= 0 ? replaced : NULL;
+    mode = M_MAIN;
+    if (!p) {
+        run_app_at(a, with_file[0] ? with_file : NULL, there ? THIS_TAB : NEW_TAB);
+    } else if (!a->path[0] || p->told || (strcmp(p->name, "shell") == 0 && pane_idle(p))) {
+        run_app_at(a, NULL, IN_PLACE);
+    } else {
+        snprintf(put_name, sizeof put_name, "%s", a->name);
+        confirm(put_in_place, "Close %s and start %s in its place? What is not saved may be lost", called(p), a->name);
+    }
+}
+
 static void start_picked(bool there)
 {
     list_apps();
     mode = M_MAIN;
     if (nlisted)
-        run_app_at(&apps[listed[pick]], with_file[0] ? with_file : NULL, there);
+        start_app(&apps[listed[pick]], there);
 }
 
 /* A capital letter starts it on this tab. */
@@ -6005,8 +6071,7 @@ static void start_letter(int key)
     bool there = key >= 'A' && key <= 'Z';
     for (int i = 0; i < napps; i++)
         if (app_letter(&apps[i]) && app_letter(&apps[i]) == (there ? key + 32 : key)) {
-            mode = M_MAIN;
-            run_app_at(&apps[i], with_file[0] ? with_file : NULL, there);
+            start_app(&apps[i], there);
             return;
         }
 }
@@ -6471,7 +6536,7 @@ static void do_pick(bool show)
     }
     switch (p.kind) {
     case P_TAB: show_pane(p.ref); break;
-    case P_APP: run_app_at(&apps[p.ref], NULL, show); break;
+    case P_APP: run_app_at(&apps[p.ref], NULL, show ? THIS_TAB : NEW_TAB); break;
     case P_OWN: run_own(p.ref); break;
     case P_LAYOUT: open_layout(path); break;
     case P_FOLDER:
