@@ -4,7 +4,7 @@ The dc programs under one roof: programs and files as tabs,
 and how the machine is doing at the side, in one Linux terminal. Written in
 plain C with nothing but libc.
 
-![dctop, and beside it the panel with the load, the song and the programs](screenshots/main.png)
+![dctop, and beside it the panel with the load, the programs, a task, coins, news and the song](screenshots/main.png)
 
 - **The files when you need them:** `Ctrl+Space` `f` opens them in the middle, with a
   preview, and `Esc` closes them. The programs have the room the rest of the time.
@@ -89,6 +89,15 @@ All programs at a glance. A command has run in the shell for 7 seconds.
 
 ![Four programs side by side, one of them chosen](screenshots/glance.png)
 
+Three tabs as [workspaces](#tabs-as-workspaces), with one, two and three programs. The last one has a name.
+
+![Three tabs at a glance: a shell, dcedit beside dctop, and dcjson with two shells](screenshots/workspaces.png)
+
+[Moving a program](#moving-programs-and-tabs): the shell has changed places with dcedit. The tabs are in the
+[groups](#groups-of-tabs) lantern and server.
+
+![A shell with a yellow border beside dcedit, and the keys for moving on the last line](screenshots/move.png)
+
 The keys after `Ctrl+Space`, for one who stops to think.
 
 ![A panel with the keys at the bottom of the window](screenshots/keys.png)
@@ -129,7 +138,7 @@ The check at the first start.
 
 ![The dc programs that were found, with their versions](screenshots/check.png)
 
-The files and the processes in the screenshots are made up.
+The files, the processes, the news and the prices in the screenshots are made up.
 
 ## Build
 
