@@ -44,7 +44,7 @@
 #include "term.h"
 #include "text.h"
 
-#define VERSION "0.36.0"
+#define VERSION "0.37.0"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -2908,7 +2908,7 @@ static void draw_help(void)
 typedef enum { P_TAB, P_LAYOUT, P_FOLDER, P_OWN, P_ACTION, P_APP, P_FILE } PickKind;
 typedef struct { PickKind kind; int ref, score; } Pick;
 
-enum { OWN_LOAD = 1, OWN_SAVE, OWN_SAVER, OWN_IDLE, OWN_SHELL, OWN_RUN, OWN_ICONS, OWN_WINDOW, OWN_ACTIONS, OWN_PLAY, OWN_NEXT, OWN_PREVIOUS };
+enum { OWN_LOAD = 1, OWN_SAVE, OWN_SAVER, OWN_IDLE, OWN_SHELL, OWN_RUN, OWN_ICONS, OWN_WINDOW, OWN_ACTIONS, OWN_PLAY, OWN_NEXT, OWN_PREVIOUS, OWN_FOLD /* and FOLDS of them */ };
 
 static const struct {
     const char *name, *key;
@@ -2964,6 +2964,11 @@ static const struct {
     {"Preview of the file", "0", IN_FILES, '0', I_VIEW},
     {"Files: open or close them", "f", IN_DCOS, 'f', I_FILES},
     {"Panel at the side, on two lines, or not at all", "i", IN_DCOS, 'i', I_LOAD},
+    {"Panel: fold or open the system", "", OWN, OWN_FOLD + FOLD_SYSTEM, I_LOAD},
+    {"Panel: fold or open dcdocker", "", OWN, OWN_FOLD + FOLD_DOCKER, I_DOCKER},
+    {"Panel: fold or open dcboard", "", OWN, OWN_FOLD + FOLD_TASK, I_TASK},
+    {"Panel: fold or open the song", "", OWN, OWN_FOLD + FOLD_SONG, I_SONG},
+    {"Panel: fold or open the programs", "", OWN, OWN_FOLD + FOLD_PROGRAMS, I_LAYOUT},
     {"Files as a tab, in a window, or always at the left side", "", OWN, OWN_WINDOW, I_WINDOW},
     {"Song: play or pause", "", OWN, OWN_PLAY, I_PLAY},
     {"Song: the next one", "", OWN, OWN_NEXT, I_NEXT},
@@ -4707,6 +4712,16 @@ static void use_borders(Borders to)
     tab_close(to == AS_FRAMES);
 }
 
+static void fold_part(int which)
+{
+    char names[80];
+    panel_fold(which);
+    panel_folded(names, sizeof names);
+    if (dk_set(own_config, "panel_folded", names) != 0)
+        complain("Not saved: %s", strerror(errno));
+    dirty = true;
+}
+
 static void next_borders(void)
 {
     static const char *const told[] = {"Frames around the programs", "Lines between the programs", "Bars above the programs"};
@@ -5780,6 +5795,11 @@ static void do_own(int what)
     case OWN_PLAY: tell_dcamp("toggle"); break;
     case OWN_NEXT: tell_dcamp("next"); break;
     case OWN_PREVIOUS: tell_dcamp("previous"); break;
+    default:
+        fold_part(what - OWN_FOLD);
+        if (!side_panel())
+            say("The parts fold when the panel is at the side");
+        break;
     }
 }
 
@@ -6114,7 +6134,7 @@ static void panel_mouse(const Event *ev)
     Spot on = panel_at(ev->x, ev->y, &ref);
     prefixed = false;
     if (ev->act == MA_WHEEL) {
-        if (on >= ON_SONG && on <= ON_VOLUME) {
+        if ((on >= ON_SONG && on <= ON_VOLUME) || (on == ON_FOLD && ref == FOLD_SONG)) {
             int step = ev->wheel < 0 ? 5 : -5;
             snprintf(t, sizeof t, "volume %+d", step);
             if (sound_change(step, redraw))
@@ -6154,6 +6174,7 @@ static void panel_mouse(const Event *ev)
         tell_dcamp(t);
         break;
     case ON_PROGRAM: show_pane(ref); break;
+    case ON_FOLD: fold_part(ref); break;
     case ON_VOLUME: case ON_NOTHING: break;
     }
 }
@@ -7107,7 +7128,7 @@ static struct {
     int usual, least, most;
     char was[96];            /* what the file said the last time */
 } settings[] = {
-    {.key = "theme"}, {.key = "prefix"}, {.key = "tabs"}, {.key = "files"}, {.key = "panel"}, {.key = "panel_parts"}, {.key = "panel_columns"}, {.key = "borders"},
+    {.key = "theme"}, {.key = "prefix"}, {.key = "tabs"}, {.key = "files"}, {.key = "panel"}, {.key = "panel_parts"}, {.key = "panel_columns"}, {.key = "borders"}, {.key = "panel_folded"},
     {"panel_width", NULL, &panel_width, 26, 20, 60, ""}, {"zoom_panel", &zoom_panel, NULL, 1, 0, 1, ""}, {"split", NULL, &split, 40, 15, 80, ""},
     {"hidden", &files.hidden, NULL, 0, 0, 1, ""}, {"load", &show_load, NULL, 1, 0, 1, ""},
     {"song", &show_song, NULL, 1, 0, 1, ""}, {"visualizer", &visualizer, NULL, 1, 0, 1, ""},
@@ -7176,6 +7197,14 @@ static const char *read_settings(bool first)
                 to++;
             good = to < BORDERS;
             use_borders((Borders)(to = good ? to : AS_FRAMES));
+        } else if (i == 8) {
+            char before[80], after[80];
+            panel_folded(before, sizeof before);
+            good = panel_fold_choose(v);
+            if (!good)
+                panel_fold_choose("");
+            panel_folded(after, sizeof after);
+            old = to + (strcmp(before, after) != 0);
         } else if (i == 5) {
             good = panel_choose(v);
             if (!good)

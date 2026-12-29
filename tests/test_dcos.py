@@ -527,7 +527,7 @@ def test_each_tab_has_its_own_parts(t):
     t.see("2 shell +1")
     a, b = names_seen(t)
     assert a[0] < b[0] and a[1] == b[1], t.screen()
-    x = at(t, "\u251c\u2500 PROGRAMS")[0]
+    x = at(t, "\u251c\u25be PROGRAMS")[0]
     rows = [r[x:].strip() for r in t.screen().split("\n")]
     begin = next(i for i, r in enumerate(rows) if "PROGRAMS" in r)
     listed = [r.strip("\u2502").split() for r in rows[begin + 1:rows.index("\u2570" + "\u2500" * 25 + "\u256f")]]
@@ -1363,12 +1363,12 @@ def test_every_setting_is_told(t):
     with open(top + "/src/main.c") as f:
         table = f.read().split("} settings[] = {")[1].split("};")[0]
     names = re.findall(r'\{(?:\.key = )?"(\w+)"', table)
-    assert len(names) == 28
+    assert len(names) == 29
     assert sorted(names) == sorted(re.findall(r"^#?(\w+) = ", said, re.M))
     # The values that are told to be the default ones are.
     usual = dict(re.findall(r'\{"(\w+)", \S+ \S+ (\d+)', table))
     for k, v in re.findall(r"^(\w+) = (\S+)", said, re.M):
-        if k not in ("prefix", "tabs", "files", "panel", "panel_parts", "panel_columns", "borders"):
+        if k not in ("prefix", "tabs", "files", "panel", "panel_parts", "panel_columns", "borders", "panel_folded"):
             assert {"yes": "1", "no": "0"}.get(v, v) == usual[k], k
 
 
@@ -2684,7 +2684,7 @@ def border(t):
 
 def head(t, name, right):
     """Waits for the line that a part of the panel begins with. It goes from edge to edge."""
-    t.wait(lambda: re.search(f"[\u251c\u256d]\u2500 {re.escape(name)} \u2500+ {right} \u2500[\u2524\u256e]$", t.screen(), re.M), f"no line for {name}")
+    t.wait(lambda: re.search(f"[\u251c\u256d]\u25be {re.escape(name)} \u2500+ {right} \u2500[\u2524\u256e]$", t.screen(), re.M), f"no line for {name}")
 
 
 def test_files_as_a_tab(t):
@@ -2894,8 +2894,9 @@ def test_panel(t):
     assert "CPU" not in rows[29]         # and not on the last line too
     cpu = next(i for i, r in enumerate(rows) if r[94:].startswith(" CPU"))
     assert cpu == 2 and rows[3][94:].startswith(" MEM") and rows[4][94:].startswith(" DISK")
-    assert rows[1][93:] == "\u256d\u2500 SYSTEM " + "\u2500" * 16 + "\u256e"
-    assert rows[25][93:] == "\u251c\u2500 PROGRAMS " + "\u2500" * 14 + "\u2524" and rows[27][94:].startswith(" 2 dctop")
+    assert rows[1][93:] == "\u256d\u25be SYSTEM " + "\u2500" * 16 + "\u256e"
+    k = next(i for i, r in enumerate(rows) if "PROGRAMS" in r)
+    assert k < 9 and rows[k][93:] == "\u251c\u25be PROGRAMS " + "\u2500" * 14 + "\u2524" and rows[k + 2][94:].startswith(" 2 dctop")
     assert rows[28][93:] == "\u2570" + "\u2500" * 25 + "\u256f"
     t.keys("C-Space", "z")               # the whole window: on two lines
     t.see("size 25 120")
@@ -3007,6 +3008,82 @@ def test_panel_with_the_mouse(t):
     t.wait(lambda: t.config() == "panel_width = 33\n", "not saved")
     click(t, 90, next(i for i, r in enumerate(t.screen().split("\n")) if i and "2 dctop" in r[87:]), 1)
     t.see("Close dctop?")
+
+
+def test_parts_of_the_panel_fold(t):
+    d = Docker(t, dict(WELL))
+    clock_file(t, 84)
+    t.window()
+    t.start(h=40)
+    head(t, "DCDOCKER", "2/5")
+    head(t, "\u25cf DCBOARD", "1:24")
+    rows = [r.split() for r in side(t)]
+    heads = [i for i, r in enumerate(rows) if r and r[0] == "\u25be"]
+    assert len(heads) == 4 and all(not rows[i - 1] for i in heads[1:]), rows     # an empty line above each
+    saved = lambda: re.findall("^panel_folded = (.*)$", open(t.home + "/.config/dcos/config").read(), re.M)
+    x, y = at(t, "DCDOCKER")
+    click(t, x, y)
+    t.gone("all is well")
+    t.see("\u251c\u25b8 DCDOCKER ")
+    t.wait(lambda: saved() == ["docker"], "not saved")
+    assert "2/5" in t.screen() and at(t, "DCBOARD")[1] == at(t, "DCDOCKER")[1] + 1, t.screen()
+    click(t, *at(t, "SYSTEM"))
+    t.gone(" MEM ")
+    t.wait(lambda: re.search(r"\u25b8 SYSTEM \u2500+ CPU \d+% \u2500", t.screen()), "no load on the folded line")
+    assert saved() == ["system docker"], t.screen()
+    click(t, at(t, "1:24")[0], at(t, "1:24")[1])     # any place on the line
+    t.gone("SPARK-42")
+    t.keys("C-Space", ":")
+    t.type("open the programs")
+    t.see("Panel: fold or open the programs")
+    t.keys("Enter")
+    t.see("\u25b8 PROGRAMS")
+    t.wait(lambda: saved() == ["system docker task programs"], "not saved")
+    assert "The new settings" not in t.screen()
+    rows = side(t)
+    assert "PROGRAMS" in rows[2] and rows[2].endswith(" 1 \u2500\u2524"), rows
+    assert "DCDOCKER" in rows[36] and "DCBOARD" in rows[37], rows                # at the bottom
+    t.tmux("kill-server")
+    t.start("--new", boot=False, h=40)               # it is remembered
+    t.see("\u25b8 DCDOCKER")
+    t.see("\u25b8 SYSTEM")
+    assert " MEM " not in t.screen() and "SPARK-42" not in t.screen()
+    t.tmux("resize-window", "-t", "t", "-x", "120", "-y", "10")
+    t.wait(lambda: "\u25b8 PROGRAMS" in t.screen() and len(t.screen().rstrip().split("\n")) <= 10, "not in a low window")
+    t.tmux("resize-window", "-t", "t", "-x", "120", "-y", "40")
+    t.wait(lambda: at(t, "DCBOARD")[1] == 37, "not high")
+    for name in ("SYSTEM", "DCDOCKER", "DCBOARD", "PROGRAMS"):
+        click(t, *at(t, name))
+        t.see("\u25be " + ("\u25cf " if name == "DCBOARD" else "") + name)
+    t.see("all is well")
+    t.see("SPARK-42")
+    t.wait(lambda: saved() == ["none"], "not saved")
+    d.s.close()
+
+
+def test_order_of_the_panel(t):
+    d = Docker(t, dict(WELL))
+    clock_file(t, 84)
+    names = lambda: [n for r in side(t) for n in ("SYSTEM", "PROGRAMS", "DCDOCKER", "DCBOARD") if n in r]
+    ours = ["SYSTEM", "PROGRAMS", "DCDOCKER", "DCBOARD"]
+    # the usual order of older versions is in the settings of many, and means the usual one
+    t.window("panel_parts = cpu memory disk network battery docker task song programs\n")
+    t.start(h=40)
+    t.wait(lambda: names() == ours, "not the usual order")
+    rows = side(t)
+    assert rows[37].strip().startswith("Mouse lock"), rows                       # the last one is at the bottom
+    assert at(t, "PROGRAMS")[1] < 9 and at(t, "DCDOCKER")[1] > 30, rows
+    for i in range(8):
+        t.keys("C-Space", "$")
+    t.wait(lambda: "9 shell" in "\n".join(side(t)), "not nine")
+    t.tmux("resize-window", "-t", "t", "-x", "120", "-y", "16")                  # too many programs: the others have room
+    t.wait(lambda: names()[-3:] == ours[1:] and "9 shell" not in "\n".join(side(t)), "no room for the others")
+    t.file(".config/dcos/config", "panel_parts = cpu docker task programs\n", t.home)
+    t.tmux("kill-server")
+    t.start("--new", boot=False, h=40)
+    t.wait(lambda: names() == ["SYSTEM", "DCDOCKER", "DCBOARD", "PROGRAMS"], "not the order of the settings", 9)
+    t.wait(lambda: "1 shell" in side(t)[37], "the programs are not at the bottom")
+    d.s.close()
 
 
 def test_panel_settings(t):
@@ -3136,23 +3213,24 @@ def test_docker_on_the_panel(t):
     t.program("dcdocker")
     t.window()
     t.start(h=40)
-    head(t, "DOCKER", "2/5")
+    head(t, "DCDOCKER", "2/5")
     assert d.asked[0] == "GET /containers/json?all=1 HTTP/1.0", d.asked
     rows = side(t)
     k = next(i for i, r in enumerate(rows) if "DOCKER" in r)
-    assert not rows[k + 1].strip(), rows
+    assert rows[k + 1].strip() == "all is well" and k + 1 == 37, rows     # at the bottom
     d.of.update(api=("exited", "Exited (1) 2 minutes ago"), db=("running", "Up 1 hour (unhealthy)"),
                 worker=("restarting", "Restarting (2) 3 seconds ago"))
-    head(t, "DOCKER", "3/8")
-    assert [r.split() for r in side(t)[k + 1:k + 4]] == [["\u2717", "api", "exited", "(1)"], ["\u21bb", "worker", "restarting"],
+    head(t, "DCDOCKER", "3/8")
+    below = lambda n: side(t)[at(t, "DCDOCKER")[1] + 1:][:n]   # it grows upwards
+    assert [r.split() for r in below(3)] == [["\u2717", "api", "exited", "(1)"], ["\u21bb", "worker", "restarting"],
                                                         ["!", "db", "unhealthy"]], t.screen()
     d.of["worker"] = ("running", "Up 1 second")       # between two attempts
     d.of["a-container-with-a-very-long-name"] = ("dead", "Dead")
     d.of["b"] = ("exited", "Exited (127) About an hour ago")
     t.see("+2 more")
-    assert [r.split() for r in side(t)[k + 1:k + 5]] == [["\u2717", "a-container-with-a-very-lo"[:21]], ["\u2717", "api", "exited", "(1)"],
+    assert [r.split() for r in below(4)] == [["\u2717", "a-container-with-a-very-lo"[:21]], ["\u2717", "api", "exited", "(1)"],
                                                         ["\u2717", "b", "exited", "(127)"], ["+2", "more"]], t.screen()
-    click(t, *at(t, "DOCKER"))
+    click(t, *at(t, "+2 more"))
     t.see("dcdocker <>")
     t.keys("C-Space", "1")
     t.wait(lambda: "1 shell \u00d7" in tab_row(t), "not the shell")
@@ -3199,11 +3277,6 @@ def test_docker_opens_a_container(t):
     t.see("dcdocker <api>")
     click(t, *at(t, "! db"))                          # that one is open already
     t.see("dcdocker <db>")
-    assert "4 dc" not in t.screen()
-    t.keys("C-Space", "1")
-    t.wait(lambda: "1 shell \u00d7" in tab_row(t), "not the shell")
-    click(t, *at(t, "DOCKER"))                        # any of them
-    t.wait(lambda: "2 dcdocker" in tab_row(t) and "1 shell \u00d7" not in tab_row(t), "not shown")
     assert "4 dc" not in t.screen()
     d.s.close()
 
@@ -3286,7 +3359,7 @@ def test_docker_news_can_be_left_out(t):
     d = Docker(t, {"api": ("running", "Up 1 minute")})
     t.window("docker_news = no\n")
     t.start()
-    head(t, "DOCKER", "1/1")
+    head(t, "DCDOCKER", "1/1")
     d.of["api"] = ("exited", "Exited (3) 1 second ago")
     t.see("\u2717 api")
     time.sleep(0.3)
@@ -3346,10 +3419,10 @@ def test_task_on_the_panel(t):
     t.start(h=40)
     t.see("PROGRAMS")
     path = clock_file(t, 84)
-    head(t, "\u25cf SPARK-42", "1:24")
+    head(t, "\u25cf DCBOARD", "1:24")
     rows = side(t)
-    k = next(i for i, r in enumerate(rows) if "SPARK-42" in r)
-    assert rows[k + 1].split()[:3] == ["Mouse", "lock", "in"] and not rows[k + 2].strip(), t.screen()
+    k = next(i for i, r in enumerate(rows) if "DCBOARD" in r)
+    assert rows[k + 1].strip() == "SPARK-42" and rows[k + 2].split()[:3] == ["Mouse", "lock", "in"] and k + 2 == 37, t.screen()
     clock_file(t, 600, "HOME-2", "\u00c4iti \x1b[31m\u65e5\u672c")
     t.see("HOME-2")
     t.see("10:00")
@@ -3411,11 +3484,11 @@ def test_task_elsewhere_in_ascii_and_left_out(t):
     os.rename(path, t.home + "/state/dcboard/now")
     t.window()
     t.start("--ascii")
-    t.see("* SPARK-42")
+    t.see("* DCBOARD")
     assert t.screen().isascii(), t.screen()
     t.tmux("resize-window", "-t", "t", "-x", "120", "-y", "11")
     t.gone("Mouse lock")
-    t.see("* SPARK-42")
+    t.see("* DCBOARD")
     t.keys("C-Space", "q")
     t.wait(lambda: "done" in t.screen() or "?" in t.screen(), "no end")
 
@@ -3464,19 +3537,19 @@ def test_long_song_and_visualizer(t):
     t.wait(moved, "the names do not move", 14)
     assert len(seen) > 8
     now["state"] = "paused"
-    t.see("PAUSED")
+    t.see("paused")
     t.see(" A Very Long Evening Wal")
     n = len(asked)
     time.sleep(.5)
     assert len(asked) <= n + 1           # it rests
     now["state"] = "playing"
-    t.see("PLAYING")
+    t.gone("paused")
     t.file(".config/dcos/config", "visualizer = no\n", t.home)
     t.keys("C-Space", "d")
     t.see("code 0 done")
     t.tmux("kill-server")
     t.start(boot=False, h=40)
-    t.see("PLAYING")
+    t.see("DCAMP")
     n = len(asked)
     time.sleep(.5)
     assert len(asked) <= n + 1 and not bars()
@@ -3496,14 +3569,14 @@ def test_radio_has_no_time_line(t):
     rows = [r.strip() for r in side(t)]
     i = rows.index("Night")
     assert rows[i + 1] == "Radio" and re.match("\u25c2\u25c2  \u25aa\u25aa  \u25b8\u25b8 +\\d+:\\d\\d$", rows[i + 2]), rows
-    assert "\u2588" in rows[i + 3] and not any(rows[i + 4:36]) and rows[36].startswith("\u2500 PROGRAMS"), rows
+    assert "\u2588" in rows[i + 3] and not any(rows[i + 4:36]) and rows[36].startswith("\u25be PROGRAMS"), rows
     t.tmux("resize-window", "-t", "t", "-x", "120", "-y", "10")
-    t.gone("PLAYING")
+    t.gone("DCAMP")
     t.see("\u266a Night")
     rows = [r.strip() for r in side(t)]
     assert "\u25b8\u25b8" in rows[rows.index("\u266a Night") + 1] and not line(), rows
     t.tmux("resize-window", "-t", "t", "-x", "120", "-y", "40")
-    t.see("PLAYING")
+    t.see("DCAMP")
     t.keys("C-Space", "i")
     t.see("Night  Radio")
     assert "\u2501" not in t.screen().split("\n")[37].split("\u25c2\u25c2")[1]
@@ -3629,7 +3702,7 @@ def test_song_on_the_panel(t):
     s, now, done, asked = play(t, False)
     t.window()
     t.start(h=40)
-    t.see("PLAYING")
+    t.see("DCAMP")
     t.see("Evening Walk")
     t.see("The Lanterns")
     t.see("3/12")
@@ -3639,7 +3712,7 @@ def test_song_on_the_panel(t):
     assert "\u266a" not in t.screen().split("\n")[39]
     x, y = at(t, "\u25c2\u25c2")
     click(t, x + 4, y)
-    t.see("PAUSED")
+    t.see("paused")
     click(t, x, y)
     click(t, x + 8, y)
     t.wait(lambda: done == ["toggle", "previous", "next"], "not the buttons")
@@ -3653,7 +3726,16 @@ def test_song_on_the_panel(t):
     t.keys("C-Space", ":")
     t.type("play or pause")
     t.keys("Enter")
-    t.see("PLAYING")
+    t.gone("paused")
+    click(t, *at(t, "DCAMP"))            # folded it is one line
+    t.gone("Evening Walk")
+    t.see("\u25b8 DCAMP ")
+    now["state"] = "paused"
+    t.see("paused")
+    now["state"] = "playing"
+    t.gone("paused")
+    click(t, *at(t, "DCAMP"))
+    t.see("Evening Walk")
     t.keys("C-Space", "i")
     t.see("on two lines")
     t.type(" ")

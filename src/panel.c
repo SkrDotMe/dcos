@@ -14,8 +14,11 @@
 /* ---- what is shown ----------------------------------------------------- */
 
 static const char *const part_name[PARTS] = {"cpu", "memory", "disk", "network", "battery", "docker", "task", "song", "programs"};
-static Part parts[PARTS] = {PART_CPU, PART_MEMORY, PART_DISK, PART_NETWORK, PART_BATTERY, PART_DOCKER, PART_TASK, PART_SONG, PART_PROGRAMS};
-static int nparts = PARTS;
+static const Part usual_parts[PARTS] = {PART_CPU, PART_MEMORY, PART_DISK, PART_NETWORK, PART_BATTERY, PART_PROGRAMS, PART_DOCKER, PART_TASK, PART_SONG};
+/* The usual order until 0.36. It is in the settings of those who have edited them, but was not chosen. */
+static const Part usual_before[PARTS] = {PART_CPU, PART_MEMORY, PART_DISK, PART_NETWORK, PART_BATTERY, PART_DOCKER, PART_TASK, PART_SONG, PART_PROGRAMS};
+static Part parts[PARTS];
+static int nparts;
 
 bool panel_choose(const char *names)
 {
@@ -35,11 +38,10 @@ bool panel_choose(const char *names)
             to[n++] = (Part)p;
         s += len;
     }
-    for (int p = 0; !n && p < PARTS; p++)
-        parts[p] = (Part)p;
-    if (n)
-        memcpy(parts, to, (size_t)n * sizeof *to);
-    nparts = n ? n : PARTS;
+    if (!n || (n == PARTS && memcmp(to, usual_before, sizeof to) == 0))
+        memcpy(to, usual_parts, sizeof to), n = PARTS;
+    memcpy(parts, to, (size_t)n * sizeof *to);
+    nparts = n;
     return true;
 }
 
@@ -49,6 +51,40 @@ bool panel_has(Part p)
         if (parts[i] == p)
             return true;
     return false;
+}
+
+static const char *const fold_name[FOLDS] = {"system", "docker", "task", "song", "programs"};
+static bool folded[FOLDS];
+
+bool panel_fold_choose(const char *names)
+{
+    bool to[FOLDS] = {false};
+    for (const char *s = names; *(s += strspn(s, " ,\t"));) {
+        size_t len = strcspn(s, " ,\t");
+        int f = 0;
+        while (f < FOLDS && (strlen(fold_name[f]) != len || strncmp(fold_name[f], s, len) != 0))
+            f++;
+        if (f < FOLDS)
+            to[f] = true;
+        else if (len != 4 || strncmp(s, "none", 4) != 0)
+            return false;
+        s += len;
+    }
+    memcpy(folded, to, sizeof folded);
+    return true;
+}
+
+void panel_fold(int which) { folded[which] = !folded[which]; }
+
+void panel_folded(char *names, size_t size)
+{
+    size_t n = 0;
+    names[0] = 0;
+    for (int f = 0; f < FOLDS && n < size; f++)
+        if (folded[f])
+            n += (size_t)snprintf(names + n, size - n, "%s%s", n ? " " : "", fold_name[f]);
+    if (!n)
+        snprintf(names, size, "none");
 }
 
 /* The last readings, the newest at the end. Below 0: there was none. */
@@ -189,6 +225,8 @@ static void at_right(int x, int y, int w, Style s, const char *t)
 
 /* ---- the lines between the parts ---------------------------------------- */
 
+static const char docker_name[] = "DCDOCKER", task_name[] = "DCBOARD", song_name[] = "DCAMP"; /* the programs that they are from */
+
 /* A title is so far from the end of its line. */
 static int title_in(void) { return look == AS_BARS ? 1 : 2; }
 static int title_back(void) { return look == AS_BARS ? DK_PANEL : DK_BG; }
@@ -205,12 +243,15 @@ static void rule(int x, int y, int w)
     scr_meet(x + w, y, MEET_LEFT);
 }
 
-/* What is told on it: a name at the left end, and something at the right end. */
-static void title(int x, int y, int w, const char *icon, int hue, const char *name, int role, const char *right, int right_role)
+/* What is told on it: a name at the left end, and something at the right end. arrow: before
+ * the name, or NULL. */
+static void title(int x, int y, int w, const char *arrow, const char *icon, int hue, const char *name, int role, const char *right, int right_role)
 {
-    int bg = title_back(), rn = scr_width(right), n = scr_width(name);
-    x += title_in();
-    w -= 2 * title_in();
+    int bg = title_back(), rn = scr_width(right), n = scr_width(name), before = arrow ? 2 : title_in();
+    if (arrow)
+        scr_text(x, y, 1, scr_style(DK_DIM, bg, 0), arrow);
+    x += before;
+    w -= before + title_in();
     int room = w - (rn ? rn + (look == AS_BARS ? 1 : 3) : 0), in = icon && room >= n + 2 ? 2 : 0;
     if (n > room && (n <= 4 || room < 3))
         n = 0; /* a part of a short name tells nothing */
@@ -220,6 +261,8 @@ static void title(int x, int y, int w, const char *icon, int hue, const char *na
         if (in)
             scr_text(x, y, 1, scr_style(hue, bg, 0), icon);
         scr_text(x + in, y, n, scr_style(role, bg, VA_BOLD), name);
+        if (strcmp(name, docker_name) == 0 || strcmp(name, task_name) == 0 || strcmp(name, song_name) == 0)
+            scr_text(x + in, y, imin(n, 2), scr_style(DK_ACCENT, bg, VA_BOLD), "DC");
     }
     if (rn) {
         rn = imin(rn, w);
@@ -315,12 +358,17 @@ static int docker_count(char out[32])
     return c->bad ? trouble_role(c->of) : DK_TEXT;
 }
 
+/* When there is nothing else to tell. */
+static const char *docker_well(void) { return docker_get()->running == docker_get()->n ? "all are running" : "all is well"; }
+
 /* Those in trouble and the busiest ones. */
 static void side_docker(int x, int y, int w)
 {
     const Containers *c = docker_get();
     const Container *busy[BUSIEST];
     char t[32];
+    if (!c->bad && !busy_rows)
+        scr_text(x, y, w, scr_style(DK_DIM, DK_BG, 0), docker_well());
     for (int i = 0; i < imin(c->bad, WORST); i++)
         trouble(x, y++, w, &c->of[i]);
     if (c->bad > WORST) {
@@ -358,6 +406,17 @@ static void task_title(int x, int y, int w)
         scr_text(x + n, y, 1, scr_style(DK_DIM, DK_BG, 0), plain ? "~" : "\u2026");
 }
 
+static bool task_on_a_line(int w) { return scr_width(task_get()->key) + 1 + scr_width(task_get()->title) <= w; }
+
+/* Its key and title, on two lines if there are rows for that and one is too short. */
+static void task_text(int x, int y, int w, int rows)
+{
+    int n = scr_text(x, y, w, scr_style(DK_S1 + task_get()->color - 1, DK_BG, VA_BOLD), task_get()->key) + 1;
+    if (rows > 1)
+        task_title(x, y + 1, w);
+    else if (w - n >= 3)
+        task_title(x + n, y, w - n);
+}
 /* ---- the song ---------------------------------------------------------- */
 
 /* A text that is too long goes slowly to its end and back while the song plays. */
@@ -474,6 +533,8 @@ int panel_volume(int right, int y)
 static bool grouped(Part p) { return p == PART_DOCKER || p == PART_TASK || p == PART_SONG || p == PART_PROGRAMS; }
 static Spot spot_of(Part p) { return p == PART_DOCKER ? ON_DOCKER : p == PART_TASK ? ON_TASK : p == PART_SONG ? ON_SONG : p == PART_PROGRAMS ? ON_NOTHING : ON_LOAD; }
 
+static Fold fold_of(Part p) { return p == PART_DOCKER ? FOLD_DOCKER : p == PART_TASK ? FOLD_TASK : p == PART_SONG ? FOLD_SONG : p == PART_PROGRAMS ? FOLD_PROGRAMS : FOLD_SYSTEM; }
+
 static bool here(Part p, const Facts *f, int programs)
 {
     Meter m;
@@ -488,47 +549,64 @@ static bool here(Part p, const Facts *f, int programs)
 }
 
 /* The name and the most important number, on the line x..x+w, or without a line for one that
- * needs the room. */
-static void head(Part p, int x, int y, int w, bool line)
+ * needs the room. A click folds or unfolds it, unless it is not foldable. */
+static void head(Part p, int x, int y, int w, bool line, bool foldable, const Facts *f, int programs)
 {
     const Song *s = song_get();
-    const char *icon = NULL, *name = "SYSTEM";
+    const char *icon = NULL, *name = "SYSTEM", *arrow = NULL;
     char t[48] = "";
     int hue = DK_ACCENT, role = DK_DIM, right = DK_DIM;
+    bool closed = folded[fold_of(p)];
     if (p == PART_DOCKER) {
-        icon = I_DOCKER, hue = DK_S3, name = "DOCKER";
+        icon = I_DOCKER, hue = DK_S3, name = docker_name;
         right = docker_count(t);
     } else if (p == PART_TASK) {
-        icon = plain ? "*" : icon_or(I_TASK, "\u25cf"), name = task_get()->key;
-        role = DK_S1 + task_get()->color - 1;
+        icon = plain ? "*" : icon_or(I_TASK, "\u25cf"), name = task_name;
         hue = right = task_time(t);
     } else if (p == PART_SONG) {
-        icon = I_SONG, hue = DK_ACCENT2, name = s->playing ? "PLAYING" : "PAUSED";
-        if (s->index && s->queue > 1)
+        icon = I_SONG, hue = DK_ACCENT2, name = song_name;
+        if (!s->playing)
+            snprintf(t, sizeof t, "paused");
+        else if (s->index && s->queue > 1)
             snprintf(t, sizeof t, "%d/%d", s->index, s->queue);
     } else if (p == PART_PROGRAMS) {
         icon = I_LAYOUT, name = "PROGRAMS";
+        if (closed)
+            snprintf(t, sizeof t, "%d", programs);
     } else {
         icon = I_LOAD;
+        if (closed && f->load.cpu >= 0) {
+            snprintf(t, sizeof t, "CPU %d%%", f->load.cpu);
+            right = hot(f->load.cpu, DK_DIM);
+        }
     }
     if (p != PART_TASK && !icons_on())
         icon = NULL;
-    spot(spot_of(p), 0, x, y, w, 1);
+    if (foldable)
+        arrow = plain ? closed ? "+" : "-" : closed ? "\u25b8" : "\u25be";
+    spot(foldable ? ON_FOLD : spot_of(p), foldable ? (int)fold_of(p) : 0, x, y, w, 1);
     if (line) {
-        title(x, y, w, icon, hue, name, role, t, right);
+        title(x, y, w, arrow, icon, hue, name, role, t, right);
         return;
     }
     int in = icon ? 2 : 0, room = w - 2 - scr_width(t) - 1;
+    if (arrow) {
+        scr_text(x, y, 1, scr_style(DK_DIM, DK_BG, 0), arrow);
+        in++, room--; /* some air after it */
+    }
     if (icon)
-        scr_text(x + 1, y, 1, scr_style(hue, DK_BG, 0), icon);
+        scr_text(x - 1 + in, y, 1, scr_style(hue, DK_BG, 0), icon);
     scr_text(x + 1 + in, y, room - in, scr_style(role, DK_BG, VA_BOLD), name);
+    if (name == docker_name || name == task_name || name == song_name)
+        scr_text(x + 1 + in, y, imin(room - in, 2), scr_style(DK_ACCENT, DK_BG, VA_BOLD), "DC");
     at_right(x + 1, y, w - 2, scr_style(right, DK_BG, VA_BOLD), t);
 }
 
 /* ---- at the side ------------------------------------------------------- */
 
 /* From the roomy one to the one that needs the fewest lines, which has no lines between its parts. */
-enum { ROOMY, CLOSE, TIGHT };
+enum { SPACED, ROOMY, CLOSE, TIGHT }; /* SPACED: with an empty line after each part */
+static int text_w; /* the columns of the text */
 
 /* Below the line that it begins with, if there is one. */
 static int rows_of(Part p, int level, int programs)
@@ -536,10 +614,10 @@ static int rows_of(Part p, int level, int programs)
     const Song *s = song_get();
     bool first = level == TIGHT; /* its name needs a line */
     switch (p) {
-    case PART_SONG: return 2 + (s->duration > 0) + (level == ROOMY) * ((s->artist[0] != 0) + (level_room && song_levels(&(int){0})));
+    case PART_SONG: return 2 + (s->duration > 0) + (level <= ROOMY) * ((s->artist[0] != 0) + (level_room && song_levels(&(int){0})));
     case PART_PROGRAMS: return programs + first;
-    case PART_DOCKER: return first ? 1 : imin(docker_get()->bad, WORST + 1) + (level == ROOMY) * busy_rows;
-    case PART_TASK: return first || task_get()->title[0];
+    case PART_DOCKER: return first ? 1 : imax(imin(docker_get()->bad, WORST + 1) + (level <= ROOMY) * busy_rows, 1);
+    case PART_TASK: return level <= ROOMY && task_get()->title[0] && !task_on_a_line(text_w) ? 2 : 1;
     default: return 1;
     }
 }
@@ -547,13 +625,34 @@ static int rows_of(Part p, int level, int programs)
 /* Does the part begin with a line? last: the one above it, or -1. */
 static bool lined(int last, Part p, int level) { return level != TIGHT && (last < 0 || grouped((Part)last) || grouped(p)); }
 
+/* The part and what is above it. rows: below its first line. */
+typedef struct { bool gap, line, closed; int rows; } Room;
+
+/* last: the part above it, or -1, and full: that has something below its first line. False if
+ * the part is not seen. */
+static bool room_of(Part p, const Facts *f, int level, int programs, int last, bool full, Room *r)
+{
+    if (!here(p, f, programs))
+        return false;
+    r->closed = folded[fold_of(p)];
+    if (r->closed && last >= 0 && !grouped(p) && !grouped((Part)last))
+        return false; /* the first of the system tells for all */
+    r->line = lined(last, p, level);
+    r->gap = level == SPACED && r->line && last >= 0 && full;
+    r->rows = !r->closed ? rows_of(p, level, programs) : level == TIGHT; /* its first line, if that is not on a line */
+    return true;
+}
+
 static int rows_all(const Facts *f, int level, int programs)
 {
     int n = 0, last = -1;
+    bool full = false;
+    Room r;
     for (int i = 0; i < nparts; i++) {
-        if (!here(parts[i], f, programs))
+        if (!room_of(parts[i], f, level, programs, last, full, &r))
             continue;
-        n += rows_of(parts[i], level, programs) + lined(last, parts[i], level);
+        n += r.gap + r.line + r.rows;
+        full = r.rows > 0;
         last = (int)parts[i];
     }
     return n;
@@ -563,14 +662,14 @@ static void side_song(int x, int y, int w, int level)
 {
     const Song *s = song_get();
     int n, in = level != TIGHT ? 0 : scr_text(x, y, 2, scr_style(DK_ACCENT2, DK_BG, 0), plain ? "" : icon_or(I_SONG " ", "\u266a "));
-    bool artist = level == ROOMY && s->artist[0];
+    bool artist = level <= ROOMY && s->artist[0];
     spot(ON_SONG, 0, x, y, w, 1 + artist);
     slide(x + in, y++, w - in, scr_style(s->playing ? DK_BRIGHT : DK_TEXT, DK_BG, VA_BOLD), s->title);
     if (artist)
         slide(x, y++, w, scr_style(DK_DIM, DK_BG, 0), s->artist);
     y += song_bar(x, y, w);
     controls(x, y, w);
-    if (level == ROOMY && level_room && song_levels(&n))
+    if (level <= ROOMY && level_room && song_levels(&n))
         draw_levels(x, y + 1, w);
 }
 
@@ -607,7 +706,9 @@ static void side_meter(Part p, int x, int y, int w, const Facts *f)
 
 void panel_side(int x, int y, int w, int h, const Facts *f, const Programs *p, Borders how, bool joined)
 {
-    int level = ROOMY, last = -1, top = y;
+    int level = SPACED, last = -1, top = y;
+    bool full = false;
+    Room room;
     start();
     plain = scr_ascii_only();
     look = how;
@@ -618,48 +719,71 @@ void panel_side(int x, int y, int w, int h, const Facts *f, const Programs *p, B
         h--;
     }
     int end = y + h, cw = w - 2; /* the text has a column of air at both sides */
-    while (level < TIGHT && rows_all(f, level, p->programs) > h)
-        level++;
+    text_w = cw;
+    /* The other parts do not get smaller for the visualizer, nor for the busiest containers. */
+    int busy = panel_has(PART_DOCKER) && !folded[FOLD_DOCKER] ? docker_busiest((const Container *[BUSIEST]){0}, busiest) : 0;
+    int levels = visualizer && song_get()->on && panel_has(PART_SONG) && !folded[FOLD_SONG] ? cw : 0;
+    level_room = levels;
+    busy_rows = busy;
+    if (rows_all(f, SPACED, p->programs) > h) {
+        level_room = busy_rows = 0;
+        level = ROOMY;
+        while (level < TIGHT && rows_all(f, level, p->programs) > h)
+            level++;
+        if (level == ROOMY && rows_all(f, level, p->programs) < h)
+            level_room = levels;
+        if (level == ROOMY)
+            busy_rows = iclamp(h - rows_all(f, level, p->programs), 0, busy);
+    }
     if (level == TIGHT)
         y += look == AS_FRAMES;
-    /* The other parts do not get smaller for the visualizer, nor for the busiest containers. */
-    if (visualizer && song_get()->on && panel_has(PART_SONG) && level == ROOMY && rows_all(f, level, p->programs) < h)
-        level_room = cw;
-    if (panel_has(PART_DOCKER) && level == ROOMY)
-        busy_rows = iclamp(h - rows_all(f, level, p->programs), 0, docker_busiest((const Container *[BUSIEST]){0}, busiest));
+    int all = rows_all(f, level, p->programs), room_h = end - y, used = 0;
+    bool after = false; /* the programs have been */
     for (int i = 0; i < nparts; i++) {
         Part part = parts[i];
-        if (!here(part, f, p->programs))
+        if (!room_of(part, f, level, p->programs, last, full, &room)) {
+            after |= part == PART_PROGRAMS;
             continue;
-        int r = rows_of(part, level, p->programs);
-        bool line = lined(last, part, level);
+        }
+        bool first = level == TIGHT;
+        int r = room.rows, above = room.gap + room.line;
         if (part == PART_PROGRAMS)
-            r = imin(r, end - y - line);
-        if (y + line + r > end || r < 0 || (part == PART_PROGRAMS && r < 1))
+            r = imin(r, imax(r - imax(all - room_h, 0), 1 + first)); /* the others have their room */
+        if (part == PART_PROGRAMS)
+            r = imin(r, end - y - above);
+        if ((after && grouped(part)) || (part == PART_PROGRAMS && i == nparts - 1)) {
+            y = imax(y, end - (all - used)); /* this and the rest are at the bottom */
+            after = false;
+        }
+        after |= part == PART_PROGRAMS;
+        used += above + room.rows;
+        if (y + above + r > end || r < 0 || (r < 1 && part == PART_PROGRAMS && !room.closed))
             continue; /* a smaller one may have room */
         last = (int)part;
-        if (part == PART_PROGRAMS && i == nparts - 1)
-            y = end - r - line; /* the last ones are at the bottom */
-        if (line) {
+        full = r > 0;
+        y += room.gap;
+        if (room.line) {
             if (look != AS_FRAMES || y > top)
                 rule(x, y, w);
             if (look == AS_LINES && y == top)
                 scr_text(x - 1, y, 1, scr_style(DK_LINE, DK_BG, 0), plain ? "+" : joined ? "\u252c" : "\u256d");
-            head(part, x, y++, w, true);
+            head(part, x, y++, w, true, true, f, p->programs);
         }
-        bool first = level == TIGHT;
-        if (part == PART_SONG) {
+        if (room.closed) {
+            if (first)
+                head(part, x, y, w, false, true, f, p->programs);
+        } else if (part == PART_SONG) {
             side_song(x + 1, y, cw, level);
         } else if (part == PART_DOCKER || part == PART_TASK) {
             if (first)
-                head(part, x, y, w, false);
+                head(part, x, y, w, false, false, f, p->programs);
             else if (part == PART_DOCKER)
                 side_docker(x + 1, y, cw);
-            else if (r)
-                task_title(x + 1, y, cw);
+            else
+                task_text(x + 1, y, cw, r);
         } else if (part == PART_PROGRAMS) {
             if (first)
-                head(part, x, y, w, false);
+                head(part, x, y, w, false, true, f, p->programs);
             for (int k = 0; k < r - first; k++) {
                 p->program(k, x, y + first + k, w);
                 spot(ON_PROGRAM, k, x, y + first + k, w, 1);
@@ -693,31 +817,38 @@ static void low_part(Part p, int x, int y, int w, const Facts *f)
     char t[48];
     if (p == PART_DOCKER) {
         const Containers *c = docker_get();
-        head(p, x, y, w, true);
+        int role = docker_count(t);
+        bool fits = scr_width(docker_name) + scr_width(t) + 3 <= w - 2 * title_in();
+        title(x, y, w, NULL, icons_on() ? I_DOCKER : NULL, DK_S3, fits ? docker_name : "DOCKER", DK_DIM, t, role);
         if (c->bad)
             trouble(in, y + 1, cw, c->of);
         else
-            scr_text(in, y + 1, cw, scr_style(DK_DIM, DK_BG, 0), c->running == c->n ? "all are running" : "all is well");
+            scr_text(in, y + 1, cw, scr_style(DK_DIM, DK_BG, 0), docker_well());
     } else if (p == PART_TASK) {
         int hue = task_time(t), n = scr_width(t);
-        bool fits = scr_width(task_get()->key) + n + 3 <= w - 2 * title_in();
-        if (fits) {
-            head(p, x, y, w, true);
+        int room = w - 2 * title_in(), role = DK_S1 + task_get()->color - 1;
+        const char *icon = plain ? "*" : icon_or(I_TASK, "\u25cf"), *key = task_get()->key;
+        if (task_on_a_line(cw) && scr_width(task_name) + n + 3 <= room) {
+            title(x, y, w, NULL, icon, hue, task_name, DK_DIM, t, hue);
+            task_text(in, y + 1, cw, 1);
+        } else if (scr_width(key) + n + 3 <= room) {
+            title(x, y, w, NULL, icon, hue, key, role, t, hue);
+            task_title(in, y + 1, cw);
         } else { /* the key is not cut for the time */
-            title(x, y, w, NULL, 0, task_get()->key, DK_S1 + task_get()->color - 1, "", 0);
+            title(x, y, w, NULL, NULL, 0, key, role, "", 0);
             at_right(in, y + 1, cw, scr_style(hue, DK_BG, VA_BOLD), t);
+            task_title(in, y + 1, cw - n - 1);
         }
-        task_title(in, y + 1, fits ? cw : cw - n - 1);
     } else if (p == PART_NETWORK) {
         net_text(t, &f->net, false);
         bool fits = scr_width(t) + (look == AS_BARS ? 4 : 6) <= w - 2 * title_in();
-        title(x, y, w, icons_on() ? I_NETWORK : NULL, DK_S5, "NET", DK_DIM, fits ? t : "", DK_TEXT);
+        title(x, y, w, NULL, icons_on() ? I_NETWORK : NULL, DK_S5, "NET", DK_DIM, fits ? t : "", DK_TEXT);
         if (fits)
             graph(in, y + 1, cw, 1, true, most_net(cw), DK_S5);
         else
             net_line(in, y + 1, cw, &f->net);
     } else if (meter(p, f, &m)) {
-        title(x, y, w, icons_on() ? m.icon : NULL, m.hue, m.name, DK_DIM, m.text, m.role);
+        title(x, y, w, NULL, icons_on() ? m.icon : NULL, m.hue, m.name, DK_DIM, m.text, m.role);
         if (p == PART_CPU)
             graph(in, y + 1, cw, 1, false, 1, m.hue);
         else

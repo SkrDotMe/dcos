@@ -389,10 +389,10 @@ there.
 | `DISK` | how full the disk of the folder is |
 | `NET` | bytes in a second from the network and to it |
 | `BAT` | the battery, if there is one; `+` when it is charged |
-| `DOCKER` | how many of the containers run, and those in trouble by name |
-| `SPARK-42 1:24` | the task that the clock of dcboard runs for, and how long it has run |
-| `PLAYING` | the song in dcamp, also in one that runs elsewhere |
 | `PROGRAMS` | every program with its file, folder or command, how it is going, and its use of the processor |
+| `DCDOCKER` | how many of the containers run, and those in trouble by name |
+| `DCBOARD` | the task that the clock of dcboard runs for, and how long it has run |
+| `DCAMP` | the song in dcamp, also in one that runs elsewhere; `paused` when it does not play |
 
 The per cent of a program is that of one processor, as in dctop and top, so 200% is two of
 them. It has in it all that the program has started, such as the commands of a shell. `CPU`
@@ -409,7 +409,11 @@ of one processor that they use; `docker_top` tells how many, and 0 leaves them o
 come from the kernel (cgroup v2) and are no work for the daemon. They are not there when the
 daemon runs in another machine, as that of Docker Desktop does, or without root rights.
 
-A click on `DOCKER` opens dcdocker or goes to it. A click on a container opens a dcdocker
+A click on the name of a part folds it to one line, which still tells the most important
+number, and another click opens it. dcos remembers it (`panel_folded`), and `:` *Panel: fold or
+open* does the same without a mouse. This is for the panel at the side.
+
+A click below `DCDOCKER` opens dcdocker or goes to it. A click on a container opens a dcdocker
 that shows it, which needs dcdocker 0.4; an older one is opened as it is.
 
 When a container gets into trouble, dcos tells about it on a [card](#cards), or after you come
@@ -449,8 +453,10 @@ otherwise changed in dcamp.
 With the panel, the date and the time are at the right end of the first line. When there are
 many tabs, the date is the first to give room.
 
-`panel_parts` tells what there is and in which order. The programs are at the bottom of
-the panel when they are the last ones, as they are by default. When the window is low, the parts
+`panel_parts` tells what there is and in which order. What comes from the
+dc programs and is after `programs` is at the bottom of the panel, and so are the programs when
+they are the last ones. The usual order until 0.36, with the programs last, is taken as the one
+of today, as it is in the settings that were made then. When the window is low, the parts
 get closer to each other and have no lines between them. At the side the panel needs a
 window of 90 columns, and below the programs 60 columns and 16 lines. Without it the load
 and the song are on the last line, as told below.
@@ -687,7 +693,8 @@ files = tab           # or window: over the program; or side: always at the left
 panel = side          # or low: two lines below the programs, or none
 panel_columns = same  # with programs side by side: side, low, none; same is as panel, but low for side
 zoom_panel = yes      # no gives a program the whole window without the panel
-panel_parts = cpu memory disk network battery docker task song programs   # in this order
+panel_parts = cpu memory disk network battery programs docker task song   # in this order
+panel_folded = none   # or parts that are folded to a line: system docker task song programs
 panel_width = 26      # columns (20-60); moving the border sets it
 visualizer = yes      # no leaves out the visualizer of the song
 docker_top = 3        # so many of the busiest containers on the panel (0-9)

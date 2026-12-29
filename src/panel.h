@@ -11,6 +11,11 @@ typedef enum { PART_CPU, PART_MEMORY, PART_DISK, PART_NETWORK, PART_BATTERY, PAR
 /* Names between spaces, "" for all. False, and nothing changes, if one is not known. */
 bool panel_choose(const char *names);
 bool panel_has(Part p);
+/* The parts at the side fold to a line. Names as in the settings, or none. */
+typedef enum { FOLD_SYSTEM, FOLD_DOCKER, FOLD_TASK, FOLD_SONG, FOLD_PROGRAMS, FOLDS } Fold;
+bool panel_fold_choose(const char *names);
+void panel_fold(int which); /* or unfold */
+void panel_folded(char *names, size_t size);
 
 /* How its parts, and the programs of a divided tab, are kept apart. */
 typedef enum { AS_FRAMES, AS_LINES, AS_BARS, BORDERS } Borders;
@@ -43,8 +48,8 @@ void panel_low(int y, int w, const Facts *f, Borders how);
 int panel_volume(int right, int y);
 
 /* What the mouse is on. */
-typedef enum { ON_NOTHING, ON_LOAD, ON_DOCKER, ON_TASK, ON_SONG, ON_TOGGLE, ON_PREVIOUS, ON_NEXT, ON_TIME, ON_VOLUME, ON_PROGRAM } Spot;
-/* ref: the number of a program, the second of the song, or see panel_container. */
+typedef enum { ON_NOTHING, ON_LOAD, ON_DOCKER, ON_TASK, ON_SONG, ON_TOGGLE, ON_PREVIOUS, ON_NEXT, ON_TIME, ON_VOLUME, ON_PROGRAM, ON_FOLD } Spot;
+/* ref: a Fold, the number of a program, the second of the song, or see panel_container. */
 Spot panel_at(int x, int y, int *ref);
 /* Milliseconds until a long name of a song moves, or -1. */
 int panel_wait(uint64_t now);
