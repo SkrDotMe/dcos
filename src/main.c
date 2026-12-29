@@ -46,7 +46,7 @@
 #include "term.h"
 #include "text.h"
 
-#define VERSION "0.42.0"
+#define VERSION "0.42.1"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -2110,7 +2110,10 @@ static int draw_name(int x, int y, int w, const Pane *p, const Tab *of, Style st
     bool many = of && tab_panes(of, NULL) > 1;
     /* On the first line a name of its own does, and what has happened is told of the one it happened to. */
     bool names = many && (all_named || (row_named && !of->label[0] && !p->note));
-    if (many && !names)
+    bool alone = many && !names && !tight && of->label[0]; /* it tells enough */
+    if (alone)
+        busy_shell = false;
+    if (many && !names && !alone)
         snprintf(more, sizeof more, " +%d", tab_panes(of, NULL) - 1);
     if (names)
         names_of(of, name, sizeof name);
@@ -3153,7 +3156,7 @@ static const Hint help[] = {
     {"m", "turn the tab: side by side, or one above the other"},
     {"M", "move: arrows swap programs, 1-9 takes one to a tab,"},
     {" ", "n to its own, < > move the tab; Esc puts all back"},
-    {"g  G", "the group of the tab: join or make one, fold it"},
+    {"g  G", "put the tab in a group of many tabs, fold the group"},
     {"B", "what is around them: frames, lines or bars"},
     {"< > + -", "move the borders and the lines between programs"},
     {"PgUp PgDn", "read what has scrolled away in a shell"},
@@ -3162,7 +3165,7 @@ static const Hint help[] = {
     {"/", "find in what the program has written"},
     {"c", "choose text to copy: Space marks, y copies"},
     {"P", "paste what was copied last in dcos"},
-    {"r", "give a name to the tab"},
+    {"r", "give a name to the tab, instead of its programs"},
     {"d", "detach: leave everything running; dcos comes back"},
     {"x  t  q", "close the program, theme, quit"},
 };
@@ -3567,6 +3570,7 @@ static void marked_text(char *out, size_t size, int marked)
 }
 
 static int tile_at(int x, int y);
+static void group_done(const char *text);
 static void draw_status(void)
 {
     static const Hint after[] = {{"f", "files"}, {"i", "panel"}, {"w", "all"}, {"z", "zoom"}, {"a", "programs"}, {":", "find"}, {"1-9", "choose"},
@@ -3584,6 +3588,13 @@ static void draw_status(void)
         snprintf(before, sizeof before, "%.*s", (int)prompt.at, prompt.text);
         int bw = scr_tail(x, y, width - x - 10, scr_style(DK_TEXT, DK_PANEL, 0), before);
         scr_text(x + bw, y, width - x - bw - 1, scr_style(DK_TEXT, DK_PANEL, 0), prompt.text + prompt.at);
+        if (prompt.done == group_done) { /* this one is easy to take for the name of the tab */
+            char about[100];
+            snprintf(about, sizeof about, "A group is for many tabs. %s r names only this one", prefix_name);
+            int at = width - scr_width(about) - 1;
+            if (at > x + bw + scr_width(prompt.text + prompt.at) + 2)
+                scr_text(at, y, width - at, scr_style(DK_DIM, DK_PANEL, 0), about);
+        }
         scr_cursor(x + bw, y, true);
         return;
     }
@@ -4796,7 +4807,7 @@ static void ask_group_of(int i)
         if (groups[g].name[0] && k + strlen(groups[g].name) + 3 < sizeof others)
             snprintf(others + k, sizeof others - k, "%s%s", k ? ", " : "", groups[g].name);
     }
-    snprintf(t, sizeof t, others[0] ? "Group (%s, or a new one):" : "Name of a new group:%s", others);
+    snprintf(t, sizeof t, others[0] ? "Group of tabs (%s, or a new one):" : "Name of a new group of tabs:%s", others);
     ask(t, groups[tab_list[i].group].name, group_done, NULL);
 }
 

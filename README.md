@@ -318,7 +318,7 @@ it, a panel shows what can follow, and a click on it does the same. The keys are
 | `/` | find in what the program has written |
 | `c` | choose text to copy with the keys |
 | `P` | paste what was copied last in dcos |
-| `r` | give a name to the tab |
+| `r` | give a [name to the tab](#names-of-tabs), shown instead of its programs |
 | `[` `]` | an earlier command of the shell, a later one |
 | `y` | copy what the chosen command wrote, or else the last one |
 | `x`, `q` | close the program, quit |
@@ -368,7 +368,8 @@ programs that are started after that.
 
 ### Names of tabs
 
-`Ctrl+Space` `r` gives a tab a name of its own, such as `server`, and an empty name takes it away. The
+`Ctrl+Space` `r` gives a tab a name of its own, such as `server`, and an empty name takes it away. On the
+first line a tab with many programs then has only that name: `2 server`. The
 name is kept in a layout, and `dcos --do` finds the tab by it.
 
 ### Starting a program
@@ -602,6 +603,9 @@ name moves the line, as before.
 
 ### Groups of tabs
 
+A group is for many tabs that belong together. To name only the tab that you see, use
+[`Ctrl+Space` `r`](#names-of-tabs).
+
 `Ctrl+Space` `g` asks for the name of a group, such as `lantern` or `server`. A new name makes a group, and an
 empty one takes the tab out of its own. The tabs of a group are side by side after its name, and
 their numbers have its color, also on the panel and at a glance:
@@ -620,8 +624,8 @@ There can be eight groups. They are kept in [layouts](#layouts).
 ### Names on the tabs
 
 The tab has the names of its programs: `1 dcedit·shell·dctop`. When there is no room for that, only the
-chosen tab has them all, and the others tell of one program and how many more there are: `1 dcedit +2`. So does a tab
-with a name of its own, and one where something has happened. `r` gives it a name of its own. The cross of the tab closes all of its programs, and the
+chosen tab has them all, and the others tell of one program and how many more there are: `1 dcedit +2`. So does one
+where something has happened. `r` gives the tab a name of its own, which is then shown instead of them. The cross of the tab closes all of its programs, and the
 one beside the name of a program closes only that. In a window that is too small, only the one that
 has the keys is shown.
 

@@ -808,12 +808,13 @@ def test_groups(t):
     t.see("1 shell")
     programs(t, 4)
     t.keys("C-Space", "g")
-    t.see("Name of a new group:")
+    t.see("Name of a new group of tabs:")
+    t.see("A group is for many tabs. Ctrl+Space r names only this one")
     t.type("lantern\n")
     t.see("\u258clantern 5 p4 \u00d7")
     t.keys("C-Space", "2")
     t.keys("C-Space", "g")
-    t.see("Group (lantern, or a new one):")
+    t.see("Group of tabs (lantern, or a new one):")
     t.type("LANTERN\n")
     t.see("\u258clantern 4 p4  5 p1 \u00d7")
     ordered(t, "shell", "p2", "p3", "p4", "p1")
@@ -849,7 +850,7 @@ def test_groups(t):
     t.type("server\n")
     t.see("There is a group server already")
     t.keys("C-Space", "g")
-    t.see("Group (")
+    t.see("Group of tabs (")
     t.keys("C-u", "Enter")               # out of it
     ordered(t, "shell", "p2", "p4", "p5", "p3", "p1")
     t.see("\u258clantern 3  6 p1 \u00d7")
@@ -911,7 +912,7 @@ def test_order_at_a_glance(t):
     assert t.screen().count("\u258clantern") == 2, t.screen()
     t.keys("Home")
     t.keys("g")                          # a question comes over it
-    t.see("Group (lantern, or a new one):")
+    t.see("Group of tabs (lantern, or a new one):")
     t.see("5 p4 \u00d7")
     t.type("lantern\n")
     ordered(t, "p1", "p2", "shell", "p3", "p4")
@@ -1024,11 +1025,11 @@ def test_name_of_a_divided_tab(t):
     t.type("code\n")
     t.see("1 code \u00d7")
     t.keys("C-Space", "v")
-    t.see("1 code +1")
+    t.see("1 code \u00d7")
     assert do(t, "name", ".", "server")[0] == 0
     t.wait(lambda: [n[2] for n in names_seen(t)] == ["shell", "server"], "no name")
     assert [r[:2] for r in do_list(t)] == [["1.1", "shell"], ["1.2", "server"]]
-    t.see("1 code +1")
+    t.see("1 code \u00d7")
     for to in ("server", "1.2", "code", "1", "."):
         assert do(t, "send", to, f"echo to-$((1+1))-{to}")[0] == 0
         t.see(f"to-2-{to}")
@@ -1053,7 +1054,7 @@ def test_layout_with_divided_tabs(t):
     t.keys("C-Space", "r")
     t.see("Name of the tab:")
     t.type("logs\n")
-    t.see("2 logs +1")
+    t.see("2 logs")
     t.keys("C-Space", "1")
     t.keys("C-Space", ">")
     t.see("z zoom")
@@ -1073,7 +1074,7 @@ def test_layout_with_divided_tabs(t):
     assert "\ntab = 1 | (2 / 3)\nsizes = 55 50 50\n" in text and "\ntab = 4 / 5\nsizes = 50 50 50\nnamed = logs\n" in text, text
     assert "show = 3" in text, text
     t.keys("C-Space", "b")               # it is put in order again, and nothing is started twice
-    t.see("3 logs +1")
+    t.see("3 logs")
     t.keys("C-Space", ":")
     t.type("big")
     t.wait(lambda: re.search(r"\u2502 +big .*layout", t.screen()), "not found")
@@ -1088,7 +1089,7 @@ def test_layout_with_divided_tabs(t):
     t.tmux("kill-server")
     t.start("@big", w=140, h=36, boot=False)
     t.see("Layout big")
-    t.see("2 logs +1")
+    t.see("2 logs")
     t.wait(lambda: names_seen(t) == places, "not as it was")
 
 
@@ -3520,7 +3521,8 @@ def test_names_of_programs_on_the_tabs(t):
     t.keys("C-Space", "r")
     t.see("Name of the tab:")
     t.type("work\n")
-    t.see("2 work +1 \u00d7")
+    t.see("2 work \u00d7")
+    assert "work +" not in first_row(t)
 
 
 def test_date_and_time(t):
