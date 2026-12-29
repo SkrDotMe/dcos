@@ -511,7 +511,7 @@ the one that was divided. A tab has at most two columns and two rows, so these c
 ```
 
 The arrows after `Ctrl+Space` go to the program in that direction and `o` to the next one, and so
-does a click. The line with the name of the one that has the keys is highlighted. `z` gives it the
+does a click. The one that has the keys has a border in the accent color, and the cross that closes it. `z` gives it the
 whole window for a while. Drag the lines, or move them with `Ctrl+Space` `+` `-` (height) and `<` `>`
 (width). When a program is closed, the one next to it gets its room.
 
@@ -526,6 +526,15 @@ The tab has the name of the program that has the keys, and tells how many others
 `1 dcedit +2`. `r` gives it a name of its own. The cross of the tab closes all of its programs, and the
 one beside the name of a program closes only that. In a window that is too small, only the one that
 has the keys is shown.
+
+What is around the programs is chosen with `Ctrl+Space` `B`, with `:` *Borders of the programs*, or in the
+settings:
+
+| `borders =` | |
+|---|---|
+| `frame` | a frame around each program |
+| `line` | thin lines between them, which leaves a little more room |
+| `bar` | a bar with the name above each, and no lines. With less than 256 colors there are lines instead |
 
 ### What happened
 
@@ -689,6 +698,7 @@ load = yes            # no hides the load on the last line
 song = yes            # no hides the song on the last line
 git = yes             # no leaves git alone
 follow = yes          # with files = side: no keeps the program when you move in them
+borders = frame       # around the programs of a divided tab: frame, line, bar
 icons = no            # yes shows the icons of a Nerd Font
 tabs = round          # ends of the chosen tab with icons: round, slant, arrow, plain
 history = 3000        # lines kept of what a program writes (100-50000)

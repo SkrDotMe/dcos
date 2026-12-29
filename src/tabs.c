@@ -97,10 +97,14 @@ void tab_take(Tab *t, const Pane *p)
     tab_tidy(t);
 }
 
+static int gap = 1; /* columns between two side by side */
+
+void tab_close(bool yes) { gap = !yes; }
+
 /* The size of the first one of two. */
 static int first(int whole, int per_cent, bool column)
 {
-    int room = column ? whole - 1 : whole, least = imin(column ? 20 : 4, room / 2);
+    int room = column ? whole - gap : whole, least = imin(column ? 20 : 4, room / 2);
     return iclamp(whole * per_cent / 100, least, room - least);
 }
 
@@ -108,7 +112,7 @@ static Area divided(Area a, int per_cent, bool column, bool second)
 {
     int n = first(column ? a.w : a.h, per_cent, column);
     if (column)
-        return second ? (Area){a.x + n + 1, a.y, a.w - n - 1, a.h} : (Area){a.x, a.y, n, a.h};
+        return second ? (Area){a.x + n + gap, a.y, a.w - n - gap, a.h} : (Area){a.x, a.y, n, a.h};
     return second ? (Area){a.x, a.y + n, a.w, a.h - n} : (Area){a.x, a.y, a.w, n};
 }
 
@@ -129,7 +133,7 @@ Area tab_block(const Tab *t, const Pane *p, Area in)
 static Line line_of(Area a, int *at, bool column, int half)
 {
     Area b = divided(a, *at, column, true);
-    return column ? (Line){true, half, b.x - 1, a.y, a.h, at, a.x, a.w} : (Line){false, half, a.x, b.y, a.w, at, a.y, a.h};
+    return column ? (Line){true, half, b.x - 1, a.y, a.h, at, a.x - !gap, a.w} : (Line){false, half, a.x, b.y, a.w, at, a.y, a.h};
 }
 
 int tab_lines(Tab *t, Area in, Line out[3])

@@ -40,7 +40,7 @@ while True:
 
 # Most tests are about what is the same in both arrangements, and look at the files at
 # the left side. t.window() before the start takes the default one.
-SIDE = "files = side\npanel = none\n"
+SIDE = "files = side\npanel = none\nborders = line\n"
 
 
 class T:
@@ -88,7 +88,7 @@ class T:
         if not os.path.exists(self.home + "/.config/dcos/config"):
             return ""
         with open(self.home + "/.config/dcos/config") as f:
-            return f.read().replace(SIDE, "").replace("files = side\n", "files = tab\n").replace("panel = none\n", "panel = side\n")
+            return f.read().replace(SIDE, "").replace("files = side\n", "files = tab\n").replace("panel = none\n", "panel = side\n").replace("borders = line\n", "borders = frame\n")
 
     def read(self, name):
         with open(os.path.join(self.dir, name)) as f:
@@ -375,7 +375,7 @@ def click(t, x, y, button=0, up=True):
 def names_seen(t):
     """The names above the programs of a tab, with their places."""
     return sorted((y, m.start(1), m[1]) for y, r in enumerate(t.screen().split("\n")) if y
-                  for m in re.finditer("\u2500\u2500 (\\w+) \u00d7 \u2500", r))
+                  for m in re.finditer("\u2500 (\\w+)(?: [^\\s\u2500\u00d7]+)?(?: \u00d7)? (?=\u2500)", r))
 
 
 def test_two_programs(t):
@@ -441,7 +441,7 @@ def test_four_programs(t):
         t.see(word)
     a, b, c = names_seen(t)              # one at the left side, two at the right
     assert a[0] == b[0] == 1 < c[0] and a[1] < b[1] == c[1], t.screen()
-    t.see("\u251c\u2500\u2500 shell")
+    t.see("\u256d\u2500 shell")
     t.keys("C-Space", "s")
     t.see("This half has two programs already")
     t.keys("C-Space", "v")
@@ -454,7 +454,7 @@ def test_four_programs(t):
     t.type("echo f''our")
     t.keys("Enter")
     t.see("four")
-    t.see("\u253c")
+    t.see("\u256f\u2570")
     t.see("1 shell +3")
     for key in "sv":
         t.keys("C-Space", key)
@@ -492,8 +492,10 @@ def test_four_programs(t):
         time.sleep(0.15)
     t.wait(lambda: len(names_seen(t)) == 4, "not four")
     y, x, _ = names_seen(t)[0]
-    row = t.screen().split("\n")[y]
-    click(t, row.index("\u00d7"), y)     # the first one
+    row = lambda: t.screen().split("\n")[y]
+    click(t, x, y)                       # the first one
+    t.wait(lambda: "\u00d7" in row()[x:x + 20], "no cross")
+    click(t, row().index("\u00d7"), y)
     t.see("Close shell?")
     t.type("y")
     t.wait(lambda: len(names_seen(t)) == 3, "not closed")
@@ -525,7 +527,7 @@ def test_each_tab_has_its_own_parts(t):
     t.see("2 shell +1")
     a, b = names_seen(t)
     assert a[0] < b[0] and a[1] == b[1], t.screen()
-    rows = [r[r.index("PROGRAMS"):].split() if "PROGRAMS" in r else r.rsplit("\u2502", 1)[-1].split() for r in t.screen().split("\n")]
+    rows = [r[r.index("PROGRAMS"):].split() if "PROGRAMS" in r else re.split("[\u2502\u256e\u256f]", r)[-1].split() for r in t.screen().split("\n")]
     listed = rows[next(i for i, r in enumerate(rows) if r == ["PROGRAMS"]) + 1:-2]
     assert [r[0] for r in listed if r] == ["1", "shell", "2", "shell"], listed
     t.keys("C-Space", "p")
@@ -570,7 +572,7 @@ def test_turn_a_tab(t):
             t.see("PROGRAMS")                # the panel has room at the side again
             t.see("stays")
             t.type("echo wi''dth-$(tput cols)\n")   # and it knows its new size
-            t.see(f"width-{t.screen().split(chr(10))[b[0] + 1].rindex(chr(0x2502))}")
+            t.see(f"width-{t.screen().split(chr(10))[b[0] + 1].rindex(chr(0x2502)) - 1}")
             t.keys("C-Space", "m")
             t.wait(lambda: len(names_seen(t)) == 2 and names_seen(t)[1][0] == 1, "not turned back")
     t.wait(lambda: [n[2] for n in names_seen(t)] == ["one", "two", "three"], "not three")
@@ -735,7 +737,7 @@ def test_keys_go_to_the_new_part(t):
         t.see(f"{n} shell +1")
         t.type(f"echo in''to_{key}")
         t.keys("Enter")
-        t.see(f"\u2502into_{key}")
+        t.wait(lambda: re.search(f"\u2502 ?into_{key}", t.screen()), "not there")
 
 
 def test_two_programs_with_the_mouse(t):
@@ -754,22 +756,22 @@ def test_two_programs_with_the_mouse(t):
 
 
 def test_line_between_two_programs(t):
-    t.window()
+    t.window("borders = line\n")
     t.start(h=40)
     t.see("1 shell")
     t.keys("C-Space", "s")
-    t.wait(lambda: sum(bool(re.match("\u2500\u2500 shell \u00d7 \u2500{70,}[\u2524\u253c]", r)) for r in t.screen().split("\n")) == 2, "no lines")
+    t.wait(lambda: sum(bool(re.match("\u2500 shell work (\u00d7 )?\u2500{70,}[\u2524\u253c]", r)) for r in t.screen().split("\n")) == 2, "no lines")
 
 
 def test_side_by_side(t):
     with_top(t)
     t.keys("C-Space", "v")
     t.see("size 27 35")
-    t.see("\u252c\u2500\u2500 shell \u00d7 \u2500")
-    t.see("\u251c\u2500\u2500 dctop \u00d7 \u2500")
+    t.see("\u256d\u2500 shell work \u00d7 \u2500")
+    t.see("\u251c\u2500 dctop \u2500")
     t.type("stty size")
     t.keys("Enter")
-    t.see("27 35")
+    t.see("27 34")                       # one column is beside the line
     t.keys("C-Space", "Left")
     t.type("k")
     t.see("key k")
@@ -781,8 +783,8 @@ def test_side_by_side(t):
     t.keys("C-Space", "Right")
     t.type("echo ri''ght")
     t.keys("Enter")
-    t.see("\u2502right")
-    x = [r for r in t.screen().split("\n") if "\u252c" in r][0].index("\u252c") + 1
+    t.see("\u2502 right")
+    x = [r for r in t.screen().split("\n") if "\u256d" in r][0].index("\u256d") + 1
     t.type(f"\x1b[<0;{x};9M\x1b[<32;{x - 10};9M\x1b[<0;{x - 10};9m")   # the line is dragged
     t.see("size 27 29")
     click(t, 55, 10)
@@ -792,15 +794,14 @@ def test_side_by_side(t):
     t.see("Enter open")
     t.type("0")
     t.gone("dctop <>")
-    t.see("\u2502right")
+    t.see("\u2502 right")
     t.keys("C-Space", "1")
     t.see("dctop <>")
     for w, h in ((60, 20), (40, 10), (30, 8), (200, 50), (120, 30)):
         t.tmux("resize-window", "-t", "t", "-x", str(w), "-y", str(h))
         time.sleep(0.15)
     t.see("size 27 29")
-    row = [r for r in t.screen().split("\n") if "\u252c" in r][0]
-    click(t, row.index("\u00d7", row.index("shell")), 1)
+    click(t, names_seen(t)[1][1], 1, 1)  # the middle button on its name
     t.see("Close shell?")
     t.type("y")
     t.see("size 28 71")
@@ -825,12 +826,12 @@ def test_panel_goes_low_with_two_side_by_side(t):
     t.see("The panel is at the side")
     t.see("PROGRAMS")
     row = t.screen().split("\n")[1]
-    assert row.count("\u252c") == 1 and row[93] in "\u251c\u2524\u2502\u253c", row
+    assert row.count("\u256d") == 2 and row.rstrip()[92:] == "\u256e", row
     assert "panel_columns = side" in t.config() and "\npanel = " not in t.config(), t.config()
     t.type("tput cols\n")
-    t.wait(lambda: re.search("\u2502(4[56])\\s", t.screen()), "not the new width")
+    t.wait(lambda: re.search("\u2502(4[45])\\s", t.screen()), "not the new width")
     t.type("\x1b[<0;94;20M\x1b[<32;34;20M\x1b[<0;34;20m")     # wider, but not over the programs
-    t.wait(lambda: border(t) == 81, "not 40 columns for each program")
+    t.wait(lambda: border(t) == 80, "not 40 columns for each program")
     t.tmux("resize-window", "-t", "t", "-x", "101", "-y", "40")   # no room: low until there is
     t.gone("PROGRAMS")
     t.see("DISK")
@@ -839,10 +840,80 @@ def test_panel_goes_low_with_two_side_by_side(t):
     t.keys("C-Space", "i")
     t.see("The panel is on two lines")   # and the side is passed over
     t.tmux("resize-window", "-t", "t", "-x", "120", "-y", "40")
-    t.see("\u2500\u2534\u2500")
+    t.see("\u2500\u256f\u2570\u2500")
     assert not at_side()
     t.type("exit\n")
     t.see("PROGRAMS")
+
+
+def test_borders(t):
+    t.window("panel = none\n")
+    t.start(w=100, h=30)
+    t.see("$")
+    t.keys("C-Space", "v")
+    t.wait(lambda: len(names_seen(t)) == 2, "not two")
+    asked = []
+    def size():
+        asked.append(1)                  # not the answer before this one
+        t.type(f"clear; echo {len(asked)}=$(stty size)=\n")
+        found = lambda: re.search(rf"\b{len(asked)}=(\d+ \d+)=", t.screen())
+        t.wait(found, "no size")
+        return found()[1]
+    corners = lambda: [sum(c in r for r in t.screen().split("\n")) for c in "\u256d\u256e\u2570\u256f"]
+    assert corners() == [1, 1, 1, 1] and size() == "26 48", t.screen()
+    row = t.screen().split("\n")[1]
+    assert re.match("\u256d\u2500 shell work \u2500+\u256e\u256d\u2500 shell work \u00d7 \u2500+\u256e$", row), row
+    for x in (50, 51):                   # both of the borders between them can be dragged
+        t.type(f"\x1b[<0;{x};9M\x1b[<32;{x - 10};9M\x1b[<0;{x - 10};9m")
+        t.wait(lambda: t.screen().split("\n")[1].index("\u256e") in (x - 11, x - 12), "not moved")
+        x = t.screen().split("\n")[1].index("\u256e") + 1
+        t.type(f"\x1b[<0;{x};9M\x1b[<32;50;9M\x1b[<0;50;9m")
+        t.wait(lambda: t.screen().split("\n")[1].index("\u256e") == 49, "not moved back")
+    click(t, 0, 12)                      # a border is of its program
+    t.wait(lambda: t.screen().split("\n")[1].index("\u00d7") < 49, "not the left one")
+    t.keys("C-Space", "Right")
+    t.keys("C-Space", "B")
+    t.see("Lines between the programs")
+    t.wait(lambda: corners() == [1, 0, 0, 0], "not lines")
+    assert size() == "27 48", t.screen()
+    with open(t.home + "/.config/dcos/config") as f:
+        assert "borders = line\n" in f.read()
+    assert re.match("\u2500 shell work \u2500+\u256d\u2500 shell work \u00d7 \u2500+$", t.screen().split("\n")[1])
+    t.keys("C-Space", ":")
+    t.type("borders of")
+    t.see("Borders of the programs")
+    t.keys("Enter")
+    t.see("Bars above the programs")
+    t.wait(lambda: corners() == [0, 0, 0, 0], "not bars")
+    assert size() == "27 49", t.screen()
+    assert re.match(" shell work +shell work +\u00d7$", t.screen().split("\n")[1].rstrip()), t.screen()
+    with open(t.home + "/.config/dcos/config") as f:
+        assert "borders = bar\n" in f.read()
+    click(t, 98, 1)
+    t.see("Close shell?")
+    t.type("n")
+    t.keys("C-Space", "w")               # at a glance there are lines
+    t.see("Esc back")
+    t.see("\u252c")
+    t.keys("Escape")
+    t.gone("Esc back")
+    t.keys("C-Space", "B")
+    t.see("Frames around the programs")
+    t.wait(lambda: corners() == [1, 1, 1, 1], "not frames")
+    t.keys("C-Space", "i")               # a low panel is right below them
+    t.wait(lambda: t.screen().split("\n")[27].startswith(" CPU"), "no panel")
+    rows = t.screen().split("\n")
+    assert rows[26].startswith("\u2570") and rows[27].startswith(" CPU"), t.screen()
+    t.keys("C-Space", "f")               # but the files have a line above it
+    t.see("Enter open")
+    t.wait(lambda: t.screen().split("\n")[26].startswith("\u2500\u2500"), "no line")
+    assert t.screen().split("\n")[26].count("\u2534") + t.screen().split("\n")[26].count("\u253c") == 1, t.screen()
+    t.tmux("kill-server")
+    settings(t, "borders = bar\npanel = none\n")   # they need colors
+    t.start("--new --colors 16", w=100, h=30, boot=False)
+    t.see("$")
+    t.keys("C-Space", "v")
+    t.wait(lambda: corners() == [1, 0, 0, 0], "not lines")
 
 
 def test_panel_columns_setting(t):
@@ -1289,12 +1360,12 @@ def test_every_setting_is_told(t):
     with open(top + "/src/main.c") as f:
         table = f.read().split("} settings[] = {")[1].split("};")[0]
     names = re.findall(r'\{(?:\.key = )?"(\w+)"', table)
-    assert len(names) == 27
+    assert len(names) == 28
     assert sorted(names) == sorted(re.findall(r"^#?(\w+) = ", said, re.M))
     # The values that are told to be the default ones are.
     usual = dict(re.findall(r'\{"(\w+)", \S+ \S+ (\d+)', table))
     for k, v in re.findall(r"^(\w+) = (\S+)", said, re.M):
-        if k not in ("prefix", "tabs", "files", "panel", "panel_parts", "panel_columns"):
+        if k not in ("prefix", "tabs", "files", "panel", "panel_parts", "panel_columns", "borders"):
             assert {"yes": "1", "no": "0"}.get(v, v) == usual[k], k
 
 
@@ -2644,11 +2715,11 @@ def test_files_as_a_tab(t):
     t.see("1 shell +1 \u00d7")
     t.keys("C-Space", "f")
     t.see("words of b")
-    assert "\u252c" not in t.screen() and "\u2534" not in t.screen()
+    assert "\u256d" not in t.screen() and "\u2570" not in t.screen()
     t.keys("Home", "Enter")
     t.see("dcjson <")
     t.keys("C-Space", "1")
-    t.see("\u252c")
+    t.see("\u256d")
 
 
 def test_welcome_goes_by_itself(t):
@@ -2814,8 +2885,8 @@ def test_panel(t):
     assert "CPU" not in rows[29]         # and not on the last line too
     cpu = next(i for i, r in enumerate(rows) if r[94:].startswith(" CPU"))
     assert rows[cpu + 2][94:].startswith(" MEM") and rows[cpu + 4][94:].startswith(" DISK")
-    line = next(i for i, r in enumerate(rows) if r[93:].startswith("\u251c\u2500"))
-    assert line > cpu + 6 and rows[line][93:] == "\u251c" + "\u2500" * 26
+    line = next(i for i, r in enumerate(rows) if r[93:].startswith("\u2502    \u2500"))
+    assert line > cpu + 6 and rows[line][98:].rstrip() == "\u2500" * 18
     assert rows[26][94:].strip() == "PROGRAMS" and rows[28][94:].startswith(" 2 dctop")
     t.keys("C-Space", "z")               # the whole window: on two lines
     t.see("size 25 120")
@@ -3060,7 +3131,7 @@ def test_docker_on_the_panel(t):
     assert d.asked[0] == "GET /containers/json?all=1 HTTP/1.0", d.asked
     rows = side(t)
     k = next(i for i, r in enumerate(rows) if "DOCKER" in r)
-    assert rows[k - 1].startswith("\u2500") and rows[k + 1].startswith("\u2500"), rows
+    assert rows[k - 1].strip() == rows[k + 1].strip() == "\u2500" * 18, rows
     d.of.update(api=("exited", "Exited (1) 2 minutes ago"), db=("running", "Up 1 hour (unhealthy)"),
                 worker=("restarting", "Restarting (2) 3 seconds ago"))
     t.see("DOCKER               3/8")
@@ -3269,7 +3340,7 @@ def test_task_on_the_panel(t):
     t.see("\u25cf SPARK-42          1:24")
     rows = side(t)
     k = next(i for i, r in enumerate(rows) if "SPARK-42" in r)
-    assert rows[k + 1].split()[:3] == ["Mouse", "lock", "in"] and rows[k - 1].startswith("\u2500") and rows[k + 2].startswith("\u2500"), t.screen()
+    assert rows[k + 1].split()[:3] == ["Mouse", "lock", "in"] and rows[k - 1].strip() == rows[k + 2].strip() == "\u2500" * 18, t.screen()
     clock_file(t, 600, "HOME-2", "\u00c4iti \x1b[31m\u65e5\u672c")
     t.see("HOME-2")
     t.see("10:00")
@@ -3416,7 +3487,7 @@ def test_radio_has_no_time_line(t):
     rows = [r.strip() for r in side(t)]
     i = rows.index("Night")
     assert rows[i + 1] == "Radio" and re.match("\u25c2\u25c2  \u25aa\u25aa  \u25b8\u25b8 +\\d+:\\d\\d$", rows[i + 2]), rows
-    assert "\u2588" in rows[i + 3] and rows[i + 4] == "\u2500" * 26 and not any(rows[i + 5:-4]) and rows[37] == "PROGRAMS", rows
+    assert "\u2588" in rows[i + 3] and rows[i + 4] == "\u2500" * 18 and not any(rows[i + 5:-4]) and rows[37] == "PROGRAMS", rows
     t.tmux("resize-window", "-t", "t", "-x", "120", "-y", "11")
     t.gone("PLAYING")
     t.see("\u266a Night")
@@ -4045,7 +4116,7 @@ def test_do_split(t):
     assert do(t, "beside", "echo ri''ght; sleep 60")[0] == 0    # the lower half is divided
     t.see("right")
     row = next(r for r in t.screen().split("\n") if "right" in r)
-    assert row.startswith("below"), row
+    assert row.startswith("\u2502below"), row
     code, out, err = do(t, "beside")
     assert code == 1 and "This half has two programs already" in err, err
     assert do(t, "show", "1.1")[0] == 0
@@ -5064,9 +5135,12 @@ def test_close_with_the_mouse(t):
     t.keys("C-Space", "s")
     t.see("1 shell +1")
     t.see("\u2502$")
-    line = next(i for i, l in enumerate(t.screen().split("\n")) if i and " shell \u00d7" in l)
-    x = t.screen().split("\n")[line].index("\u00d7")
-    click(t, 60, 4)                     # the upper one has the keys
+    crossed = lambda name: [(l.index("\u00d7"), i) for i, l in enumerate(t.screen().split("\n")) if i and re.search(f" {name} .*\u00d7", l)]
+    x, line = crossed("shell")[0]
+    click(t, 60, 4)                     # the upper one has the keys, and the cross
+    t.wait(lambda: crossed("dctop") and not crossed("shell"), "the cross did not move")
+    click(t, x, line)                   # its name gives them back
+    t.wait(lambda: crossed("shell"), "no cross")
     click(t, x, line)
     t.see("Close shell?")
     x, y = at(t, "y yes")

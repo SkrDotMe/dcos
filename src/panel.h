@@ -27,10 +27,11 @@ typedef struct {
     void (*program)(int i, int x, int y, int w);
 } Programs;
 
-enum { LOW_ROWS = 3 }; /* the line above it, and its two lines */
+enum { LOW_ROWS = 2 };
 
 void panel_side(int x, int y, int w, int h, const Facts *f, const Programs *p);
-void panel_low(int y, int w, const Facts *f);
+/* line: there is one above it, on the line before y. */
+void panel_low(int y, int w, const Facts *f, bool line);
 
 /* The volume of the output, when there is a song, on another line, before the column right. Returns the
  * columns it took. */

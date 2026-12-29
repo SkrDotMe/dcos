@@ -51,6 +51,9 @@ void scr_dim(int x, int y, int w, int h);
 void scr_mark(int x, int y, int w, bool chosen);
 void scr_tint(int x, int y, int w, int to);
 bool scr_plain(void); /* there are no colors */
+bool scr_fine(void);  /* there are so many that a panel differs from the background */
+/* Gives what has the background of the theme that of a panel. */
+void scr_panel(int x, int y, int w, int h);
 /* Gives text that has been drawn the accent colors of the theme, from one to the
  * other. at: the column under a gleam that moves over it, or a negative number. */
 void scr_shine(int x, int y, int w, bool selected, double at);

@@ -44,7 +44,7 @@
 #include "term.h"
 #include "text.h"
 
-#define VERSION "0.34.0"
+#define VERSION "0.35.0"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -177,6 +177,11 @@ static char welcome[80];     /* empty when it has been seen */
 static uint64_t welcome_end; /* 0 until somebody sees it */
 
 /* The setting files. */
+/* What is around the programs of a tab that has many of them. */
+typedef enum { AS_FRAMES, AS_LINES, AS_BARS, BORDERS } Borders;
+static const char *const borders_name[] = {"frame", "line", "bar"};
+static Borders borders = AS_FRAMES;
+
 enum { FILES_TAB, FILES_WINDOW, FILES_SIDE, FILES_PLACES };
 static const char *const files_name[] = {"tab", "window", "side"};
 static int files_place(void) { return !windowed ? FILES_SIDE : framed ? FILES_WINDOW : FILES_TAB; }
@@ -195,7 +200,7 @@ static bool wide_pair(void) { return npanes && !zoom && tab_columns(&tab_list[cu
 static int side_columns(void) /* of the panel, if there is room for it at the side, or 0 */
 {
     int w = iclamp(panel_width, 20, W / 3);
-    if (wide_pair()) { /* 40 for each program and the line between them */
+    if (wide_pair()) { /* 81 for the programs and what is around them */
         w = imin(w, W - (windowed ? 0 : left_width() + 1) - 82);
         return w >= 20 ? w : 0;
     }
@@ -219,14 +224,22 @@ static Span program_span(void)
     int l = windowed || alone() ? 0 : left_width() + 1, p = side_panel();
     return (Span){l, W - l - (p ? p + 1 : 0)};
 }
-static int rows(void) { return H - 2 - (low_panel() ? LOW_ROWS : 0); }
+/* Bars need colors: without them there are lines. */
+static Borders edges(void) { return borders == AS_BARS && !scr_fine() ? AS_LINES : borders; }
+/* Frames and bars end where the panel begins, so there is no line above it. */
+static bool low_line(void)
+{
+    const Tab *t = &tab_list[cur_tab];
+    return edges() == AS_LINES || !windowed || !npanes || zoom || tab_panes(t, NULL) < 2 || !tab_fits(t, program_span().w, H - 2 - LOW_ROWS);
+}
+static int rows(void) { return H - 2 - (low_panel() ? LOW_ROWS + low_line() : 0); }
 static Pane *pane(void) { return npanes ? panes[cur] : NULL; }
 
 /* The window of the files, with its border if it has one. */
 static Area window_area(void)
 {
     if (!framed)
-        return (Area){0, 1, program_span().w, rows()};
+        return (Area){0, 1, program_span().w, rows() - (low_panel() && !low_line())}; /* but the files need it */
     int high = rows() + 1, w = W < 100 ? W : iclamp(W * 86 / 100, 98, 170), h = high < 24 ? high : high * 86 / 100;
     return (Area){(W - w) / 2, (high - h) / 2, w, h};
 }
@@ -287,9 +300,14 @@ static Area area(const Pane *p)
     cur_tab = i < 0 ? cur_tab : i; /* the place of the panel depends on it */
     Area a = field();
     if (i >= 0 && both()) {
+        int x = a.x;
         a = tab_block(&tab_list[i], p, a);
         a.y++; /* its name is above it */
         a.h--;
+        if (edges() == AS_FRAMES)
+            a = (Area){a.x + 1, a.y, a.w - 2, a.h - 1};
+        else if (edges() == AS_LINES && a.x > x) /* some air beside the line */
+            a.x++, a.w--;
     }
     cur_tab = was;
     return a;
@@ -2475,14 +2493,14 @@ static int ncrosses;
  * come later on them. */
 static void draw_lines(Tab *t, Area in, const Pane *keys, bool view)
 {
-    Style st = scr_style(DK_LINE, DK_BG, 0);
+    Style st = scr_style(DK_LINE, DK_BG, 0), bright = scr_style(DK_ACCENT, DK_BG, 0);
     Pane *all[TAB_PANES];
     Line lines[3];
     int n = tab_panes(t, all), k = tab_lines(t, in, lines);
     for (int i = 0; i < n; i++) {
         Area b = tab_block(t, all[i], in);
         if (!view || tab_half_of(t, all[i]))
-            scr_hline(b.x, b.y, b.w, all[i] == keys ? scr_style(DK_ACCENT, DK_BG, 0) : st);
+            scr_hline(b.x, b.y, b.w, all[i] == keys ? bright : st);
     }
     for (int i = 0; i < k; i++) {
         const Line *l = &lines[i];
@@ -2492,6 +2510,70 @@ static void draw_lines(Tab *t, Area in, const Pane *keys, bool view)
                 scr_hline(l->x, l->y, 1, st);
         }
     }
+    if (!keys || (view && tab_half_of(t, keys) == 0))
+        return;
+    /* Also the lines beside the one that has the keys, with a round corner at the top. */
+    Area b = tab_block(t, keys, in);
+    for (int right = 0; right < 2; right++) {
+        int x = right ? b.x + b.w : b.x - 1;
+        if (x < in.x || x >= in.x + in.w)
+            continue;
+        scr_vline(x, b.y, b.h, bright);
+        if (b.y == in.y && !view)
+            scr_text(x, b.y, 1, bright, ascii_only ? "+" : right ? "\u256e" : "\u256d");
+    }
+}
+
+/* A frame around each of them, or a bar above each. */
+static void draw_edges(Tab *t, Area in, const Pane *keys, bool view)
+{
+    Pane *all[TAB_PANES];
+    for (int i = 0, n = tab_panes(t, all); i < n; i++) {
+        Area b = tab_block(t, all[i], in);
+        if (view && !tab_half_of(t, all[i]))
+            continue;
+        if (edges() == AS_FRAMES)
+            scr_frame(b.x, b.y, b.w, b.h, scr_style(all[i] == keys ? DK_ACCENT : DK_LINE, DK_BG, 0));
+        else
+            scr_fill(b.x, b.y, b.w, 1, all[i] == keys ? scr_selected() : scr_style(DK_DIM, DK_PANEL, 0));
+    }
+}
+
+/* What a program is about: its file, or the folder of a shell. */
+static const char *subject(const Pane *p, char *dir, size_t size)
+{
+    if (p->file)
+        return path_base(p->file);
+    if (strcmp(p->name, "shell") != 0)
+        return "";
+    path_short(dir, size, p->was_in ? p->was_in : p->dir);
+    return strcmp(dir, "/") == 0 ? dir : path_base(dir);
+}
+
+/* The name of a program above it, on a line, on a frame or on a bar. */
+static void draw_title(const Pane *p)
+{
+    Area b = tab_block(&tab_list[cur_tab], p, field());
+    bool keys = p == pane() && in_program, bar = edges() == AS_BARS;
+    char dir[PATH_SIZE], t[8];
+    int bg = !bar ? DK_BG : keys ? DK_SEL_BG : DK_PANEL;
+    Style st = keys && (bar || scr_plain()) ? scr_selected() : scr_style(p == pane() ? DK_BRIGHT : DK_DIM, bg, p == pane() ? VA_BOLD : 0);
+    Style less = bar && keys ? st : scr_style(DK_DIM, bg, 0);
+    int x = b.x + (bar ? 0 : edges() == AS_FRAMES ? 2 : 1), end = b.x + b.w - (bar ? 0 : 2) - (p == pane() ? 3 : 0);
+    x += draw_name(x, b.y, end - x, p, NULL, st, bg, false);
+    const char *what = p->job && p->takes_keys ? "" : subject(p, dir, sizeof dir);
+    if (*what && end - x >= 6) {
+        x += scr_text(x, b.y, end - x - 1, less, what);
+        x += scr_text(x, b.y, 1, less, " ");
+    }
+    if (p != pane()) /* the others are closed when they have the keys */
+        return;
+    x = bar || x > end ? end : x - 1;
+    snprintf(t, sizeof t, " %s ", cross());
+    scr_text(x, b.y, 3, less, t);
+    crosses[ncrosses].p = p;
+    crosses[ncrosses].x = x;
+    crosses[ncrosses++].y = b.y;
 }
 
 /* And where they meet each other and the borders around them. */
@@ -2526,20 +2608,12 @@ static void draw_program(Pane *p)
     p->view = iclamp(p->view, 0, vt_history(v));
     p->seen = v->pushed;
     if (both()) { /* its name is on the line above it */
-        bool keys = p == pane() && in_program;
-        int x = a.x + 2;
-        int w = draw_name(x, a.y - 1, a.w - 2, p, NULL, p != pane() ? scr_style(DK_DIM, DK_BG, 0)
-                          : keys ? scr_selected() : scr_style(DK_BRIGHT, DK_BG, VA_BOLD), keys ? DK_SEL_BG : DK_BG, true);
-        crosses[ncrosses].p = p;
-        crosses[ncrosses].x = x - 3 + w;
-        crosses[ncrosses++].y = a.y - 1;
-        if (keys)
-            shape(x, a.y - 1, w, DK_BG);
+        draw_title(p);
     }
     if (p->view) {
         char t[32];
         int n = snprintf(t, sizeof t, " %d lines back ", p->view);
-        scr_text(a.x + a.w - n, a.y - 1, n, scr_style(DK_WARN, a.y > 1 ? DK_BG : DK_PANEL, VA_BOLD), t);
+        scr_text(a.x + a.w - n - 3 * (both() && edges() == AS_BARS), a.y - 1, n, scr_style(DK_WARN, a.y > 1 ? DK_BG : DK_PANEL, VA_BOLD), t);
     }
     draw_cells(p, a);
     draw_signs(p, a);
@@ -2566,7 +2640,7 @@ static void draw_programs(Span s)
     ncrosses = 0;
     if (both()) {
         Pane *all[TAB_PANES];
-        draw_lines(&tab_list[cur_tab], field(), in_program ? pane() : NULL, viewing);
+        (edges() == AS_LINES ? draw_lines : draw_edges)(&tab_list[cur_tab], field(), in_program ? pane() : NULL, viewing);
         for (int i = 0, n = tab_panes(&tab_list[cur_tab], all); i < n; i++)
             if (!behind_view(all[i]))
                 draw_program(all[i]);
@@ -2802,6 +2876,7 @@ static const Hint help[] = {
     {"o  arrows", "to the other programs of the tab"},
     {"b", "the program to a tab of its own, or to the tab before"},
     {"m", "turn the tab: side by side, or one above the other"},
+    {"B", "what is around them: frames, lines or bars"},
     {"< > + -", "move the borders and the lines between programs"},
     {"PgUp PgDn", "read what has scrolled away in a shell"},
     {"[ ]", "choose an earlier or a later command of the shell"},
@@ -2906,6 +2981,7 @@ static const struct {
     {"Divide the tab: a shell at the right side", "v", IN_PROGRAM, 'v', I_SPLIT},
     {"Program to a tab of its own, or to the tab before", "b", IN_PROGRAM, 'b', I_DETACH},
     {"Turn the tab: side by side, or one above the other", "m", IN_PROGRAM, 'm', I_SWAP},
+    {"Borders of the programs: frames, lines or bars", "B", IN_DCOS, 'B', I_WINDOW},
     {"Next program on the tab", "o", IN_PROGRAM, 'o', I_SWAP},
     {"Earlier command of the shell", "[", IN_PROGRAM, '[', I_HISTORY},
     {"Copy what the command wrote", "y", IN_PROGRAM, 'y', I_COPY},
@@ -3290,7 +3366,7 @@ static void draw_status(void)
 static const struct { const char *key, *text; int press; bool program; const char *icon; } after_keys[] = {
     {"Tab", "files or program", K_TAB, true, I_SWAP}, {"f", "files", 'f', false, I_FILES}, {"w", "all at a glance", 'w', true, I_LAYOUT},
     {"1-9", "choose a tab", 0, true, I_WINDOW}, {"n", "the next one", 'n', true, I_RIGHT}, {"p", "the previous one", 'p', true, I_LEFT},
-    {"z", "whole window", 'z', true, I_ZOOM}, {"i", "panel: side or low", 'i', false, I_LOAD}, {"s", "divide: one below", 's', true, I_HEIGHT}, {"v", "divide: side by side", 'v', true, I_SPLIT}, {"o", "the next on the tab", 'o', true, I_SWAP}, {"b", "to another tab", 'b', true, I_DETACH}, {"m", "turn: columns, rows", 'm', true, I_SWAP},
+    {"z", "whole window", 'z', true, I_ZOOM}, {"i", "panel: side or low", 'i', false, I_LOAD}, {"s", "divide: one below", 's', true, I_HEIGHT}, {"v", "divide: side by side", 'v', true, I_SPLIT}, {"o", "the next on the tab", 'o', true, I_SWAP}, {"b", "to another tab", 'b', true, I_DETACH}, {"m", "turn: columns, rows", 'm', true, I_SWAP}, {"B", "borders", 'B', false, I_WINDOW},
     {"< >", "width", 0, true, I_WIDTH}, {"+ -", "height", 0, true, I_MOVE}, {"PgUp", "read back", K_PGUP, true, I_UP},
     {"a", "start a program", 'a', false, I_START}, {"$", "shell", '$', false, I_SHELL}, {":", "find anything", ':', false, I_SEARCH},
     {"[ ]", "commands of a shell", '[', true, I_HISTORY}, {"y", "copy its output", 'y', true, I_COPY},
@@ -3377,6 +3453,7 @@ static Area tile(int i)
 
 static void draw_glance(void)
 {
+    tab_close(false); /* here they have lines */
     for (int i = 0; i < ntabs; i++) {
         Tab *t = &tab_list[i];
         Pane *all[TAB_PANES];
@@ -3414,6 +3491,7 @@ static void draw_glance(void)
         for (int k = 0; k < n; k++)
             all[k]->changed = false;
     }
+    tab_close(borders == AS_FRAMES);
 }
 
 /* ---- the panel --------------------------------------------------------- */
@@ -3447,8 +3525,7 @@ static void draw_listed(int i, int x, int y, int w)
     /* The tab tells the name alone. */
     const char *what = keys || working(p) ? p->job_name : p->file ? path_base(p->file) : "";
     if (!*what && strcmp(p->name, "shell") == 0) {
-        path_short(dir, sizeof dir, p->was_in ? p->was_in : p->dir);
-        what = strcmp(dir, "/") == 0 ? dir : path_base(dir);
+        what = subject(p, dir, sizeof dir);
     }
     if (end - at >= 3)
         scr_text(at, y, end - at, scr_style(DK_DIM, bg, 0), what);
@@ -3504,10 +3581,15 @@ static void draw_panel(void)
     panel_visualizer(visualizer);
     panel_busiest(docker_top);
     if (w) {
-        scr_vline(W - w - 1, 1, rows(), scr_style(DK_LINE, DK_BG, 0));
+        if (!both() || edges() == AS_LINES || files_alone()) /* frames and bars tell where they end */
+            scr_vline(W - w - 1, 1, rows(), scr_style(DK_LINE, DK_BG, 0));
         panel_side(W - w, 1, w, rows(), &f, &(Programs){npanes, draw_listed});
     } else if (low_panel()) {
-        panel_low(H - 1 - LOW_ROWS, W, &f);
+        panel_low(H - 1 - LOW_ROWS, W, &f, low_line() || files_alone());
+        if (files_alone() && view_area().w) /* the line beside the files */
+            scr_meet(files_area().x + files_area().w, H - 2 - LOW_ROWS, MEET_UP);
+        if (both() && edges() == AS_BARS && !files_alone())
+            scr_panel(0, H - 1 - LOW_ROWS, W, LOW_ROWS);
     }
 }
 
@@ -3620,11 +3702,11 @@ static void draw(void)
             Area a = area(pane());
             if (dimmed)
                 scr_dim(0, 1, left_width(), rows());
-            if (a.x == left_width() + 1)
+            if (a.x == left_width() + 1 && !(both() && edges() == AS_BARS))
                 scr_vline(left_width(), a.y - 1, a.h + 1, scr_style(DK_ACCENT, DK_BG, 0));
         }
     }
-    if (both() && (!alone() || in_program) && !files_alone())
+    if (both() && edges() == AS_LINES && (!alone() || in_program) && !files_alone())
         join_lines(&tab_list[cur_tab], field(), viewing);
     if (window_open())
         draw_window();
@@ -4123,6 +4205,7 @@ static void use_theme(int choice)
 {
     theme_pick = choice;
     scr_theme(dk_theme_get(dk_choice_theme(choice)), color_bits, painted);
+    fit_panes(); /* bars need colors */
     dirty = true;
 }
 
@@ -4626,6 +4709,25 @@ static void next_panel(void)
         say(!panel_seen() ? "No panel" : side_panel() ? "The panel is at the side" : "The panel is on two lines");
 }
 
+static void use_borders(Borders to)
+{
+    borders = to;
+    tab_close(to == AS_FRAMES);
+}
+
+static void next_borders(void)
+{
+    static const char *const told[] = {"Frames around the programs", "Lines between the programs", "Bars above the programs"};
+    use_borders((borders + 1) % BORDERS);
+    fit_panes();
+    if (dk_set(own_config, "borders", borders_name[borders]) != 0)
+        complain("Not saved: %s", strerror(errno));
+    else if (borders != edges())
+        say("%s, but lines here: the terminal has too few colors", told[borders]);
+    else
+        say("%s%s", told[borders], npanes && tab_panes(&tab_list[cur_tab], NULL) > 1 ? "" : ", when there are many on a tab");
+}
+
 static void prefix_command(const Event *ev)
 {
     bool keep = false;
@@ -4681,6 +4783,7 @@ static void prefix_command(const Event *ev)
     case 'v': divide(true); break;
     case 'b': move_program(); break;
     case 'm': turn_tab(); break;
+    case 'B': next_borders(); break;
     case 'o': next_in_tab(); break;
     case K_UP: go_to(0, -1); break;
     case K_DOWN: go_to(0, 1); break;
@@ -6291,7 +6394,8 @@ static void mouse(const Event *ev)
             const Line *k = &lines[i];
             if (viewing && k->half == 0) /* the preview is over it */
                 continue;
-            if (k->column ? ev->x == k->x && ev->y >= k->y && ev->y < k->y + k->n : ev->y == k->y && ev->x >= k->x && ev->x < k->x + k->n) {
+            int on = !k->column || edges() != AS_FRAMES ? 0 : ev->x == k->x + 1; /* two frames are side by side there */
+            if (k->column ? ev->x == k->x + on && ev->y >= k->y && ev->y < k->y + k->n : ev->y == k->y && ev->x >= k->x && ev->x < k->x + k->n) {
                 dragging = MIDDLE;
                 dragged = i;
             }
@@ -6309,6 +6413,13 @@ static void mouse(const Event *ev)
         }
         if (dragging == MIDDLE || (!there && !held))
             return;
+        if (ev->act == MA_DOWN && there && !behind_view(there)) { /* on its frame, or beside it */
+            Area a = area(there);
+            if (ev->x < a.x || ev->x >= a.x + a.w || ev->y >= a.y + a.h) {
+                show_pane(index_of(there));
+                return;
+            }
+        }
         p = there ? there : p;
     }
     if (viewing && !seen(p) && ev->act != MA_UP)
@@ -7004,7 +7115,7 @@ static struct {
     int usual, least, most;
     char was[96];            /* what the file said the last time */
 } settings[] = {
-    {.key = "theme"}, {.key = "prefix"}, {.key = "tabs"}, {.key = "files"}, {.key = "panel"}, {.key = "panel_parts"}, {.key = "panel_columns"},
+    {.key = "theme"}, {.key = "prefix"}, {.key = "tabs"}, {.key = "files"}, {.key = "panel"}, {.key = "panel_parts"}, {.key = "panel_columns"}, {.key = "borders"},
     {"panel_width", NULL, &panel_width, 26, 20, 60, ""}, {"zoom_panel", &zoom_panel, NULL, 1, 0, 1, ""}, {"split", NULL, &split, 40, 15, 80, ""},
     {"hidden", &files.hidden, NULL, 0, 0, 1, ""}, {"load", &show_load, NULL, 1, 0, 1, ""},
     {"song", &show_song, NULL, 1, 0, 1, ""}, {"visualizer", &visualizer, NULL, 1, 0, 1, ""},
@@ -7066,6 +7177,13 @@ static const char *read_settings(bool first)
                 to++;
             good = to <= last;
             *place = to = good ? to : usual;
+        } else if (i == 7) {
+            old = (int)borders;
+            to = 0;
+            while (v[0] && to < BORDERS && strcasecmp(v, borders_name[to]) != 0)
+                to++;
+            good = to < BORDERS;
+            use_borders((Borders)(to = good ? to : AS_FRAMES));
         } else if (i == 5) {
             good = panel_choose(v);
             if (!good)

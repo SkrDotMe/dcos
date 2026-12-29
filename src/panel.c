@@ -498,14 +498,6 @@ static void side_song(int x, int y, int w, int level)
         draw_levels(x, y + 1, w);
 }
 
-/* It goes from the border to the edge of the window, and so is not taken for a bar. */
-static void separator(int x, int y, int w)
-{
-    Style s = scr_style(DK_LINE, DK_BG, 0);
-    scr_text(x - 1, y, 1, s, plain ? "+" : "\u251c");
-    for (int i = 0; i < w; i++)
-        scr_text(x + i, y, 1, s, plain ? "-" : "\u2500");
-}
 
 void panel_side(int x, int y, int w, int h, const Facts *f, const Programs *p)
 {
@@ -536,7 +528,7 @@ void panel_side(int x, int y, int w, int h, const Facts *f, const Programs *p)
             continue; /* a smaller one may have room */
         last = (int)part;
         if (line)
-            separator(x - 1, y - 1, w + 2);
+            scr_hline(x + 3, y - 1, w - 6, scr_style(DK_LINE, DK_BG, 0)); /* shorter than a bar */
         if (part == PART_PROGRAMS && i == nparts - 1)
             y = end - r; /* the last ones are at the bottom */
         Meter m;
@@ -592,7 +584,14 @@ static bool make_room(Part *show, int n, int at, Part p)
     return true;
 }
 
-void panel_low(int y, int w, const Facts *f)
+static void low_column(int x, int y, bool line)
+{
+    scr_vline(x, y, 2, scr_style(DK_LINE, DK_BG, 0));
+    if (line)
+        scr_meet(x, y - 1, MEET_DOWN);
+}
+
+void panel_low(int y, int w, const Facts *f, bool line)
 {
     const Song *s = song_get();
     bool song = s->on && panel_has(PART_SONG);
@@ -602,9 +601,8 @@ void panel_low(int y, int w, const Facts *f)
     start();
     plain = scr_ascii_only();
     scr_fill(0, y, w, LOW_ROWS, scr_style(DK_TEXT, DK_BG, 0));
-    for (int i = 0; i < w; i++)
-        scr_text(i, y, 1, scr_style(DK_LINE, DK_BG, 0), plain ? "-" : "\u2500");
-    y++;
+    if (line)
+        scr_hline(0, y - 1, w, scr_style(DK_LINE, DK_BG, 0));
     for (int i = 0; i < nparts && room / (n + 1) >= 16; i++) /* the first ones are the most useful */
         if (low_has(parts[i], f))
             show[n++] = parts[i];
@@ -617,7 +615,7 @@ void panel_low(int y, int w, const Facts *f)
     for (int i = 0; i < n; i++) {
         int x = room * i / n + 1, cw = room * (i + 1) / n - x - 1;
         if (i)
-            scr_vline(x - 1, y, 2, scr_style(DK_LINE, DK_BG, 0));
+            low_column(x - 1, y, line);
         if (i)
             x++, cw--;
         if (show[i] == PART_DOCKER) {
@@ -654,7 +652,7 @@ void panel_low(int y, int w, const Facts *f)
         return;
     int x = n ? room + 1 : 1, sw = w - x - 1, at = x;
     if (n)
-        scr_vline(room - 1, y, 2, scr_style(DK_LINE, DK_BG, 0));
+        low_column(room - 1, y, line);
     if (!plain)
         at += scr_text(x, y, 2, scr_style(DK_ACCENT2, DK_BG, 0), icon_or(I_SONG " ", "\u266a "));
     int tw = x + sw - at;

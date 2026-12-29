@@ -293,6 +293,15 @@ void scr_dim(int x, int y, int w, int h)
 }
 
 bool scr_plain(void) { return depth == 0; }
+bool scr_fine(void) { return depth >= 8; }
+
+void scr_panel(int x, int y, int w, int h)
+{
+    for (int j = imax(y, 0); j < imin(y + h, H); j++)
+        for (int i = imax(x, 0); i < imin(x + w, W); i++)
+            if (now[j * W + i].bg == role(DK_BG))
+                now[j * W + i].bg = role(DK_PANEL);
+}
 
 void scr_tint(int x, int y, int w, int to)
 {

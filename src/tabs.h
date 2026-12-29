@@ -38,6 +38,8 @@ void tab_take(Tab *t, const Pane *p);
 /* After cells have been emptied: moves the others to their places. */
 void tab_tidy(Tab *t);
 
+/* Do the places touch each other, as frames do, or is there a column between two side by side? */
+void tab_close(bool yes);
 /* The places when the tab has the room of in. The first line of each program is for its name. */
 Area tab_half(const Tab *t, int half, Area in);
 Area tab_block(const Tab *t, const Pane *p, Area in);

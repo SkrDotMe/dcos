@@ -33,6 +33,11 @@ dim = yes
 # Names of the dc programs in the colors of the theme on their tabs: yes or no.
 shine = yes
 
+# What is around the programs when a tab has many of them: frame, line or bar. That is a
+# frame around each, thin lines between them, or a bar with the name above each and no
+# lines. The one that has the keys is in the accent color. Ctrl+Space B changes this.
+borders = frame
+
 # Icons on the tabs, on the last line, before the names of the files and in the lists:
 # yes or no. They are characters of a Nerd Font, 3.2 or newer. If the font of your
 # terminal is not one, you see empty boxes instead of them. The README tells how to
