@@ -772,7 +772,7 @@ def test_turn_a_tab(t):
     t.window()
     t.start(w=140, h=36)
     t.see("$")
-    t.keys("C-Space", "m")
+    t.keys("C-Space", "M")
     t.see("There is only one program on this tab")
     do(t, "name", ".", "one")
     for key, name in (("v", "two"), ("s", "three")):
@@ -784,7 +784,7 @@ def test_turn_a_tab(t):
             t.wait(lambda: [n[2] for n in names_seen(t)] == ["one", "two"], "not two")
             t.type("echo st''ays; stty size\n")
             t.see("stays")
-            t.keys("C-Space", "m")           # from columns to rows
+            t.keys("C-Space", "M")           # from columns to rows
             t.wait(lambda: len(names_seen(t)) == 2 and names_seen(t)[1][0] > 1, "not turned")
             a, b = names_seen(t)
             assert (a[2], b[2]) == ("one", "two") and a[1] == b[1], t.screen()
@@ -792,24 +792,24 @@ def test_turn_a_tab(t):
             t.see("stays")
             t.type("echo wi''dth-$(tput cols)\n")   # and it knows its new size
             t.see(f"width-{t.screen().split(chr(10))[b[0] + 1].index(2 * chr(0x2502)) - 1}")
-            t.keys("C-Space", "m")
+            t.keys("C-Space", "M")
             t.wait(lambda: len(names_seen(t)) == 2 and names_seen(t)[1][0] == 1, "not turned back")
     t.wait(lambda: [n[2] for n in names_seen(t)] == ["one", "two", "three"], "not three")
     was = names_seen(t)
     assert was[0][0] == was[1][0] < was[2][0], t.screen()
     t.keys("C-Space", "z")
     t.wait(lambda: not names_seen(t), "not alone")
-    t.keys("C-Space", "m")                   # the two of the right half are now side by side below
+    t.keys("C-Space", "M")                   # the two of the right half are now side by side below
     t.wait(lambda: len(names_seen(t)) == 3, "not three")
     a, b, c = names_seen(t)
     assert [a[2], b[2], c[2]] == ["one", "two", "three"] and a[0] < b[0] == c[0] and b[1] < c[1], t.screen()
     assert next(r[1] for r in do_list(t) if r[4] == "*") == "three"
-    t.keys("C-Space", "m")
+    t.keys("C-Space", "M")
     t.wait(lambda: names_seen(t) == was, "not as it was")
     do(t, "close", "three")
     t.tmux("resize-window", "-t", "t", "-x", "140", "-y", "10")
     t.wait(lambda: len(t.screen().split("\n")) <= 11 and len(names_seen(t)) == 2, "not small")
-    t.keys("C-Space", "m")
+    t.keys("C-Space", "M")
     t.see("The window is too low for that")
 
 
@@ -875,7 +875,7 @@ def test_move_with_the_keys(t):
     t.start(w=150, h=40)
     t.see("1 shell")
     programs(t, 3)
-    t.keys("C-Space", "M")
+    t.keys("C-Space", "m")
     t.see("MOVE")
     t.see("Esc undo")
     t.keys("Left")
@@ -899,7 +899,7 @@ def test_move_with_the_keys(t):
     assert [n[2] for n in names_seen(t)] == ["p3", "p1"], t.screen()
     t.keys("Up")
     t.see("Nothing is there")
-    t.type("m")                          # one above the other
+    t.type("M")                          # one above the other
     t.wait(lambda: names_seen(t)[0][0] < names_seen(t)[1][0], "not turned")
     t.keys("Down")
     ordered(t, "shell", "p1+p3", "p2")
@@ -911,7 +911,7 @@ def test_move_with_the_keys(t):
     t.see("3 p1 \u00d7")
     t.type("k")                          # and it has the keys
     t.see("key k")
-    t.keys("C-Space", "M")
+    t.keys("C-Space", "m")
     t.see("MOVE")
     t.type("1<")
     t.see("1 shell\u00b7p1")
@@ -920,7 +920,7 @@ def test_move_with_the_keys(t):
     t.gone("MOVE")
     ordered(t, "shell", "p3", "p1", "p2")
     t.see("3 p1 \u00d7")
-    t.keys("C-Space", "M")
+    t.keys("C-Space", "m")
     t.see("MOVE")
     assert do(t, "run", "dctop")[0] == 1
     do(t, "close", "2")
@@ -931,20 +931,63 @@ def test_move_with_the_keys(t):
     ordered(t, "shell", "p1", "p2")
 
 
+def test_move_keeps_the_places(t):
+    """Only the programs change places, and a wide one takes the place of the left one."""
+    t.window()
+    t.start(w=150, h=40)
+    t.see("1 shell")
+    programs(t, 3)
+    t.keys("C-Space", "2")
+    t.see("2 p1 \u00d7")
+    assert do(t, "split", "p2")[0] == 0   # below p1
+    t.wait(lambda: len(names_seen(t)) == 2, "not two")
+    assert do(t, "beside", "p3")[0] == 0  # and beside p2
+    t.wait(lambda: [n[2] for n in names_seen(t)] == ["p1", "p2", "p3"], "not three")
+    places = lambda: [n[:2] for n in names_seen(t)]
+    def moved(key, *want):
+        t.keys(key)
+        t.wait(lambda: [n[2] for n in names_seen(t)] == list(want), f"{key}: not {want}")
+        assert places() == was, t.screen()
+    even = places()
+    for line in ("", "<", ">"):          # the line below is in the middle, at the left and at the right
+        if line:
+            t.keys("C-Space", *[line] * (6 if line == "<" else 12), "Escape")
+            t.wait(lambda: (places()[2][1] < even[2][1] - 5) if line == "<" else (places()[2][1] > even[2][1] + 5), "the line did not move")
+            time.sleep(.3)
+        was = places()
+        for i in range(3):               # p1 has the keys
+            if "p1 \u00d7" not in t.screen().split("\n")[was[0][0]]:
+                t.keys("C-Space", "o")
+                time.sleep(.2)
+        t.keys("C-Space", "m")
+        t.see("MOVE")
+        moved("Down", "p2", "p1", "p3")
+        moved("Up", "p1", "p2", "p3")
+        moved("Down", "p2", "p1", "p3")
+        moved("Right", "p2", "p3", "p1")
+        moved("Up", "p1", "p3", "p2")
+        moved("Down", "p3", "p1", "p2")
+        t.keys("Escape")                 # all is as it was
+        t.gone("MOVE")
+        t.wait(lambda: [n[2] for n in names_seen(t)] == ["p1", "p2", "p3"], "not undone")
+        t.keys("C-Space", "Down")        # the line between the lower ones is moved from there
+        time.sleep(.2)
+
+
 def test_move_among_four(t):
     t.window()
     t.start(w=150, h=40)
     t.see("1 shell")
     programs(t, 4)
     for i in range(3):
-        t.keys("C-Space", "M")
+        t.keys("C-Space", "m")
         t.see("MOVE")
         t.type("2" if i else "5")
         t.keys("Enter")
         t.gone("MOVE")
         t.keys("C-Space", "3")
     t.keys("C-Space", "2")
-    t.keys("C-Space", "M")
+    t.keys("C-Space", "m")
     t.see("MOVE")
     was = set(sum((n.split("+") for n in order(t)), []))
     for key in ("Left", "Up", "Right", "Down", "Left", "Up"):
@@ -954,7 +997,7 @@ def test_move_among_four(t):
     t.gone("MOVE")
     for w, h in ((40, 10), (60, 14)):    # only one of them is seen
         t.tmux("resize-window", "-t", "t", "-x", str(w), "-y", str(h))
-        t.keys("C-Space", "M")
+        t.keys("C-Space", "m")
         t.see("MOVE")
         t.keys("Left", "Right")
         t.keys("Escape")
@@ -982,7 +1025,7 @@ def test_move_with_the_mouse(t):
     t.type("\x1b[<32;1;1M\x1b[<0;1;1m")
     ordered(t, "p3", "shell", "p1", "p2")
     t.gone("The tab goes with the mouse")
-    t.keys("C-Space", "M")
+    t.keys("C-Space", "m")
     t.type("3")
     t.keys("Enter")
     ordered(t, "shell", "p1+p3", "p2")
@@ -1093,7 +1136,7 @@ def test_moving_in_groups(t):
     for tab, name in ((2, "a"), (3, "a"), (4, "b"), (5, "b")):
         group(t, tab, name)
     t.wait(lambda: "1 shell \u258ca 2 p1 3 p2 \u258cb 4 p3 5 p4 6 p5 \u00d7" in one_space(first_row(t)), "not in that order")
-    t.keys("C-Space", "M")
+    t.keys("C-Space", "m")
     t.see("MOVE")
     for key, want in (("<", "\u258cb 4 p3 5 p4 6 p5"), ("<", "\u258cb 4 p3 5 p5 \u00d7 6 p4"), ("<", "\u258cb 4 p5 \u00d7 5 p3"),
                       ("<", "3 p2 4 p5 \u00d7 \u258cb 5 p3"), ("<", "\u258ca 2 p1 3 p2 4 p5 \u00d7 \u258cb"),
@@ -1107,7 +1150,7 @@ def test_moving_in_groups(t):
     t.keys("C-Space", "G")               # over one that is folded
     t.keys("C-Space", "6")
     t.wait(lambda: "\u258cb 2 6 p5 \u00d7" in one_space(first_row(t)), "not in that order")
-    t.keys("C-Space", "M")
+    t.keys("C-Space", "m")
     t.type("<")
     t.wait(lambda: "3 p2 4 p5 \u00d7 \u258cb 2" in one_space(first_row(t)), "not in that order")
     t.keys("Enter")
@@ -1141,7 +1184,7 @@ def test_order_at_a_glance(t):
     t.type("<")
     ordered(t, "p1", "logs", "p2", "p3", "p4")
     t.see("Esc back")
-    t.type("M")
+    t.type("m")
     t.see("MOVE")
     t.type("5")                          # to the tab of p4
     ordered(t, "p1", "p2", "p3", "p4+logs")
@@ -1226,7 +1269,7 @@ def test_groups_without_room_and_colors(t):
             t.type(name + "\n")
             t.wait(lambda: name[:4] in first_row(t), "no name")
         t.see(("|" if "ascii" in args else "\u258c") + "x " + both)
-        t.keys("C-Space", "M")
+        t.keys("C-Space", "m")
         t.see("MOVE")
         t.keys("Left", "Up", "Enter")
         t.gone("MOVE")

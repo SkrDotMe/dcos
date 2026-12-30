@@ -48,7 +48,7 @@
 #include "term.h"
 #include "text.h"
 
-#define VERSION "0.54.0"
+#define VERSION "0.55.0"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -3308,9 +3308,9 @@ static const Hint help[] = {
     {"s  v", "divide the tab: a shell below, or at the right side"},
     {"o  arrows", "to the other programs of the tab"},
     {"b", "the program to a tab of its own, or to the tab before"},
-    {"m", "turn the tab: side by side, or one above the other"},
-    {"M", "move: arrows swap programs, 1-9 takes one to a tab,"},
+    {"m", "move: arrows swap programs, 1-9 takes one to a tab,"},
     {" ", "n to its own, < > move the tab; Esc puts all back"},
+    {"M", "turn the tab: side by side, or one above the other"},
     {"g  G", "put the tab in a group of many tabs, fold the group"},
     {"B", "what is around them: frames, lines or bars"},
     {"< > + -", "move the borders and the lines between programs"},
@@ -3432,8 +3432,8 @@ static const struct {
     {"Divide the tab: a shell below", "s", IN_PROGRAM, 's', I_HEIGHT},
     {"Divide the tab: a shell at the right side", "v", IN_PROGRAM, 'v', I_SPLIT},
     {"Program to a tab of its own, or to the tab before", "b", IN_PROGRAM, 'b', I_DETACH},
-    {"Turn the tab: side by side, or one above the other", "m", IN_PROGRAM, 'm', I_SWAP},
-    {"Move programs and tabs with the arrows", "M", IN_PROGRAM, 'M', I_MOVE},
+    {"Turn the tab: side by side, or one above the other", "M", IN_PROGRAM, 'M', I_SWAP},
+    {"Move programs and tabs with the arrows", "m", IN_PROGRAM, 'm', I_MOVE},
     {"Group of the tab", "g", IN_PROGRAM, 'g', I_FOLDER},
     {"Group: fold or open it", "G", IN_PROGRAM, 'G', I_FOLDER},
     {"Group: another name", "", OWN, OWN_GROUP_NAME, I_EDIT},
@@ -3804,7 +3804,7 @@ static void draw_status(void)
             return;
         }
         draw_hints(x, y, width - x - 1, (Hint[]){{"arrows", "swap"}, {"1-9", "to a tab"}, {"n", "own tab"}, {"<>", "the tab"}, {"Enter", "done"}, {"Esc", "undo"},
-                                                 {"o", "another"}, {"m", "turn"}, {"{}", "the group"}}, 9);
+                                                 {"o", "another"}, {"M", "turn"}, {"{}", "the group"}}, 9);
         return;
     }
     if (mode == M_PANEL) {
@@ -3816,7 +3816,7 @@ static void draw_status(void)
         return;
     }
     if (mode == M_GLANCE && !message[0]) {
-        draw_hints(1, y, width - 2, (Hint[]){{"Arrows", "choose"}, {"Enter", "open"}, {"Esc", "back"}, {"M", "move"}, {"g", "group"}, {"<>", "order"}, {"x", "close"}, {"r", "name"}}, 8);
+        draw_hints(1, y, width - 2, (Hint[]){{"Arrows", "choose"}, {"Enter", "open"}, {"Esc", "back"}, {"m", "move"}, {"g", "group"}, {"<>", "order"}, {"x", "close"}, {"r", "name"}}, 8);
         return;
     }
     if (prefixed && npanes && !viewing && pane()->block) {
@@ -3885,7 +3885,7 @@ static void draw_status(void)
 static const struct { const char *key, *text; int press; bool program; const char *icon; } after_keys[] = {
     {"Tab", "files or program", K_TAB, true, I_SWAP}, {"f", "files", 'f', false, I_FILES}, {"w", "all at a glance", 'w', true, I_LAYOUT},
     {"1-9", "choose a tab", 0, true, I_WINDOW}, {"n", "the next one", 'n', true, I_RIGHT}, {"p", "the previous one", 'p', true, I_LEFT},
-    {"z", "whole window", 'z', true, I_ZOOM}, {"i", "move the panel", 'i', false, I_LOAD}, {"s", "divide: one below", 's', true, I_HEIGHT}, {"v", "divide: side by side", 'v', true, I_SPLIT}, {"o", "the next on the tab", 'o', true, I_SWAP}, {"b", "to another tab", 'b', true, I_DETACH}, {"m", "turn: columns, rows", 'm', true, I_SWAP}, {"M", "move programs, tabs", 'M', true, I_MOVE}, {"B", "borders", 'B', false, I_WINDOW},
+    {"z", "whole window", 'z', true, I_ZOOM}, {"i", "move the panel", 'i', false, I_LOAD}, {"s", "divide: one below", 's', true, I_HEIGHT}, {"v", "divide: side by side", 'v', true, I_SPLIT}, {"o", "the next on the tab", 'o', true, I_SWAP}, {"b", "to another tab", 'b', true, I_DETACH}, {"m", "move programs, tabs", 'm', true, I_MOVE}, {"M", "turn: columns, rows", 'M', true, I_SWAP}, {"B", "borders", 'B', false, I_WINDOW},
     {"< >", "width", 0, true, I_WIDTH}, {"+ -", "height", 0, true, I_MOVE}, {"PgUp", "read back", K_PGUP, true, I_UP},
     {"a", "start a program", 'a', false, I_START}, {"A", "replace this one", 'A', true, I_SWAP}, {"$", "shell", '$', false, I_SHELL}, {":", "find anything", ':', false, I_SEARCH},
     {"[ ]", "commands of a shell", '[', true, I_HISTORY}, {"y", "copy its output", 'y', true, I_COPY},
@@ -5286,9 +5286,9 @@ static void swap_to(int dx, int dy)
         complain("It is alone on its tab. < and > move the tab, and a number takes it to another one");
         return;
     }
-    const Pane *with = tab_next_to(t, moving, !move_there && both() ? field() : (Area){0, 0, 200, 60}, dx, dy);
+    const Pane *with = tab_swap_with(t, moving, !move_there && both() ? field() : (Area){0, 0, 200, 60}, dx, dy);
     if (!with) {
-        complain("Nothing is there. m turns the tab: columns, rows");
+        complain("Nothing is there. M turns the tab: columns, rows");
         return;
     }
     tab_swap(t, moving, with);
@@ -5334,7 +5334,7 @@ static void move_key(const Event *ev)
     case '>': step_tab(1, false); break;
     case '{': step_tab(-1, true); break;
     case '}': step_tab(1, true); break;
-    case 'm': turn_tab(tab_index(moving)); break;
+    case 'M': turn_tab(tab_index(moving)); break;
     case 'o': case K_TAB: {
         int n = tab_panes(&tab_list[tab_index(moving)], all), i = 0;
         while (all[i] != moving)
@@ -5343,7 +5343,7 @@ static void move_key(const Event *ev)
         settle(moving, pane());
         break;
     }
-    case K_ENTER: case 'M': case 'q': end_move(); break;
+    case K_ENTER: case 'm': case 'q': end_move(); break;
     case K_ESC: undo_move(); break;
     }
 }
@@ -5701,7 +5701,7 @@ static void prefix_command(const Event *ev)
     case 'r': ask_label_of(cur_tab); break;
     case 'g': ask_group_of(cur_tab); break;
     case 'G': fold_group(own_group()); break;
-    case 'M': start_move(pane(), false); break;
+    case 'm': start_move(pane(), false); break;
     case K_TAB: focus(!in_program); break;
     case 'f': focus(windowed && !in_program); break;
     case 'i': start_panel(); break;
@@ -5740,7 +5740,7 @@ static void prefix_command(const Event *ev)
     case 's': divide(false); break;
     case 'v': divide(true); break;
     case 'b': move_program(); break;
-    case 'm': turn_tab(cur_tab); break;
+    case 'M': turn_tab(cur_tab); break;
     case 'B': next_borders(); break;
     case 'L': open_layouts(); break;
     case 'S': open_sessions(); break;

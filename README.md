@@ -16,7 +16,7 @@ plain C with nothing but libc.
 - **Up to nine tabs of programs.** They go on running while you look at
   something else.
 - **Groups of tabs** with a name and a color, which fold out of the way.
-- **Everything can be moved:** drag a tab or a program with the mouse, or press `Ctrl+Space` `M`
+- **Everything can be moved:** drag a tab or a program with the mouse, or press `Ctrl+Space` `m`
   and use the arrows. `Esc` puts all back.
 - **All programs at a glance:** `Ctrl+Space` `w` shows them side by side, alive, to
   choose, close, move or group them.
@@ -338,8 +338,8 @@ it, a panel shows what can follow, and a click on it does the same. The keys are
 | `s`, `v` | [divide the tab](#many-programs-on-a-tab): a shell below, or at the right side |
 | `o`, arrows | to the other programs of the tab |
 | `b` | the program to a tab of its own, or to the tab before |
-| `m` | turn the tab: what is side by side comes one above the other, and back |
-| `M` | [move programs and tabs](#moving-programs-and-tabs) |
+| `m` | [move programs and tabs](#moving-programs-and-tabs) |
+| `M` | turn the tab: what is side by side comes one above the other, and back |
 | `g`, `G` | [the group of the tab](#groups-of-tabs), and fold it |
 | `<` `>` | the width: of the programs side by side, or else of the panel or the list of files |
 | `+` `-` | the height of the programs one above the other |
@@ -590,7 +590,7 @@ command that runs in a shell. A tab with many programs has the names of all of t
 group has its color and name.
 
 This is also the place to put things in order: `<` and `>` move the chosen tab, `g` puts it into a
-group, `r` names it, and `M` moves its programs with [the same keys](#moving-programs-and-tabs) as elsewhere. With the
+group, `r` names it, and `m` moves its programs with [the same keys](#moving-programs-and-tabs) as elsewhere. With the
 mouse, drag a tab to the place of another one; it comes to the same group too.
 
 ### Many programs on a tab
@@ -612,7 +612,7 @@ does a click. The one that has the keys has a border in the accent color, and th
 whole window for a while. Drag the lines, or move them with `Ctrl+Space` `+` `-` (height) and `<` `>`
 (width). When a program is closed, the one next to it gets its room.
 
-`Ctrl+Space` `m` turns the tab: what is side by side comes one above the other, and the other way
+`Ctrl+Space` `M` turns the tab: what is side by side comes one above the other, and the other way
 round. The programs go on running, and the same key turns them back.
 
 `Ctrl+Space` `b` takes the program to a tab of its own. If it has one already, it goes to the tab that
@@ -621,7 +621,7 @@ tabs come together.
 
 ### Moving programs and tabs
 
-`Ctrl+Space` `M` takes hold of the program that has the keys. It has a yellow border, and the last
+`Ctrl+Space` `m` takes hold of the program that has the keys. It has a yellow border, and the last
 line tells the keys:
 
 | Key | Action |
@@ -631,8 +631,12 @@ line tells the keys:
 | `n` | give it a tab of its own |
 | `<` `>` | move the whole tab on the first line, also into a group and out of it |
 | `{` `}` | move the whole group |
-| `m`, `o` | turn the tab, take hold of the next program there |
+| `M`, `o` | turn the tab, take hold of the next program there |
 | `Enter`, `Esc` | ready, or everything back as it was |
+
+With the arrows the places and their sizes stay as they are, and only the programs change places. A wide
+program above two others goes with `↓` to the place of the left one, and that one comes to the wide
+place; `→` then takes it to the right one. Of two that are one above the other, the upper one is the first.
 
 With the mouse, drag a tab along the first line. Drag a program by its name: onto another program they
 change places, onto a tab it goes there, and beside the tabs it gets one of its own. Before you let go,
@@ -765,7 +769,7 @@ cannot be detached and ends with its terminal. A dcos inside dcos cannot be eith
 
 ```
 $ dcos --status
-dcos 0.54.0, detached
+dcos 0.55.0, detached
 
 TAB  PROGRAM     CPU   MEMORY
 1    shell      0.0%    5.1 M
@@ -784,7 +788,7 @@ of its numbers, and `tab` is what [`--do`](#orders-from-scripts) understands:
 
 ```json
 {
-  "version": "0.54.0",
+  "version": "0.55.0",
   "session": "default",
   "detached": true,
   "seconds": 3.0,
