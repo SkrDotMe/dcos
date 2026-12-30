@@ -6,20 +6,27 @@
 
 #include "util.h"
 
-enum { ENV_KEPT = 5 };
+enum { ENV_KEPT = 5, SESSION_NAME = 24 };
+
+/* The session that this process is about, or is. "" is the one without a name, which is
+ * called default. */
+extern char session_name[SESSION_NAME];
+bool session_choose(const char *name); /* false: it cannot be called that */
+const char *session_called(void);
 
 typedef struct {
     uint32_t magic;       /* changes when this does */
     int bits, mouse, ascii, check;
     char dir[PATH_SIZE];  /* a folder to go to, or "" */
-    char theme[24], prefix[16];
+    char theme[24], prefix[15];
+    char switches;        /* the client can go to another session; it was a part of the prefix */
     char layout[64];      /* a layout to open, or "" */
     char env[ENV_KEPT][600]; /* NAME=value: what is new in the new terminal */
 } Hello;
 
 /* What the session tells to the client, one letter. */
 enum { SAY_TAKEN = 'T', SAY_DETACHED = 'D', SAY_MOVED = 'M', SAY_ENDED = 'Q', SAY_REFUSED = 'E',
-       SAY_OTHER_VERSION = 'V' };
+       SAY_OTHER_VERSION = 'V', SAY_SWITCH = 'S' /* and the name of another session */ };
 /* And the client to the session. */
 enum { SAY_RESIZED = 'w', SAY_LOST = 'l' };
 
@@ -47,6 +54,13 @@ void hello_init(Hello *h);
 /* Lends the terminal until the session gives it back. Returns the exit code, or
  * -1 if the session ended before it took the terminal: then try again. */
 int client_run(int connection, const Hello *h);
+enum { CLIENT_SWITCH = -2 }; /* what it returns when session_name is now another one, to go to */
+
+/* Names of the sessions that are running, the one without a name first. Free it. */
+int session_list(char (**names)[SESSION_NAME]);
+/* Gives another session a one-word order without waiting. The answer is read from what it
+ * returns, or -1. */
+int session_ask(const char *name, const char *order);
 
 /* In the session: takes a client that is waiting. Gives the connection and the
  * input and output of its terminal, or -1. If it has an order instead, the order has
@@ -55,5 +69,6 @@ int session_accept(int listener, Hello *h, int tty[2], Order *order);
 void order_free(Order *order);
 void order_answer(int connection, Order *order, char how, const char *text); /* and that was it */
 void session_say(int connection, char what);
+void session_switch(int connection, const char *name);
 
 #endif

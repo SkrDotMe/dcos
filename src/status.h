@@ -8,4 +8,7 @@
  * Meanwhile a terminal shows how far it is. Returns the exit code. */
 int status_print(bool json, bool ascii);
 
+/* The sessions that are running: dcos --sessions. */
+int status_sessions(void);
+
 #endif

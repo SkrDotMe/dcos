@@ -14,7 +14,7 @@ body { font-size: 7.8pt; line-height: 1.25; }
 .a4 .sheet + .sheet { border-left: .15mm dashed #aaa; }
 </style>
 <main><article class="sheet">
-<header><h1>dcos</h1><span>Wait after <kbd>Ctrl+Space</kbd> and the keys are shown &nbsp;·&nbsp; 0.46</span></header>
+<header><h1>dcos</h1><span>Wait after <kbd>Ctrl+Space</kbd> and the keys are shown &nbsp;·&nbsp; 0.47</span></header>
 <div class="columns">
 <div class="column">
 <script type="text/plain" class="go" title="`Ctrl+Space` and then: go">
@@ -27,7 +27,8 @@ body { font-size: 7.8pt; line-height: 1.25; }
 `A` `t` | the same **in the place of** this program
 `$` | a new shell
 `x` | close the program
-`d` `q` `U` | leave all running, quit, update
+`d` `q` | leave all running, quit
+`S` `U` | another session, update dcos
 `t` `,` `?` | theme, settings, help
 </script>
 <script type="text/plain" class="tab" title="`Ctrl+Space` and then: tabs">
@@ -95,6 +96,7 @@ Panel | a name folds it; a click goes to what is told
 {dcos} | start, or come back to what runs
 {dcos ~/projects} | in that folder
 {dcos @work} | open a layout; {dcos @} lists them
+{dcos -s work} | another session beside it
 {dcos --temp} | a temporary one, ends with its window
 {dcos --status} | processor and memory it uses
 {dcos --do say Hi} | orders from scripts: {--do help}

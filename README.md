@@ -158,6 +158,8 @@ architecture. The other dc programs are looked for in `$PATH`.
 dcos              # this folder
 dcos ~/projects   # another one
 dcos @work        # a layout: a folder and its programs; @ alone lists them
+dcos -s work      # another session beside the usual one
+dcos --sessions   # which sessions are running
 dcos --temp       # a temporary one that ends with its terminal
 dcos --status     # how much processor and memory the session uses
 dcos --list       # which programs there are
@@ -338,6 +340,7 @@ it, a panel shows what can follow, and a click on it does the same. The keys are
 | `y` | copy what the chosen command wrote, or else the last one |
 | `x`, `q` | close the program, quit |
 | `d` | detach: leave everything running |
+| `S` | [another session](#many-sessions) |
 | `U` | take a new version of dcos into use, and [the programs go on](#leaving-and-coming-back) |
 | `,` | the settings |
 | `Ctrl+Space` | send `Ctrl+Space` to the program (dc96 opens its Start menu with it) |
@@ -733,15 +736,15 @@ size and colors. `dcos folder` also goes to that folder.
 The same happens when the window is closed or the connection is lost. If no program
 was running then, dcos just ends.
 
-There is one session for a user, shown in one terminal at a time: opening it in another
-one moves it there. `dcos --temp` starts a temporary dcos beside it instead, which
+A session is shown in one terminal at a time: opening it in another one moves it there. Usually
+one is enough, but there can be [many with names](#many-sessions). `dcos --temp` starts a temporary dcos beside it instead, which
 cannot be detached and ends with its terminal. A dcos inside dcos cannot be either.
 
 `dcos --status` tells what the session uses, also when it is detached:
 
 ```
 $ dcos --status
-dcos 0.46.0, detached
+dcos 0.47.0, detached
 
 TAB  PROGRAM     CPU   MEMORY
 1    shell      0.0%    5.1 M
@@ -760,7 +763,8 @@ of its numbers, and `tab` is what [`--do`](#orders-from-scripts) understands:
 
 ```json
 {
-  "version": "0.46.0",
+  "version": "0.47.0",
+  "session": "default",
   "detached": true,
   "seconds": 3.0,
   "programs": [
@@ -791,6 +795,28 @@ an update has to wait. The other dc programs that run in tabs are not updated: s
 
 Programs that run already do not hear of a new SSH agent or display; the ones that are
 started after coming back do.
+
+### Many sessions
+
+`dcos -s work` opens a session called `work`, or starts it. It is a dcos of its own: it has its own
+tabs, history, undo and messages, and it is detached, updated and quit by itself. So two of them can be
+in two windows at the same time. The session without a name is called `default`. The settings, the
+theme, bookmarks and layouts are the same in all of them, and `dcos -s work @web` opens a layout in one.
+
+`Ctrl+Space` `S` lists the sessions. `Enter` or a click shows another one in the same window, and the
+programs of this one go on in the background. `n` makes a new one. The last line tells the name.
+
+```
+$ dcos --sessions
+SESSION                 STATE          PROGRAMS
+default                 in a terminal         4
+work                    detached              2
+```
+
+`--do` and `--status` are about the session of the tab they are used in, or else the usual one.
+`dcos -s work --do list` asks another one, and `dcos --do session work` goes there. A name has
+letters `a`-`z`, numbers, `-` and `_`. To work with many projects by turns, [layouts](#layouts) or
+[groups](#groups-of-tabs) may be enough: they need no session of their own.
 
 ### Finding
 
@@ -1069,6 +1095,7 @@ dcos --do beside "tail -f server.log"
 | `name TAB NAME` | gives a name to a tab |
 | `group TAB [NAME]` | puts a tab into a group, or without a name takes it out |
 | `close TAB` | closes a tab, without asking |
+| `session NAME` | shows another [session](#many-sessions) in the same terminal, or makes a new one |
 | `list` | the programs: number, name, state (`idle`, `busy` or `ended`), folder and `*` for the chosen one, with tabs between them |
 | `chosen` | the marked files, or else the one under the cursor, one on a line |
 | `update` | takes a new version of dcos into use when one is installed; the programs go on |

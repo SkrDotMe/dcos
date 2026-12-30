@@ -5008,7 +5008,7 @@ def test_status(t):
     code, out, err = status(t, "--json")
     assert code == 0 and not err, err
     j = json.loads(out)
-    assert list(j) == ["version", "detached", "seconds", "programs", "dcos", "total"] and j["detached"] is True and 2.9 < j["seconds"] < 6, j
+    assert list(j) == ["version", "session", "detached", "seconds", "programs", "dcos", "total"] and j["detached"] is True and 2.9 < j["seconds"] < 6, j
     p = {x["tab"]: x for x in j["programs"]}
     assert list(p) == ["1", "2", "3", "4.1", "4.2"] and [x["name"] for x in p.values()] == ['a "b" \\ ö', "työ", "true", "shell", "sleep"], p
     assert p["3"] == {"tab": "3", "name": "true", "running": False, "pid": None, "cpu_percent": None, "memory_bytes": None}, p
@@ -5057,6 +5057,192 @@ def test_status_of_an_older_session(t):
     for _ in range(2):
         assert status(t)[:2] == (1, "")
     assert "another version" in status(t)[2]
+
+
+def sessions(t, **env):
+    r = subprocess.run([DCOS, "--sessions"], env={**t.env, **env}, text=True, capture_output=True, timeout=20)
+    return r.returncode, [re.split("  +", l) for l in r.stdout.splitlines()], r.stderr
+
+
+def do_in(t, name, *a):
+    r = subprocess.run([DCOS, "-s", name, "--do", *a], env=t.env, cwd=t.dir, text=True, capture_output=True, timeout=15)
+    return r.returncode, r.stdout, r.stderr
+
+
+def test_sessions(t):
+    """Two of them at the same time, with their own programs."""
+    assert sessions(t) == (1, [], "dcos: no session is running\n")
+    t.start(w=120)
+    assert do(t, "run", "dctop")[0] == 0
+    t.see("dctop <>")
+    assert "home" not in t.screen().split("\n")[-2]
+    t.keys("C-Space", "d")
+    t.see("[detached: dcos comes back to it]")
+    t.tmux("kill-server")
+    t.start("-s home", boot=False)
+    t.see("An empty folder")
+    assert do_in(t, "home", "run", "sleep 60")[0] == 0
+    t.see("dcos 0.")
+    t.see(" \u00b7 home")
+    assert sessions(t) == (0, [["SESSION", "STATE", "PROGRAMS"], ["default", "detached", "1"], ["home", "in a terminal", "1"]], "")
+    assert len(t.sessions()) == 2
+    assert [r[1] for r in tabs(t)] == ["dctop"] and do_in(t, "home", "list")[1].split("\t")[1] == "sleep"
+    assert do_in(t, "default", "list")[1] == do(t, "list")[1]
+    assert do_in(t, "work", "list") == (1, "", "dcos: no session work is running\n")
+    r = subprocess.run([DCOS, "--status", "--json", "-s", "home"], env=t.env, text=True, capture_output=True)
+    assert json.loads(r.stdout)["session"] == "home", r
+    r = subprocess.run([DCOS, "--status", "-s", "home"], env=t.env, text=True, capture_output=True)
+    assert ", session home, in a terminal\n" in r.stdout, r
+    t.keys("C-Space", "d")
+    t.see("[detached: dcos -s home comes back to it]")
+    t.tmux("kill-server")
+    t.start("-s home", boot=False)
+    t.see("sleep")
+    t.keys("C-Space", "q")
+    t.see("close sleep?")
+    t.type("y")
+    t.see("code 0 done")
+    t.wait(lambda: [r[0] for r in sessions(t)[1]] == ["SESSION", "default"], "it does not end")
+    assert os.listdir(f"{t.home}/dcos-{os.getuid()}").count("session.home") == 0
+
+
+def test_go_to_another_session(t):
+    t.start("--ascii", w=120)
+    assert do(t, "run", "dctop")[0] == 0
+    t.see("dctop <>")
+    first = t.sessions()
+    t.keys("C-Space", "S")
+    t.see("n new session")
+    t.see("here")
+    t.type("n")
+    t.see("Name of the new session:")
+    t.type("a b")
+    t.keys("Enter")
+    t.see("Names of sessions have letters")
+    t.keys("C-Space", "S")
+    t.see("n new session")
+    t.type("n")
+    t.see("Name of the new session:")
+    t.type("home")
+    t.keys("Enter")
+    t.see("An empty folder")
+    t.wait(lambda: len(sessions(t)[1]) == 3, "it is not there")
+    assert "+--" in t.screen() or "|" in t.screen()                # --ascii goes with it
+    assert do_in(t, "home", "run", "sleep 60")[0] == 0
+    t.see(" - home")
+    t.keys("C-Space", "S")                                       # and back
+    t.wait(lambda: re.search(r"default +detached +1 program ", t.screen()) and re.search(r"home +here +1 program ", t.screen()), "not listed")
+    t.keys("Up", "Enter")
+    t.see("dctop <>")
+    assert set(first) < set(t.sessions()) and len(t.sessions()) == 2
+    t.type("k")
+    t.see("key k")
+    assert do(t, "session", "home")[0] == 0                       # from a script
+    t.see(" - home")
+    code, out, err = do(t, "session", "home")
+    assert code == 1 and "not shown in any terminal" in err, err
+    assert do_in(t, "home", "session", "../x")[0] == 2
+    t.keys("C-Space", "S")
+    t.see("n new session")
+    y = next(i for i, l in enumerate(t.screen().split("\n")) if "default" in l)
+    click(t, 50, y)
+    t.see("dctop <>")
+    t.tmux("resize-window", "-t", "t", "-x", "100", "-y", "28")   # the signals work after all that
+    t.see("size 26 ")
+    t.keys("C-Space", "d")
+    t.see("[detached: dcos comes back to it]")
+    t.see("code 0 done")
+    assert [r[1] for r in sessions(t)[1][1:]] == ["detached", "detached"]
+
+
+def test_programs_know_their_session(t):
+    t.start("-s home", w=120)
+    t.type("$")
+    t.see("1 shell")
+    t.type(f"{DCOS} --do name . here; echo $DCOS_SESSION; {DCOS} -s work; echo $((40+2))\n")
+    t.see("42")
+    assert "\nhome" in t.screen().replace("│", "\n").replace(" ", "") and do_in(t, "home", "list")[1].split("\t")[1] == "here", t.screen()
+    t.see("this is inside dcos")
+    assert "work" not in str(sessions(t))
+    code, rows, err = sessions(t, DCOS_SESSION="home")
+    assert code == 0 and len(rows) == 2, rows
+
+
+def test_names_of_sessions(t):
+    for name in ("", "a/b", "..", "-x", "a b", "ä", "x" * 24):
+        r = subprocess.run([DCOS, "-s", name], env=t.env, text=True, capture_output=True)
+        assert r.returncode == 2 and "not a name" in r.stderr, (name, r)
+    assert subprocess.run([DCOS, "-s"], env=t.env, capture_output=True).returncode == 2
+    assert subprocess.run([DCOS, "-s", "x", "--temp"], env=t.env, capture_output=True).returncode == 2
+    t.start("--temp", w=120)
+    t.keys("C-Space", "S")
+    t.see("There are no other sessions here: this dcos is temporary")
+    d = f"{t.home}/dcos-{os.getuid()}"
+    os.makedirs(d, 0o700, exist_ok=True)
+    import socket
+    s = socket.socket(socket.AF_UNIX)
+    s.bind(d + "/session.old")
+    s.close()                                                     # one that ended badly
+    t.file("session.no name", "", d)
+    assert sessions(t)[0] == 1
+    t.tmux("kill-server")
+    t.start("-s old", boot=False)                                 # its name can be used again
+    t.wait(lambda: sessions(t)[1][1:] == [["old", "in a terminal", "0"]], "it does not start")
+
+
+def test_sessions_and_layouts(t):
+    os.mkdir(t.dir + "/sub")
+    t.file(".config/dcos/layouts/web", f"folder = {t.dir}/sub\n[dctop]\n", t.home)
+    t.start("-s home @web", w=120)
+    t.wait(lambda: "~/work/sub" in t.screen(), "the layout does not open")
+
+
+def test_update_of_a_session_with_a_name(t):
+    t.start("-s home", program=own_dcos(t))
+    assert do_in(t, "home", "run", "dctop")[0] == 0
+    t.see("dctop <>")
+    pids = t.sessions()
+    another(t)
+    t.keys("C-Space", "U")
+    t.see("the programs went on")
+    t.see("\u00b7 home")
+    assert t.sessions() == pids and do_in(t, "home", "list")[1].split("\t")[1] == "dctop"
+    another(t, "#!/bin/sh\necho dcos 0.46.0\n")
+    r = do_in(t, "home", "update")
+    assert r[0] == 1 and "does not know sessions with a name" in r[2], r
+    t.keys("C-Space", "S")
+    t.see("n new session")
+    t.keys("Escape")
+    t.gone("n new session")
+    another(t)
+    assert do_in(t, "home", "session", "default")[0] == 0         # the client still can
+    t.wait(lambda: [r[0] for r in sessions(t)[1]] == ["SESSION", "default", "home"], "it does not go")
+
+
+def test_an_older_client_stays(t):
+    """It does not know what to do with another session."""
+    import array, pty, socket, struct
+    t.start(w=120)
+    t.keys("C-Space", "d")
+    t.see("code 0 done")
+    master, slave = pty.openpty()
+    s = socket.socket(socket.AF_UNIX)
+    s.connect(f"{t.home}/dcos-{os.getuid()}/session")
+    hello = struct.pack("=I4i", 0x64630401, 24, 1, 0, 0).ljust(7724, b"\0")
+    s.sendmsg([hello], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array("i", [slave, slave]))])
+    s.settimeout(5)
+    assert s.recv(1) == b"T"
+    code, out, err = do(t, "session", "home")
+    assert code == 1 and "older version" in err, err
+    assert "home" not in str(sessions(t)) and sessions(t)[1][1][1] == "in a terminal"
+    s.close()
+
+
+def test_the_keys_tell_of_update_and_sessions(t):
+    t.start(w=130, h=36)
+    t.keys("C-Space")
+    t.see("U update dcos")
+    t.see("S sessions")
 
 
 def test_do_say(t):

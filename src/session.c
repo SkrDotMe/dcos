@@ -1,5 +1,6 @@
 #include "session.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -23,6 +24,7 @@ enum { ORDER_MAX = 60000 };
 typedef struct { uint32_t magic, size; } OrderHead;
 
 static struct sockaddr_un address;
+char session_name[SESSION_NAME];
 
 /* Like tmux, in /tmp: the directory in /run goes away at logout, and that is
  * when the socket is needed. */
@@ -48,6 +50,35 @@ static bool find_dir(char *dir, size_t size, char *why, size_t whysize)
     return true;
 }
 
+static bool good_name(const char *s)
+{
+    size_t n = strspn(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_");
+    return n && n < SESSION_NAME && !s[n] && *s != '-';
+}
+
+bool session_choose(const char *name)
+{
+    if (!good_name(name))
+        return false;
+    snprintf(session_name, sizeof session_name, "%s", strcmp(name, "default") ? name : "");
+    return true;
+}
+
+const char *session_called(void) { return session_name[0] ? session_name : "default"; }
+
+static bool find_address(struct sockaddr_un *to, const char *name, char *why, size_t size)
+{
+    char dir[90];
+    if (!find_dir(dir, sizeof dir, why, size))
+        return false;
+    memset(to, 0, sizeof *to);
+    to->sun_family = AF_UNIX;
+    if (fmt(to->sun_path, sizeof to->sun_path, "%s/session%s%s", dir, *name ? "." : "", name))
+        return true;
+    fmt(why, size, "the path is too long");
+    return false;
+}
+
 int session_connect(void)
 {
     int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
@@ -60,16 +91,12 @@ int session_connect(void)
 
 int session_find(int *listener, char *why, size_t size)
 {
-    char dir[90], path[108], lock[108];
+    char dir[90], lock[108];
+    const char *path = address.sun_path;
     *listener = -1;
-    if (!find_dir(dir, sizeof dir, why, size))
+    if (!find_address(&address, session_name, why, size) || !find_dir(dir, sizeof dir, why, size))
         return -1;
-    address.sun_family = AF_UNIX;
-    if (!fmt(path, sizeof path, "%s/session", dir) || !fmt(lock, sizeof lock, "%s/lock", dir)) {
-        fmt(why, size, "the path is too long");
-        return -1;
-    }
-    memcpy(address.sun_path, path, sizeof path);
+    fmt(lock, sizeof lock, "%s/lock", dir);
     int l = open(lock, O_RDWR | O_CREAT | O_CLOEXEC, 0600); /* two may start at once */
     if (l < 0 || flock(l, LOCK_EX) != 0) {
         fmt(why, size, "%s: %s", lock, strerror(errno));
@@ -97,9 +124,63 @@ void session_remove(void) { unlink(address.sun_path); }
 
 bool session_go_on(void)
 {
+    char why[300];
+    return find_address(&address, session_name, why, sizeof why);
+}
+
+static int by_name(const void *a, const void *b) { return strcmp(a, b); }
+
+static int connect_to(const char *name)
+{
+    struct sockaddr_un to;
+    char why[300];
+    int fd = find_address(&to, name, why, sizeof why) ? socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0) : -1;
+    if (fd >= 0 && connect(fd, (struct sockaddr *)&to, sizeof to) != 0 && errno != EAGAIN) { /* EAGAIN: it is busy */
+        close(fd);
+        fd = -1;
+    }
+    return fd;
+}
+
+int session_list(char (**names)[SESSION_NAME])
+{
     char dir[90], why[300];
-    address.sun_family = AF_UNIX;
-    return find_dir(dir, sizeof dir, why, sizeof why) && fmt(address.sun_path, sizeof address.sun_path, "%s/session", dir);
+    int n = 0;
+    *names = NULL;
+    DIR *d = find_dir(dir, sizeof dir, why, sizeof why) ? opendir(dir) : NULL;
+    for (struct dirent *e; d && (e = readdir(d));) {
+        const char *name = e->d_name + 7;
+        if (strncmp(e->d_name, "session", 7) != 0 || (*name && (*name != '.' || !good_name(++name))))
+            continue;
+        int fd = connect_to(name);
+        if (fd < 0) /* it ended badly, and only its socket is left */
+            continue;
+        close(fd);
+        *names = xrealloc(*names, (size_t)(n + 1) * sizeof **names);
+        snprintf((*names)[n++], SESSION_NAME, "%s", name);
+    }
+    if (d)
+        closedir(d);
+    if (n)
+        qsort(*names, (size_t)n, sizeof **names, by_name);
+    return n;
+}
+
+int session_ask(const char *name, const char *order)
+{
+    char s[64] = {0};
+    size_t n = sizeof(OrderHead);
+    int fd = connect_to(name);
+    if (fd < 0)
+        return -1;
+    n += (size_t)snprintf(s + n, sizeof s - n, "/%c%s", 0, order) + 1;
+    OrderHead head = {ORDER_MAGIC, (uint32_t)(n - sizeof head)};
+    memcpy(s, &head, sizeof head);
+    if (send(fd, s, n, MSG_NOSIGNAL) != (ssize_t)n) {
+        close(fd);
+        return -1;
+    }
+    return fd;
 }
 
 void hello_init(Hello *h)
@@ -108,6 +189,7 @@ void hello_init(Hello *h)
                                                "WAYLAND_DISPLAY"};
     memset(h, 0, sizeof *h);
     h->magic = MAGIC;
+    h->switches = 1;
     for (int i = 0; i < ENV_KEPT; i++) {
         const char *v = getenv(kept[i]);
         /* A name alone means that it is not set. */
@@ -152,14 +234,15 @@ int client_run(int fd, const Hello *h)
     sigset_t block, old;
     sigemptyset(&block);
     sigaddset(&block, SIGWINCH);
-    struct sigaction sa = {.sa_handler = on_lost};
+    struct sigaction sa = {.sa_handler = on_lost}, was[LEN(losses)], was_winch, was_stop;
     for (int i = 0; i < LEN(losses); i++) {
         sigaddset(&block, losses[i]);
-        sigaction(losses[i], &sa, NULL);
+        sigaction(losses[i], &sa, &was[i]);
     }
     sa.sa_handler = on_winch;
-    sigaction(SIGWINCH, &sa, NULL);
-    signal(SIGTSTP, SIG_IGN);
+    sigaction(SIGWINCH, &sa, &was_winch);
+    sa.sa_handler = SIG_IGN;
+    sigaction(SIGTSTP, &sa, &was_stop);
     sigprocmask(SIG_BLOCK, &block, &old);
 
     char what = 0;
@@ -200,9 +283,25 @@ int client_run(int fd, const Hello *h)
         return -1;
     }
     tcsetattr(STDIN_FILENO, TCSANOW, &tio);
+    if (what == SAY_SWITCH) {
+        char name[SESSION_NAME] = "";
+        size_t got = 0;
+        for (ssize_t n; got < sizeof name - 1 && ((n = recv(fd, name + got, sizeof name - 1 - got, 0)) > 0 || (n < 0 && errno == EINTR));)
+            got += n > 0 ? (size_t)n : 0;
+        close(fd);
+        /* Another dcos comes to the place of this one, and begins as this did. */
+        for (int i = 0; i < LEN(losses); i++)
+            sigaction(losses[i], &was[i], NULL);
+        sigaction(SIGWINCH, &was_winch, NULL);
+        sigaction(SIGTSTP, &was_stop, NULL);
+        sigprocmask(SIG_SETMASK, &old, NULL);
+        if (session_choose(name))
+            return CLIENT_SWITCH;
+        what = 0;
+    }
     switch (what) {
     case SAY_ENDED: return 0;
-    case SAY_DETACHED: puts("[detached: dcos comes back to it]"); return 0;
+    case SAY_DETACHED: printf("[detached: dcos%s%s comes back to it]\n", session_name[0] ? " -s " : "", session_name); return 0;
     case SAY_MOVED: puts("[dcos was opened in another terminal]"); return 0;
     case SAY_REFUSED: fputs("dcos: the session cannot use this terminal. Try dcos --temp\n", stderr); return 1;
     case SAY_OTHER_VERSION:
@@ -210,7 +309,10 @@ int client_run(int fd, const Hello *h)
         return 1;
     }
     term_reset_screen(STDOUT_FILENO); /* nobody else did */
-    fputs(told ? "[the session goes on: dcos comes back to it]\n" : "dcos: the session ended unexpectedly\n", stderr);
+    if (told)
+        fprintf(stderr, "[the session goes on: dcos%s%s comes back to it]\n", session_name[0] ? " -s " : "", session_name);
+    else
+        fputs("dcos: the session ended unexpectedly\n", stderr);
     return told ? 0 : 1;
 }
 
@@ -230,21 +332,19 @@ static bool send_all(int fd, const char *s, size_t n)
 
 char order_ask(int n, char *const *arg, char **answer, size_t *len)
 {
-    char dir[90], cwd[PATH_SIZE], why[300], *all = NULL;
+    char cwd[PATH_SIZE], why[300], *all = NULL;
     size_t got = 0, room = 0;
     if (!getcwd(cwd, sizeof cwd)) {
         fprintf(stderr, "dcos: this folder: %s\n", strerror(errno));
         return 0;
     }
-    if (!find_dir(dir, sizeof dir, why, sizeof why)) {
+    if (!find_address(&address, session_name, why, sizeof why)) {
         fprintf(stderr, "dcos: %s\n", why);
         return 0;
     }
-    address.sun_family = AF_UNIX;
-    snprintf(address.sun_path, sizeof address.sun_path, "%s/session", dir);
     int fd = session_connect();
     if (fd < 0) {
-        fputs("dcos: no session is running\n", stderr);
+        fprintf(stderr, "dcos: no session%s%s is running\n", session_name[0] ? " " : "", session_name);
         return 0;
     }
     size_t size = strlen(cwd) + 1;
@@ -359,6 +459,14 @@ void order_answer(int fd, Order *o, char how, const char *text)
 void session_say(int fd, char what)
 {
     ssize_t r = send(fd, &what, 1, MSG_NOSIGNAL | MSG_DONTWAIT);
+    (void)r;
+}
+
+void session_switch(int fd, const char *name)
+{
+    char s[SESSION_NAME + 1];
+    int n = snprintf(s, sizeof s, "%c%s", SAY_SWITCH, name);
+    ssize_t r = send(fd, s, (size_t)n, MSG_NOSIGNAL | MSG_DONTWAIT);
     (void)r;
 }
 

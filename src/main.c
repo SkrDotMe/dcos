@@ -48,7 +48,7 @@
 #include "term.h"
 #include "text.h"
 
-#define VERSION "0.46.0"
+#define VERSION "0.47.0"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -56,6 +56,8 @@ static const char usage[] =
     "  -t, --theme NAME     color theme; --theme list shows them\n"
     "      --prefix KEY     the key that calls dcos from a program, such as ctrl-space,\n"
     "                       ctrl-a or f12 (default ctrl-space)\n"
+    "  -s, --session NAME   another session beside the usual one, which is called default\n"
+    "      --sessions       print the sessions that are running, and exit\n"
     "      --temp           a temporary dcos beside the session; it ends with its terminal\n"
     "      --do COMMAND     tell the session to do something, such as say, open, run or\n"
     "                       split; --do help tells more\n"
@@ -93,6 +95,7 @@ static const char do_usage[] =
     "  name TAB NAME        give a name to a tab\n"
     "  group TAB [NAME]     put the tab into a group, or without a name take it out of its own\n"
     "  close TAB            close a tab without asking\n"
+    "  session NAME         go to another session in the same terminal; a new one is made\n"
     "  list                 print the programs: number, name, state, folder, and * for the chosen one\n"
     "  chosen               print the marked files, or else the one under the cursor\n"
     "  update               take a new version of dcos into use; the programs go on\n\n"
@@ -101,7 +104,7 @@ static const char do_usage[] =
 
 enum { MAX_TABS = 9, MAX_PANES = MAX_TABS * TAB_PANES, WIDE = 80, MIN_W = 40, MIN_H = 10, UNDOS = 20 };
 
-typedef enum { M_MAIN, M_BOOT, M_NEWS, M_APPS, M_THEMES, M_HELP, M_PALETTE, M_GLANCE, M_MOVE, M_PROMPT, M_CONFIRM } Mode;
+typedef enum { M_MAIN, M_BOOT, M_NEWS, M_APPS, M_THEMES, M_SESSIONS, M_HELP, M_PALETTE, M_GLANCE, M_MOVE, M_PROMPT, M_CONFIRM } Mode;
 
 static Files files;
 /* The programs are on tabs, one to four on each, and panes has all of them in the same order.
@@ -3084,6 +3087,46 @@ static void draw_news(void)
     scr_text(x, box.y + box.h - 2, w, scr_style(DK_ACCENT, DK_PANEL, 0), "Press any key");
 }
 
+/* The sessions to choose from. What they do is asked from them, and told when they answer. */
+typedef struct {
+    char name[SESSION_NAME];
+    int fd; /* it has not answered yet, or -1 */
+    char *text;
+    size_t n;
+} Other;
+static Other *offered;
+static int noffered;
+
+static void draw_sessions(void)
+{
+    open_box(48, noffered + 4, titled(I_WINDOW, "Sessions"));
+    int x = box.x + 2, w = box.w - 4;
+    box.n = imax(box.h - 4, 1);
+    box.top = iclamp(iclamp(box.top, pick - box.n + 1, pick), 0, imax(noffered - box.n, 0));
+    for (int i = 0; i < box.n && box.top + i < noffered; i++) {
+        const Other *o = &offered[box.top + i];
+        bool sel = box.top + i == pick, here = !strcmp(o->name, session_name);
+        int y = box.y + 1 + i, programs = here ? npanes + 1 : 0;
+        Style s = sel ? scr_selected() : scr_style(DK_TEXT, DK_PANEL, 0), dim = sel ? s : scr_style(DK_DIM, DK_PANEL, 0);
+        char state[24] = "", t[24];
+        for (const char *c = o->text; c && o->fd < 0 && *c; c++)
+            programs += *c == '\n';
+        if (programs && !here)
+            sscanf(o->text, "+%*[^\t]\t%*[^\t]\t%23[^\n]", state);
+        if (programs)
+            snprintf(t, sizeof t, "%d program%s", programs - 1, programs == 2 ? "" : "s");
+        if (sel)
+            scr_fill(box.x + 1, y, box.w - 2, 1, s);
+        scr_text(x, y, w, s, o->name[0] ? o->name : "default");
+        scr_text(x + SESSION_NAME - 5, y, w - SESSION_NAME + 5, dim, here ? "here" : programs ? state : o->fd < 0 ? "older version" : "");
+        if (programs)
+            scr_text(x + w - (int)strlen(t), y, (int)strlen(t), dim, t);
+    }
+    box_bar(box.y + 1, noffered, box.top, box.n);
+    static const Hint keys[] = {{"Enter", "go"}, {"n", "new session"}, {"Esc", "back"}};
+    draw_hints(x, box.y + box.h - 2, w, keys, LEN(keys));
+}
+
 static void draw_themes(void)
 {
     int n = dk_theme_count() + 1; /* the first is the shared one */
@@ -3175,6 +3218,7 @@ static const Hint help[] = {
     {"P", "paste what was copied last in dcos"},
     {"r", "give a name to the tab, instead of its programs"},
     {"d", "detach: leave everything running; dcos comes back"},
+    {"S", "another session: go to one, or make a new one"},
     {"U", "take a new version of dcos into use; the programs go on"},
     {"x  t  q", "close the program, theme, quit"},
 };
@@ -3257,6 +3301,7 @@ static const struct {
     {"Screensaver after 10 minutes, or never", "", OWN, OWN_IDLE, I_QUIET},
     {"Help", "?", IN_FILES, '?', I_ASK},
     {"Detach: leave everything running", "d", IN_DCOS, 'd', I_DETACH},
+    {"Sessions: go to another one, or make a new one", "S", IN_DCOS, 'S', I_WINDOW},
     {"Update: take the new version of dcos into use, and the programs go on", "U", IN_DCOS, 'U', I_AGAIN},
     {"Quit", "q", IN_DCOS, 'q', I_ENDED},
     {"Preview of the file", "0", IN_FILES, '0', I_VIEW},
@@ -3693,10 +3738,12 @@ static void draw_status(void)
     if (in_program) {
         /* The name is in the middle, or as near to it as what is at the right lets. */
         bool fresh = windowed && welcome[0];
-        char other[64];
-        snprintf(other, sizeof other, "dcos " VERSION " (%s is installed)", installed);
-        const char *name = fresh ? welcome : installed[0] ? other : "dcos " VERSION;
-        int n = (int)strlen(name), left = 1 + scr_width(prefix_name);
+        char other[96];
+        int k = snprintf(other, sizeof other, "dcos " VERSION "%s%s", !session_name[0] ? "" : ascii_only ? " - " : " \u00b7 ", session_name);
+        if (installed[0])
+            snprintf(other + k, sizeof other - (size_t)k, " (%s is installed)", installed);
+        const char *name = fresh ? welcome : other;
+        int n = scr_width(name), left = 1 + scr_width(prefix_name);
         width -= draw_song(y, width, 60);
         scr_text(1, y, width - 2, scr_style(DK_ACCENT, DK_PANEL, VA_BOLD), prefix_name);
         int x = imin((W - n) / 2, width - n - 2);
@@ -3727,7 +3774,7 @@ static const struct { const char *key, *text; int press; bool program; const cha
     {"a", "start a program", 'a', false, I_START}, {"A", "replace this one", 'A', true, I_SWAP}, {"$", "shell", '$', false, I_SHELL}, {":", "find anything", ':', false, I_SEARCH},
     {"[ ]", "commands of a shell", '[', true, I_HISTORY}, {"y", "copy its output", 'y', true, I_COPY},
     {"/", "find in its text", '/', true, I_SEARCH}, {"c", "choose text to copy", 'c', true, I_CHECK}, {"P", "paste the copy", 'P', true, I_PASTE}, {"r", "name the tab", 'r', true, I_EDIT}, {"g", "group of the tab", 'g', true, I_FOLDER}, {"G", "fold the group", 'G', true, I_FOLDER},
-    {"x", "close", 'x', true, I_CLOSE}, {"d", "detach", 'd', false, I_DETACH}, {"t", "theme", 't', false, I_THEME}, {",", "settings", ',', false, I_SETTINGS}, {"?", "help", '?', false, I_ASK},
+    {"x", "close", 'x', true, I_CLOSE}, {"d", "detach", 'd', false, I_DETACH}, {"S", "sessions", 'S', false, I_WINDOW}, {"U", "update dcos", 'U', false, I_AGAIN}, {"t", "theme", 't', false, I_THEME}, {",", "settings", ',', false, I_SETTINGS}, {"?", "help", '?', false, I_ASK},
     {"q", "quit", 'q', false, I_ENDED},
 };
 static struct { int x, y, cols, rows, n, of[LEN(after_keys)]; } keys_box;
@@ -4103,6 +4150,7 @@ static void draw(void)
     case M_NEWS: draw_news(); break;
     case M_APPS: draw_apps(false); break;
     case M_THEMES: draw_themes(); break;
+    case M_SESSIONS: draw_sessions(); break;
     case M_HELP: draw_help(); break;
     case M_PALETTE: draw_palette(); break;
     default: break;
@@ -5241,6 +5289,10 @@ static void send_key(const Event *ev)
 
 static void open_palette(void);
 static void detach(void);
+static void open_sessions(void);
+static void tell_name(void);
+static void close_sessions(void);
+static void sessions_key(const Event *ev);
 
 static void open_glance(void)
 {
@@ -5466,6 +5518,7 @@ static void prefix_command(const Event *ev)
     case 'b': move_program(); break;
     case 'm': turn_tab(cur_tab); break;
     case 'B': next_borders(); break;
+    case 'S': open_sessions(); break;
     case 'U': update_asked = true; break; /* when what is going on now is over */
     case 'o': next_in_tab(); break;
     case K_UP: go_to(0, -1); break;
@@ -6751,6 +6804,7 @@ static void take_key(const Event *ev)
     case M_NEWS: close_news(); return;
     case M_APPS: apps_key(ev); return;
     case M_THEMES: themes_key(ev); return;
+    case M_SESSIONS: sessions_key(ev); return;
     case M_PALETTE: palette_key(ev); return;
     case M_GLANCE: glance_key(ev); return;
     case M_MOVE: move_key(ev); return;
@@ -6810,7 +6864,16 @@ static void box_mouse(const Event *ev)
         key(&k);
     } else if (ev->act == MA_DOWN) {
         bool in = ev->x >= box.x && ev->x < box.x + box.w && ev->y >= box.y && ev->y < box.y + box.h;
-        int row = ev->y - box.y - (mode == M_THEMES ? 1 : 3);
+        int row = ev->y - box.y - (mode == M_THEMES || mode == M_SESSIONS ? 1 : 3);
+        if (mode == M_SESSIONS) {
+            if (!in) {
+                close_sessions();
+            } else if (row >= 0 && row < box.n && box.top + row < noffered) {
+                pick = box.top + row;
+                sessions_key(&(Event){.type = EV_KEY, .key = K_ENTER});
+            }
+            return;
+        }
         if (mode == M_PALETTE) {
             if (!in) {
                 close_palette();
@@ -7418,12 +7481,134 @@ static void leave_client(char what)
 {
     if (client < 0)
         return;
+    close_sessions();
     close_saver(); /* it would draw for nobody */
     term_unwatch(client);
     term_detach();
     session_say(client, what);
     close(client);
     client = -1;
+}
+
+static bool client_switches; /* it knows how to go to another session */
+
+static void close_sessions(void)
+{
+    for (int i = 0; i < noffered; i++) {
+        if (offered[i].fd >= 0) {
+            term_unwatch(offered[i].fd);
+            close(offered[i].fd);
+        }
+        free(offered[i].text);
+    }
+    free(offered);
+    offered = NULL;
+    noffered = 0;
+    if (mode == M_SESSIONS)
+        mode = M_MAIN;
+}
+
+static void other_told(void *ctx)
+{
+    Other *o = &offered[(intptr_t)ctx];
+    char b[4096];
+    ssize_t n = recv(o->fd, b, sizeof b, MSG_DONTWAIT);
+    if (n < 0 && (errno == EAGAIN || errno == EINTR))
+        return;
+    if (n > 0 && o->n < 100000) {
+        o->text = xrealloc(o->text, o->n + (size_t)n + 1);
+        memcpy(o->text + o->n, b, (size_t)n);
+        o->text[o->n += (size_t)n] = 0;
+        return;
+    }
+    term_unwatch(o->fd);
+    close(o->fd);
+    o->fd = -1;
+    dirty = true;
+}
+
+static void open_sessions(void)
+{
+    char (*names)[SESSION_NAME];
+    if (listener < 0) {
+        complain("There are no other sessions here: %s", no_session);
+        return;
+    }
+    close_sessions();
+    noffered = session_list(&names);
+    offered = xcalloc((size_t)noffered + 1, sizeof *offered);
+    pick = box.top = 0;
+    for (int i = 0; i < noffered; i++) {
+        Other *o = &offered[i];
+        snprintf(o->name, sizeof o->name, "%s", names[i]);
+        o->fd = -1;
+        if (!strcmp(o->name, session_name)) {
+            pick = i;
+            continue;
+        }
+        o->fd = session_ask(o->name, "pids");
+        if (o->fd >= 0 && !term_watch(o->fd, other_told, (void *)(intptr_t)i)) {
+            close(o->fd);
+            o->fd = -1;
+        }
+    }
+    free(names);
+    mode = M_SESSIONS;
+}
+
+/* The terminal goes to another session, and everything here goes on. */
+static void go_to_session(const char *name)
+{
+    char to[SESSION_NAME];
+    snprintf(to, sizeof to, "%s", name);
+    close_sessions();
+    if (listener < 0) {
+        complain("There are no other sessions here: %s", no_session);
+    } else if (client < 0) {
+        complain("dcos is not shown in any terminal");
+    } else if (!client_switches) {
+        complain("dcos was started here with an older version. Detach, and start it with dcos -s %s", to);
+    } else if (strcmp(to, session_called()) != 0) {
+        close_saver();
+        term_unwatch(client);
+        term_detach();
+        session_switch(client, to);
+        close(client);
+        client = -1;
+    }
+}
+
+static bool good_session(const char *name)
+{
+    char was[SESSION_NAME];
+    snprintf(was, sizeof was, "%s", session_name);
+    bool good = session_choose(name);
+    snprintf(session_name, sizeof session_name, "%s", was);
+    return good;
+}
+
+static void new_session_done(const char *text)
+{
+    if (good_session(text))
+        go_to_session(text);
+    else if (*text)
+        complain("Names of sessions have letters a-z, numbers, - and _, at most %d of them", SESSION_NAME - 1);
+}
+
+static void sessions_key(const Event *ev)
+{
+    switch (ev->key) {
+    case K_ENTER: go_to_session(offered[pick].name[0] ? offered[pick].name : "default"); return;
+    case 'n':
+        close_sessions();
+        ask("Name of the new session:", "", new_session_done, NULL);
+        return;
+    case K_ESC: case 'q': close_sessions(); return;
+    case K_UP: case 'k': pick = (pick + noffered - 1) % noffered; break;
+    case K_DOWN: case 'j': pick = (pick + 1) % noffered; break;
+    case K_HOME: pick = 0; break;
+    case K_END: pick = noffered - 1; break;
+    }
 }
 
 static void detach(void)
@@ -7777,10 +7962,10 @@ static void order_list(FILE *f)
  * user does it. */
 static char obey(int fd, FILE *f, const Order *o)
 {
-    enum { SAY, WARN, OPEN, RUN, SPLIT, BESIDE, SHOW, ACTION, LIST, CHOSEN, UPDATE, PIDS, SEND, KEYS, READ, WAIT, NAME, GROUP, CLOSE };
+    enum { SAY, WARN, OPEN, RUN, SPLIT, BESIDE, SHOW, ACTION, LIST, CHOSEN, UPDATE, PIDS, SESSION, SEND, KEYS, READ, WAIT, NAME, GROUP, CLOSE };
     static const struct { const char *name; int least, most; } orders[] = {
         {"say", 1, 9999}, {"warn", 1, 9999}, {"open", 1, 1}, {"run", 1, 9999}, {"split", 0, 9999}, {"beside", 0, 9999},
-        {"show", 1, 1}, {"action", 1, 1}, {"list", 0, 0}, {"chosen", 0, 0}, {"update", 0, 0}, {"pids", 0, 0}, {"send", 2, 9999}, {"keys", 2, 9999},
+        {"show", 1, 1}, {"action", 1, 1}, {"list", 0, 0}, {"chosen", 0, 0}, {"update", 0, 0}, {"pids", 0, 0}, {"session", 1, 1}, {"send", 2, 9999}, {"keys", 2, 9999},
         {"read", 1, 2}, {"wait", 1, 1}, {"name", 2, 2}, {"group", 1, 2}, {"close", 1, 1},
     };
     const char *cwd = o->arg[0], *name = o->n > 1 ? o->arg[1] : "";
@@ -7804,6 +7989,10 @@ static char obey(int fd, FILE *f, const Order *o)
             fprintf(f, "%d\t%s\t%s\n", (int)panes[i]->pid, number, called(panes[i]));
         }
         return ORDER_DONE;
+    }
+    if (what == SESSION && !good_session(arg[0])) {
+        fprintf(f, "a session cannot be called %s", arg[0]);
+        return ORDER_WRONG;
     }
     if (what == CHOSEN) {
         char **paths = chosen(&n);
@@ -7879,6 +8068,7 @@ static char obey(int fd, FILE *f, const Order *o)
     case RUN: order_run(cwd, arg, n); break;
     case SPLIT: case BESIDE: order_split(cwd, arg, n, what == BESIDE); break;
     case SHOW: order_show(arg[0]); break;
+    case SESSION: go_to_session(arg[0]); break;
     case CLOSE: drop_pane(index_of(p)); break;
     case ACTION:
         if (!load_own())
@@ -7943,6 +8133,7 @@ static void new_client(void *ctx)
         return;
     }
     client = fd;
+    client_switches = h.switches == 1;
     session_say(fd, SAY_TAKEN);
     for (int i = 0; i < ENV_KEPT; i++) { /* for the programs that are started from now on */
         char *eq = strchr(h.env[i], '=');
@@ -8249,6 +8440,8 @@ static void save_session(State *s, int old)
     state_num(s, "old", old); /* the file of this version */
     state_num(s, "listener", listener);
     state_num(s, "client", client);
+    state_num(s, "client_switches", client_switches);
+    state_str(s, "session", session_name);
     state_num(s, "asker", update_asker);
     state_str(s, "no_session", no_session);
     term_save(s);
@@ -8409,6 +8602,10 @@ static bool load_session(State *s, Taken *to)
             to->old = (int)f.num;
         } else if (!strcmp(k, "listener")) {
             listener = (int)f.num;
+        } else if (!strcmp(k, "client_switches")) {
+            client_switches = f.num != 0;
+        } else if (!strcmp(k, "session")) {
+            field_copy(&f, session_name, sizeof session_name);
         } else if (!strcmp(k, "client")) {
             client = (int)f.num;
         } else if (!strcmp(k, "asker")) {
@@ -8593,6 +8790,14 @@ static const char *no_update(void)
         snprintf(t, sizeof t, "dcos " VERSION " is what is installed: there is nothing newer");
         return t;
     }
+    char version[24] = "";
+    int major, minor;
+    if (session_name[0])
+        version_ask(own_path, version, sizeof version);
+    if (sscanf(version, "%d.%d", &major, &minor) == 2 && !major && minor < 47) {
+        snprintf(t, sizeof t, "dcos %s does not know sessions with a name", version);
+        return t;
+    }
     if (job_running())
         return "Files are being copied or moved. Update when that is ready";
     if (naming.pane)
@@ -8720,6 +8925,7 @@ static int take_over(const char *number, bool check, bool back)
     for (int i = 0; i < LEN(waiters); i++)
         if (waiters[i].p)
             term_watch(waiters[i].fd, waiter_gone, (void *)(intptr_t)i);
+    tell_name();
     if (listener >= 0) {
         session_go_on();
         term_watch(listener, new_client, NULL);
@@ -8748,9 +8954,38 @@ static int take_over(const char *number, bool check, bool back)
 }
 
 /* What the command line asks for. */
-typedef struct { const char *folder, *layout, *theme, *prefix; bool mouse, check, only_list, temporary; } Start;
+typedef struct { const char *folder, *layout, *theme, *prefix; bool mouse, check, only_list, temporary, named; } Start;
 
 /* Goes to the session, or begins one. Returns -1 to go on in it, or an exit code. */
+/* The programs know where they are, so that dcos --do in them finds this session. */
+static void tell_name(void)
+{
+    if (listener >= 0)
+        setenv("DCOS_SESSION", session_called(), 1);
+    else
+        unsetenv("DCOS_SESSION");
+}
+
+static const char *kept_args[10]; /* of how it looks: they are for the next session too */
+static int nkept_args;
+
+/* Shows the session until the user leaves it. When another one was chosen, dcos starts
+ * again for that: the installed one, which may be newer than this. */
+static int be_client(int fd, const Hello *hello)
+{
+    const char *args[LEN(kept_args) + 4] = {"dcos", "-s"};
+    int n = 3, code = client_run(fd, hello);
+    if (code != CLIENT_SWITCH)
+        return code;
+    args[2] = session_called();
+    for (int i = 0; i < nkept_args; i++)
+        args[n++] = kept_args[i];
+    execv(own_path, (char *const *)(uintptr_t)args);
+    execv("/proc/self/exe", (char *const *)(uintptr_t)args);
+    fprintf(stderr, "dcos: %s\n", strerror(errno));
+    return 1;
+}
+
 static int begin(const Start *how, bool *changed)
 {
     if (how->only_list || !isatty(STDOUT_FILENO)) {
@@ -8762,6 +8997,11 @@ static int begin(const Start *how, bool *changed)
         fputs("dcos: needs an interactive terminal\n", stderr);
         return 1;
     }
+    if (how->named && getenv("DCOS")) {
+        fprintf(stderr, "dcos: this is inside dcos. %s S or dcos --do session %s goes there\n", prefix_name, session_called());
+        return 1;
+    }
+    know_own_file();
     char *start_dir = realpath(how->folder ? how->folder : ".", NULL);
     static Hello hello;
     hello_init(&hello);
@@ -8789,7 +9029,7 @@ static int begin(const Start *how, bool *changed)
             fmt(no_session, sizeof no_session, "this dcos is temporary (--temp)");
         int fd;
         for (int tries = 0; !how->temporary && (fd = session_find(&listener, no_session, sizeof no_session)) >= 0; tries++) {
-            int code = client_run(fd, &hello); /* -1: it was just ending */
+            int code = be_client(fd, &hello); /* -1: it was just ending */
             if (code < 0 && tries < 50) {
                 usleep(20000);
                 continue;
@@ -8812,7 +9052,7 @@ static int begin(const Start *how, bool *changed)
         pid_t pid = fork();
         if (pid > 0) {
             close(listener);
-            int code = client_run(session_connect(), &hello);
+            int code = be_client(session_connect(), &hello);
             if (code < 0)
                 fputs("dcos: the session did not start\n", stderr);
             return code < 0 ? 1 : code;
@@ -8836,6 +9076,7 @@ static int begin(const Start *how, bool *changed)
                 return 1;
         }
     }
+    tell_name();
     if (!term_init(listener >= 0) || (listener < 0 && !term_attach(0, 1, hello.mouse))) {
         perror("dcos");
         return 1;
@@ -8847,13 +9088,27 @@ static int begin(const Start *how, bool *changed)
     return -1;
 }
 
+static void keep_arg(const char *a)
+{
+    if (nkept_args < LEN(kept_args))
+        kept_args[nkept_args++] = a;
+}
+
+/* An order goes to the session it is given in. */
+static void session_of_this(void)
+{
+    const char *name = getenv("DCOS_SESSION");
+    if (name)
+        session_choose(name);
+}
+
 int main(int argc, char **argv)
 {
     struct dk_config shared;
     const char *folder = NULL, *layout = NULL, *theme = NULL, *prefix = NULL, *settings_problem = NULL;
     bool check = false, only_list = false, temporary = false;
     const char *take = NULL; /* from another version: see take_over */
-    bool take_check = false, take_back = false, status = false, json = false;
+    bool take_check = false, take_back = false, named = false, status = false, json = false;
     int bits = -1, ascii = -1;
 
     dk_load(&shared);
@@ -8866,7 +9121,18 @@ int main(int argc, char **argv)
         } else if (!strcmp(a, "-V") || !strcmp(a, "--version")) {
             puts("dcos " VERSION);
             return 0;
+        } else if (!strcmp(a, "-s") || !strcmp(a, "--session")) {
+            if (!v)
+                return bad("a value is missing", a);
+            if (!session_choose(v))
+                return bad("not a name for a session", v);
+            named = true;
+            i++;
+        } else if (!strcmp(a, "--sessions")) {
+            return status_sessions();
         } else if (!strcmp(a, "--do")) {
+            if (!named)
+                session_of_this();
             if (!v || !strcmp(v, "help"))
                 fputs(do_usage, v ? stdout : stderr);
             return !v ? 2 : !strcmp(v, "help") ? 0 : order_give(argc - i - 1, argv + i + 1);
@@ -8892,10 +9158,13 @@ int main(int argc, char **argv)
             return 0;
         } else if (!strcmp(a, "--ascii")) {
             ascii = 1;
+            keep_arg(a);
         } else if (!strcmp(a, "-t") || !strcmp(a, "--theme") || !strcmp(a, "--prefix") || !strcmp(a, "--colors")) {
             if (!v)
                 return bad("a value is missing", a);
             i++;
+            keep_arg(a);
+            keep_arg(v);
             if (!strcmp(a, "--prefix"))
                 prefix = v;
             else if (strcmp(a, "--colors") != 0)
@@ -8912,6 +9181,10 @@ int main(int argc, char **argv)
     }
     if (json && !status)
         return bad("only for --status", "--json");
+    if (named && temporary)
+        return bad("not with -s", "--temp");
+    if (status && !named)
+        session_of_this();
     if (status)
         return status_print(json, ascii == 1 || shared.ascii == 1);
     if (layout && !*layout) {
@@ -8941,7 +9214,7 @@ int main(int argc, char **argv)
     scr_ascii(ascii_only = ascii == 1 || shared.ascii == 1);
 
     bool changed = false;
-    int code = take ? take_over(take, take_check, take_back) : begin(&(Start){folder, layout, theme, prefix, shared.mouse != 0, check, only_list, temporary}, &changed);
+    int code = take ? take_over(take, take_check, take_back) : begin(&(Start){folder, layout, theme, prefix, shared.mouse != 0, check, only_list, temporary, named}, &changed);
     if (code >= 0)
         return code;
     notify_fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);

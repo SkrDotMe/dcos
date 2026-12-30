@@ -124,7 +124,7 @@ int status_print(bool json, bool ascii)
     }
 
     if (n && json) {
-        printf("{\n  \"version\": \"%s\",\n  \"detached\": %s,\n  \"seconds\": %.1f,\n  \"programs\": [", rows[0].tab,
+        printf("{\n  \"version\": \"%s\",\n  \"session\": \"%s\",\n  \"detached\": %s,\n  \"seconds\": %.1f,\n  \"programs\": [", rows[0].tab, session_called(),
                strcmp(rows[0].name, "detached") ? "false" : "true", took);
         for (int i = 1; i < n; i++) {
             printf("%s\n    {\"tab\": \"%s\", \"name\": ", i > 1 ? "," : "", rows[i].tab);
@@ -139,7 +139,8 @@ int status_print(bool json, bool ascii)
                cpu[0], (unsigned long long)memory[0]);
         printf("  \"total\": {\"cpu_percent\": %.1f, \"memory_bytes\": %llu}\n}\n", cpus, (unsigned long long)bytes);
     } else if (n) {
-        printf("dcos %s, %s\n\n%-4s %-*s %7s %8s\n", rows[0].tab, rows[0].name, "TAB", w, "PROGRAM", "CPU", "MEMORY");
+        printf("dcos %s, %s%s%s%s\n\n%-4s %-*s %7s %8s\n", rows[0].tab, session_name[0] ? "session " : "", session_name,
+               session_name[0] ? ", " : "", rows[0].name, "TAB", w, "PROGRAM", "CPU", "MEMORY");
         for (int i = 1; i < n; i++)
             if (of[i] < 0)
                 printf("%-4s %s%*s %7s %8s\n", rows[i].tab, rows[i].name, w - width(rows[i].name), "", "ended", "-");
@@ -154,5 +155,31 @@ int status_print(bool json, bool ascii)
     free(after);
     free(memory);
     free(text);
+    return n && fflush(stdout) == 0 ? 0 : 1;
+}
+
+int status_sessions(void)
+{
+    char (*names)[SESSION_NAME], *text;
+    int n = session_list(&names);
+    if (!n)
+        fputs("dcos: no session is running\n", stderr);
+    for (int i = 0; i < n; i++) {
+        session_choose(names[i][0] ? names[i] : "default");
+        text = NULL;
+        char how = order_ask(1, (char *const[]){"pids"}, &text, NULL);
+        int lines = 0;
+        char state[24] = "older version", programs[12] = "-";
+        for (const char *s = text; how == ORDER_DONE && *s; s++)
+            lines += *s == '\n';
+        if (lines && sscanf(text, "%*[^\t]\t%*[^\t]\t%23[^\n]", state) == 1)
+            snprintf(programs, sizeof programs, "%d", lines - 1);
+        if (!i)
+            printf("%-*s %-14s %s\n", SESSION_NAME - 1, "SESSION", "STATE", "PROGRAMS");
+        if (how)
+            printf("%-*s %-14s %8s\n", SESSION_NAME - 1, session_called(), state, programs);
+        free(text);
+    }
+    free(names);
     return n && fflush(stdout) == 0 ? 0 : 1;
 }
