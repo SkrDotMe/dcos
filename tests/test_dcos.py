@@ -964,9 +964,13 @@ def test_move_keeps_the_places(t):
         moved("Down", "p2", "p1", "p3")
         moved("Up", "p1", "p2", "p3")
         moved("Down", "p2", "p1", "p3")
-        moved("Right", "p2", "p3", "p1")
-        moved("Up", "p1", "p3", "p2")
-        moved("Down", "p3", "p1", "p2")
+        moved("Right", "p3", "p2", "p1") # those on the way go back to their places
+        moved("Left", "p2", "p1", "p3")
+        moved("Right", "p3", "p2", "p1")
+        moved("Up", "p1", "p2", "p3")
+        moved("Down", "p2", "p1", "p3")
+        t.type("o")                      # another one is moved from where they are now
+        moved("Up", "p3", "p1", "p2")
         t.keys("Escape")                 # all is as it was
         t.gone("MOVE")
         t.wait(lambda: [n[2] for n in names_seen(t)] == ["p1", "p2", "p3"], "not undone")
@@ -974,6 +978,22 @@ def test_move_keeps_the_places(t):
         for key, to in (("Down", "p2"), ("Right", "p3"), ("Up", "p1"), ("Down", "p2"), ("Up", "p1"), ("Down", "p2")):
             t.keys("C-Space", key)
             t.see(f"{to} \u00d7 \u2500")
+    t.keys("C-Space", "Up")
+    t.see("p1 \u00d7 \u2500")
+    t.keys("C-Space", "m")
+    t.see("MOVE")
+    was = places()
+    moved("Down", "p2", "p1", "p3")
+    moved("Right", "p3", "p2", "p1")
+    t.keys("Enter")
+    t.gone("MOVE")
+    t.wait(lambda: [n[2] for n in names_seen(t)] == ["p3", "p2", "p1"], "not kept")
+    t.keys("C-Space", "m")               # a new beginning
+    t.see("MOVE")
+    moved("Left", "p3", "p1", "p2")
+    moved("Up", "p1", "p2", "p3")
+    t.keys("Enter")
+    t.gone("MOVE")
     t.keys("C-Space", "M")               # a long one at the left of two
     t.wait(lambda: len({x for y, x, n in names_seen(t)}) == 2 and names_seen(t)[0][0] == names_seen(t)[1][0], "not turned")
     for key, to in (("Left", "p1"), ("Right", "p2"), ("Down", "p3"), ("Left", "p1"), ("Right", "p2")):
@@ -1010,7 +1030,7 @@ def test_from_a_wide_one_below_two(t):
         was = [n[:2] for n in names_seen(t)]
         t.keys("C-Space", "m")
         t.see("MOVE")
-        for key, want in (("Up", ["p3", "p2", "p1"]), ("Down", ["p1", "p2", "p3"]), ("Up", ["p3", "p2", "p1"]), ("Right", ["p2", "p3", "p1"])):
+        for key, want in (("Up", ["p3", "p2", "p1"]), ("Down", ["p1", "p2", "p3"]), ("Up", ["p3", "p2", "p1"]), ("Right", ["p1", "p3", "p2"])):
             t.keys(key)
             t.wait(lambda: seen() == want, f"{key}: not {want}")
             assert [n[:2] for n in names_seen(t)] == was, t.screen()

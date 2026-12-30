@@ -637,7 +637,8 @@ line tells the keys:
 
 With the arrows the places and their sizes stay as they are, and only the programs change places. A wide
 program above two others goes with `↓` to the place of the left one, and that one comes to the wide
-place; `→` then takes it to the right one. In the same way one below two others goes with `↑` to the left
+place. If `→` then takes it on to the right one, the left one goes back to its own place: when you press
+`Enter`, only two programs have changed places, however long the way was. In the same way one below two others goes with `↑` to the left
 one, and one beside two others to the upper one.
 
 With the mouse, drag a tab along the first line. Drag a program by its name: onto another program they
@@ -771,7 +772,7 @@ cannot be detached and ends with its terminal. A dcos inside dcos cannot be eith
 
 ```
 $ dcos --status
-dcos 0.55.1, detached
+dcos 0.55.2, detached
 
 TAB  PROGRAM     CPU   MEMORY
 1    shell      0.0%    5.1 M
@@ -790,7 +791,7 @@ of its numbers, and `tab` is what [`--do`](#orders-from-scripts) understands:
 
 ```json
 {
-  "version": "0.55.1",
+  "version": "0.55.2",
   "session": "default",
   "detached": true,
   "seconds": 3.0,

@@ -48,7 +48,7 @@
 #include "term.h"
 #include "text.h"
 
-#define VERSION "0.55.1"
+#define VERSION "0.55.2"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -5229,6 +5229,9 @@ static void turn_tab(int i)
 
 static struct { Tab tab[MAX_PANES]; int n; Group group[GROUPS + 1]; Pane *keys, *previous; char label[MAX_PANES][32]; Pane *of[MAX_PANES]; int npanes; } before_move;
 
+/* Where the programs of the tab were when the arrows began to move one of them. */
+static struct { const Pane *p; Pane *cell[2][2]; } swap_from;
+
 static void start_move(Pane *p, bool there)
 {
     if (!p) {
@@ -5249,6 +5252,7 @@ static void start_move(Pane *p, bool there)
     }
     moving = p;
     move_there = there;
+    swap_from.p = NULL;
     mode = M_MOVE;
     message[0] = 0;
     if (!there) {
@@ -5278,6 +5282,30 @@ static void undo_move(void)
     end_move();
 }
 
+static int cell_of(const Tab *t, const Pane *p)
+{
+    int i = 0;
+    while (i < TAB_PANES - 1 && t->cell[i / 2][i % 2] != p)
+        i++;
+    return i;
+}
+
+/* It changes places with only the one whose place it is in at last: those on the way go back to
+ * their own. If something else has been done to the tab, that is the new beginning. */
+static void swap_with(Tab *t, Pane *p, const Pane *with)
+{
+    int at = cell_of(t, p), to = cell_of(t, with);
+    Tab was = *t;
+    memcpy(was.cell, swap_from.cell, sizeof was.cell);
+    tab_swap(&was, p, was.cell[at / 2][at % 2]);
+    if (swap_from.p != p || memcmp(was.cell, t->cell, sizeof was.cell) != 0) {
+        swap_from.p = p;
+        memcpy(swap_from.cell, t->cell, sizeof t->cell);
+    }
+    memcpy(t->cell, swap_from.cell, sizeof t->cell);
+    tab_swap(t, p, t->cell[to / 2][to % 2]);
+}
+
 static void swap_to(int dx, int dy)
 {
     int i = tab_index(moving);
@@ -5291,7 +5319,7 @@ static void swap_to(int dx, int dy)
         complain("Nothing is there. M turns the tab: columns, rows");
         return;
     }
-    tab_swap(t, moving, with);
+    swap_with(t, moving, with);
     settle(moving, pane());
 }
 
