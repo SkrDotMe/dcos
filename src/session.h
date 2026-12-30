@@ -37,7 +37,10 @@ bool session_go_on(void);
 typedef struct { char *text, **arg; int n; } Order;
 enum { ORDER_DONE = '+', ORDER_FAILED = '-', ORDER_WRONG = '?',
        ORDER_CODE = '=' /* the exit code is in the text */ };
-/* Gives an order to the session, prints what it answers and returns the exit code. */
+/* Gives an order to the session and waits for the answer. Returns how it went, one of those
+ * above, and its text, for free(). 0: no answer, which has been told to the user. */
+char order_ask(int n, char *const *arg, char **answer, size_t *len);
+/* The same, but prints the answer and returns the exit code. */
 int order_give(int n, char *const *arg);
 
 void hello_init(Hello *h);

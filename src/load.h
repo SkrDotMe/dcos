@@ -23,7 +23,8 @@ int disk_read(const char *dir);
 
 /* Processor time that the programs of each session and what they have started have
  * used, in seconds, with the children that have ended. A program inside dcos has a
- * session of its own. */
-void sessions_read(const pid_t *of, double *used, int n);
+ * session of its own. memory, if it is not NULL, gets the bytes they have in memory; what
+ * many processes share is divided between them. */
+void sessions_read(const pid_t *of, double *used, uint64_t *memory, int n);
 
 #endif

@@ -159,6 +159,7 @@ dcos              # this folder
 dcos ~/projects   # another one
 dcos @work        # a layout: a folder and its programs; @ alone lists them
 dcos --temp       # a temporary one that ends with its terminal
+dcos --status     # how much processor and memory the session uses
 dcos --list       # which programs there are
 dcos --do say Hi  # tells the session to do something
 ```
@@ -736,6 +737,45 @@ There is one session for a user, shown in one terminal at a time: opening it in 
 one moves it there. `dcos --temp` starts a temporary dcos beside it instead, which
 cannot be detached and ends with its terminal. A dcos inside dcos cannot be either.
 
+`dcos --status` tells what the session uses, also when it is detached:
+
+```
+$ dcos --status
+dcos 0.46.0, detached
+
+TAB  PROGRAM     CPU   MEMORY
+1    shell      0.0%    5.1 M
+2    dcamp      1.3%     12 M
+3.1  dcedit     0.0%    2.3 M
+3.2  make     187.4%    240 M
+     dcos       0.3%    3.4 M
+     total    189.0%    263 M
+```
+
+It measures for three seconds, and a terminal shows how far it is. The numbers have also what a program has started, and as in the panel,
+100% is one processor. Memory that many programs share is divided between them.
+
+`dcos --status --json` prints the same for scripts. A program that has ended has `null` in the place
+of its numbers, and `tab` is what [`--do`](#orders-from-scripts) understands:
+
+```json
+{
+  "version": "0.46.0",
+  "detached": true,
+  "seconds": 3.0,
+  "programs": [
+    {"tab": "1", "name": "shell", "running": true, "pid": 4711, "cpu_percent": 0.0, "memory_bytes": 5347737},
+    {"tab": "2", "name": "dcamp", "running": true, "pid": 4718, "cpu_percent": 1.3, "memory_bytes": 12582912}
+  ],
+  "dcos": {"pid": 4702, "cpu_percent": 0.3, "memory_bytes": 3565158},
+  "total": {"cpu_percent": 1.6, "memory_bytes": 21495807}
+}
+```
+
+```sh
+dcos --status --json | jq .total.memory_bytes
+```
+
 A session goes on with the version of dcos it was started with, also when you update dcos
 and come back. A card then tells it, and `dcos 0.45.0 (0.46.0 is installed)` stays on the last
 line. `Ctrl+Space` `U`, a click on that line, or `dcos --do update` from a script takes the
@@ -1114,6 +1154,7 @@ session. A `dcos --temp` has no session, so it does not get any.
 | `src/pane.c` | a program on a pseudo-terminal |
 | `src/vt.c` | the terminal emulator, from dc96 |
 | `src/text.c` | finding and copying in what a program has written |
+| `src/status.c` | what the session and its programs use |
 | `src/session.c` | the background process, its connection to a terminal, and orders to it |
 | `src/term.c` | keys, mouse and output of the real terminal, from dc96 |
 | `src/screen.c` | drawing, colors, sending only what changed |

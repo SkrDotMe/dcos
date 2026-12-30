@@ -146,7 +146,32 @@ static int by_pid(const void *a, const void *b)
     return (x > y) - (x < y);
 }
 
-void sessions_read(const pid_t *of, double *used, int n)
+/* What a process has in memory, in bytes. */
+static uint64_t memory_of(int pid)
+{
+    char path[64], line[256];
+    unsigned long long kb, pages;
+    uint64_t bytes = 0;
+    snprintf(path, sizeof path, "/proc/%d/smaps_rollup", pid);
+    FILE *f = fopen(path, "r");
+    while (f && !bytes && fgets(line, sizeof line, f))
+        if (sscanf(line, "Pss: %llu", &kb) == 1)
+            bytes = kb * 1024;
+    if (f)
+        fclose(f);
+    if (bytes)
+        return bytes;
+    /* That of another user cannot be read. This one has all of what is shared. */
+    snprintf(path, sizeof path, "/proc/%d/statm", pid);
+    if (!(f = fopen(path, "r")))
+        return 0;
+    if (fscanf(f, "%*u %llu", &pages) == 1)
+        bytes = pages * (uint64_t)sysconf(_SC_PAGESIZE);
+    fclose(f);
+    return bytes;
+}
+
+void sessions_read(const pid_t *of, double *used, uint64_t *memory, int n)
 {
     static Process *all;
     static int cap;
@@ -155,6 +180,8 @@ void sessions_read(const pid_t *of, double *used, int n)
     DIR *d = opendir("/proc");
     for (int i = 0; i < n; i++)
         used[i] = 0;
+    for (int i = 0; memory && i < n; i++)
+        memory[i] = 0;
     for (struct dirent *e; d && (e = readdir(d));) {
         char path[280], line[512];
         if (e->d_name[0] < '1' || e->d_name[0] > '9')
@@ -194,6 +221,8 @@ void sessions_read(const pid_t *of, double *used, int n)
         }
         if (i < n)
             used[i] += all[k].used;
+        if (i < n && memory)
+            memory[i] += memory_of(all[k].pid);
     }
 }
 

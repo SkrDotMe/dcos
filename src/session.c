@@ -228,24 +228,24 @@ static bool send_all(int fd, const char *s, size_t n)
     return true;
 }
 
-int order_give(int n, char *const *arg)
+char order_ask(int n, char *const *arg, char **answer, size_t *len)
 {
     char dir[90], cwd[PATH_SIZE], why[300], *all = NULL;
     size_t got = 0, room = 0;
     if (!getcwd(cwd, sizeof cwd)) {
         fprintf(stderr, "dcos: this folder: %s\n", strerror(errno));
-        return 1;
+        return 0;
     }
     if (!find_dir(dir, sizeof dir, why, sizeof why)) {
         fprintf(stderr, "dcos: %s\n", why);
-        return 1;
+        return 0;
     }
     address.sun_family = AF_UNIX;
     snprintf(address.sun_path, sizeof address.sun_path, "%s/session", dir);
     int fd = session_connect();
     if (fd < 0) {
         fputs("dcos: no session is running\n", stderr);
-        return 1;
+        return 0;
     }
     size_t size = strlen(cwd) + 1;
     for (int i = 0; i < n; i++)
@@ -253,7 +253,7 @@ int order_give(int n, char *const *arg)
     if (size > ORDER_MAX) {
         fputs("dcos: that is too long\n", stderr);
         close(fd);
-        return 1;
+        return 0;
     }
     OrderHead head = {ORDER_MAGIC, (uint32_t)size};
     char *s = xmalloc(sizeof head + size), *to = s + sizeof head;
@@ -278,21 +278,32 @@ int order_give(int n, char *const *arg)
     close(fd);
     all[got] = 0;
     char how = got ? all[0] : 0;
-    int code = how == ORDER_CODE ? atoi(all + 1) : 0;
-    if (how == ORDER_DONE)
-        fwrite(all + 1, 1, got - 1, stdout);
-    else if (how && how != ORDER_CODE)
-        fprintf(stderr, "dcos: %s", all + 1);
-    free(all);
-    if (how == ORDER_DONE)
-        return fflush(stdout) == 0 ? 0 : 1;
-    if (how == ORDER_CODE)
-        return code;
-    if (!how || how == SAY_OTHER_VERSION)
-        fputs(how ? "the session is of another version of dcos\n" : "dcos: the session does not answer. It may be of an older version\n", stderr);
-    else
-        fputc('\n', stderr);
-    return how == ORDER_WRONG ? 2 : 1;
+    if (!how || how == SAY_OTHER_VERSION) {
+        fputs(how ? "dcos: the session is of another version of dcos\n" : "dcos: the session does not answer. It may be of an older version\n", stderr);
+        free(all);
+        return 0;
+    }
+    memmove(all, all + 1, got);
+    *answer = all;
+    if (len)
+        *len = got - 1;
+    return how;
+}
+
+int order_give(int n, char *const *arg)
+{
+    char *text = NULL;
+    size_t len = 0;
+    char how = order_ask(n, arg, &text, &len);
+    int code = how == ORDER_CODE ? atoi(text) : how == ORDER_WRONG ? 2 : how == ORDER_DONE ? 0 : 1;
+    if (how == ORDER_DONE) {
+        fwrite(text, 1, len, stdout);
+        code = fflush(stdout) == 0 ? 0 : 1;
+    } else if (how && how != ORDER_CODE) {
+        fprintf(stderr, "dcos: %s\n", text);
+    }
+    free(text);
+    return code;
 }
 
 /* ---- the session ------------------------------------------------------- */

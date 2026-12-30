@@ -4,7 +4,7 @@
 Usage: test_dcos.py PROGRAM [part of a test's name ...]
 Every test has its own home, tmux and folder, so they run at the same time.
 """
-import os, re, shutil, signal, subprocess, sys, tempfile, time, traceback
+import json, os, re, shutil, signal, subprocess, sys, tempfile, time, traceback
 from concurrent.futures import ThreadPoolExecutor
 
 DCOS = os.path.abspath(sys.argv[1])
@@ -4961,6 +4961,102 @@ def test_do_without_a_session(t):
     code, out, err = do(t, "help")
     assert code == 0 and "say TEXT" in out and not err
     assert do(t)[0] == 2
+
+
+def status(t, *a):
+    r = subprocess.run([DCOS, "--status", *a], env=t.env, text=True, capture_output=True, timeout=20)
+    return r.returncode, r.stdout, r.stderr
+
+
+def in_bytes(s):
+    n, unit = s.split()
+    return float(n) * 1024 ** "BKMG".index(unit)
+
+
+def test_status(t):
+    """What the programs use, in a terminal and when nobody looks."""
+    assert status(t) == (1, "", "dcos: no session is running\n")
+    t.start(w=120)
+    code, out, err = status(t)
+    assert code == 0 and not err and out.startswith("dcos 0.") and ", in a terminal\n" in out, out + err
+    big = "b = bytearray(90 << 20); b[::4096] = b[::4096]; import time; time.sleep(99)"
+    for i, a in enumerate((["python3", "-c", big], ["sh", "-c", "(while :; do :; done) & wait"], ["true"], ["shell"])):
+        assert do(t, "run", *a)[0] == 0
+    assert do(t, "split", "sleep 77")[0] == 0
+    assert do(t, "name", "2", "työ")[0] == 0                          # its width is not its bytes
+    t.wait(lambda: tabs(t)[2][2] == "ended", "true goes on")
+    t.keys("C-Space", "d")
+    t.see("code 0 done")
+    def rows():
+        code, out, err = status(t)
+        assert code == 0 and not err and ", detached\n\n" in out, out + err
+        lines = out.split("\n")[2:-1]
+        assert len({len(l) for l in lines}) == 1, out                 # the columns are straight
+        assert lines[0].split() == ["TAB", "PROGRAM", "CPU", "MEMORY"], out
+        return {l[:4].strip() or l[5:].split()[0]: (l[5:].split()[0], l[-16:-9].strip(), l[-8:].strip()) for l in lines[1:]}
+    t.wait(lambda: in_bytes(rows()["1"][2]) > 80 << 20, "the memory is not seen", 15)
+    r = rows()
+    assert list(r) == ["1", "2", "3", "4.1", "4.2", "dcos", "total"], r
+    assert [r[k][0] for k in ("1", "2", "3", "4.1", "4.2")] == ["python3", "työ", "true", "shell", "sleep"], r
+    cpu = {k: float(v[1][:-1]) for k, v in r.items() if v[1] != "ended"}
+    assert r["3"][1:] == ("ended", "-") and "3" not in cpu, r
+    assert 25 < cpu["2"] < 130 and cpu["4.2"] < 10 and cpu["total"] >= cpu["2"], r    # also what it has started
+    assert 80 << 20 < in_bytes(r["1"][2]) < 130 << 20 and in_bytes(r["total"][2]) > in_bytes(r["1"][2]), r
+    assert 0 < in_bytes(r["4.2"][2]) < 5 << 20 and in_bytes(r["dcos"][2]) > 0, r
+
+    assert do(t, "name", "1", 'a "b" \\ ö')[0] == 0
+    code, out, err = status(t, "--json")
+    assert code == 0 and not err, err
+    j = json.loads(out)
+    assert list(j) == ["version", "detached", "seconds", "programs", "dcos", "total"] and j["detached"] is True and 2.9 < j["seconds"] < 6, j
+    p = {x["tab"]: x for x in j["programs"]}
+    assert list(p) == ["1", "2", "3", "4.1", "4.2"] and [x["name"] for x in p.values()] == ['a "b" \\ ö', "työ", "true", "shell", "sleep"], p
+    assert p["3"] == {"tab": "3", "name": "true", "running": False, "pid": None, "cpu_percent": None, "memory_bytes": None}, p
+    assert p["2"]["running"] and p["2"]["cpu_percent"] > 25 and p["1"]["memory_bytes"] > 80 << 20, p
+    assert os.path.exists(f"/proc/{p['4.2']['pid']}") and j["dcos"]["pid"] in map(int, t.sessions()), j
+    parts = [x for x in [*p.values(), j["dcos"]] if x["pid"]]
+    assert sum(x["memory_bytes"] for x in parts) == j["total"]["memory_bytes"], j
+    assert abs(sum(x["cpu_percent"] for x in parts) - j["total"]["cpu_percent"]) < 0.5, j
+    assert status(t, "--json", "--ascii")[0] == 0
+    r = subprocess.run([DCOS, "--json"], env=t.env, text=True, capture_output=True)
+    assert r.returncode == 2 and "only for --status" in r.stderr, r
+
+
+def test_status_shows_how_far_it_is(t):
+    """On a terminal, but not in what is printed."""
+    t.start(w=120)
+    t.keys("C-Space", "d")
+    t.see("code 0 done")
+    for ascii, bar in (("", "━"), (" --ascii", "#")):
+        t.tmux("kill-server")
+        t.tmux("new-session", "-d", "-s", "t", "-x", "80", "-y", "24",
+               f"{DCOS} --status{ascii} > {t.home}/out; echo ready; exec sleep 60")
+        t.see("Measuring " + bar)
+        t.see("ready")
+        assert "Measuring" not in t.screen() and t.screen().strip() == "ready", t.screen()
+        out = open(t.home + "/out").read()
+        assert out.startswith("dcos 0.") and "easuring" not in out and "\r" not in out, out
+
+
+def test_status_of_an_older_session(t):
+    import socket, threading
+    os.mkdir(f"{t.home}/dcos-{os.getuid()}", 0o700)
+    s = socket.socket(socket.AF_UNIX)
+    s.bind(f"{t.home}/dcos-{os.getuid()}/session")
+    s.listen()
+    def answer():
+        for reply in (b"?there is no command pids", b"-no", b"+", b"+junk\n", b"V"):
+            c = s.accept()[0]
+            c.recv(10000)
+            c.sendall(reply)
+            c.close()
+    threading.Thread(target=answer, daemon=True).start()
+    code, out, err = status(t)
+    assert code == 1 and not out and "dcos --do update" in err, err
+    assert status(t) == (1, "", "dcos: no\n")
+    for _ in range(2):
+        assert status(t)[:2] == (1, "")
+    assert "another version" in status(t)[2]
 
 
 def test_do_say(t):

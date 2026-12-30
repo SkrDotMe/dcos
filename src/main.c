@@ -44,10 +44,11 @@
 #include "tabs.h"
 #include "task.h"
 #include "sound.h"
+#include "status.h"
 #include "term.h"
 #include "text.h"
 
-#define VERSION "0.45.0"
+#define VERSION "0.46.0"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -58,6 +59,8 @@ static const char usage[] =
     "      --temp           a temporary dcos beside the session; it ends with its terminal\n"
     "      --do COMMAND     tell the session to do something, such as say, open, run or\n"
     "                       split; --do help tells more\n"
+    "      --status         print how much processor and memory the session and its programs\n"
+    "                       use, also when it is detached, and exit; with --json as JSON\n"
     "      --check          show the start-up check even if nothing has changed\n"
     "      --list           print which programs there are, and exit\n"
     "      --config         print the settings file with every setting explained, and exit\n"
@@ -3364,7 +3367,7 @@ static void read_programs(uint64_t t)
         return;
     for (int i = 0; i < npanes; i++)
         of[i] = panes[i]->pid ? panes[i]->pid : -1;
-    sessions_read(of, used, npanes);
+    sessions_read(of, used, NULL, npanes);
     for (int i = 0; i < npanes; i++) {
         Pane *p = panes[i];
         double v = took > 0 ? (used[i] - p->used) * 1000 / took : 0;
@@ -7741,6 +7744,18 @@ static void order_show(const char *what)
         complain("There is no tab %s", what);
 }
 
+/* 2, or 2.1 if there are many programs on the tab. */
+static void pane_number(char out[24], int i)
+{
+    int tab = tab_index(panes[i]), nth = i;
+    while (nth && tab_index(panes[nth - 1]) == tab)
+        nth--;
+    if (tab_panes(&tab_list[tab], NULL) > 1)
+        snprintf(out, 24, "%d.%d", tab + 1, i - nth + 1);
+    else
+        snprintf(out, 24, "%d", tab + 1);
+}
+
 static void order_list(FILE *f)
 {
     char dir[PATH_SIZE];
@@ -7750,14 +7765,8 @@ static void order_list(FILE *f)
         for (char *s = dir; *s; s++)
             if ((unsigned char)*s < ' ' || *s == 0x7f)
                 *s = '?';
-        int tab = tab_index(p), nth = i;
-        while (nth && tab_index(panes[nth - 1]) == tab)
-            nth--;
         char number[24];
-        if (tab_panes(&tab_list[tab], NULL) > 1)
-            snprintf(number, sizeof number, "%d.%d", tab + 1, i - nth + 1);
-        else
-            snprintf(number, sizeof number, "%d", tab + 1);
+        pane_number(number, i);
         fprintf(f, "%s\t%s\t%s\t%s\t%s\n", number, called(p),
                 p->told ? "ended" : strcmp(p->name, "shell") == 0 && pane_idle(p) ? "idle" : "busy", dir,
                 in_program && p == pane() ? "*" : "");
@@ -7768,10 +7777,10 @@ static void order_list(FILE *f)
  * user does it. */
 static char obey(int fd, FILE *f, const Order *o)
 {
-    enum { SAY, WARN, OPEN, RUN, SPLIT, BESIDE, SHOW, ACTION, LIST, CHOSEN, UPDATE, SEND, KEYS, READ, WAIT, NAME, GROUP, CLOSE };
+    enum { SAY, WARN, OPEN, RUN, SPLIT, BESIDE, SHOW, ACTION, LIST, CHOSEN, UPDATE, PIDS, SEND, KEYS, READ, WAIT, NAME, GROUP, CLOSE };
     static const struct { const char *name; int least, most; } orders[] = {
         {"say", 1, 9999}, {"warn", 1, 9999}, {"open", 1, 1}, {"run", 1, 9999}, {"split", 0, 9999}, {"beside", 0, 9999},
-        {"show", 1, 1}, {"action", 1, 1}, {"list", 0, 0}, {"chosen", 0, 0}, {"update", 0, 0}, {"send", 2, 9999}, {"keys", 2, 9999},
+        {"show", 1, 1}, {"action", 1, 1}, {"list", 0, 0}, {"chosen", 0, 0}, {"update", 0, 0}, {"pids", 0, 0}, {"send", 2, 9999}, {"keys", 2, 9999},
         {"read", 1, 2}, {"wait", 1, 1}, {"name", 2, 2}, {"group", 1, 2}, {"close", 1, 1},
     };
     const char *cwd = o->arg[0], *name = o->n > 1 ? o->arg[1] : "";
@@ -7785,6 +7794,15 @@ static char obey(int fd, FILE *f, const Order *o)
     }
     if (what == LIST) {
         order_list(f);
+        return ORDER_DONE;
+    }
+    if (what == PIDS) { /* only for dcos --status, which reads it: see status.c */
+        fprintf(f, "%d\t%s\t%s\n", (int)getpid(), VERSION, term_attached() ? "in a terminal" : "detached");
+        for (int i = 0; i < npanes; i++) {
+            char number[24];
+            pane_number(number, i);
+            fprintf(f, "%d\t%s\t%s\n", (int)panes[i]->pid, number, called(panes[i]));
+        }
         return ORDER_DONE;
     }
     if (what == CHOSEN) {
@@ -8835,7 +8853,7 @@ int main(int argc, char **argv)
     const char *folder = NULL, *layout = NULL, *theme = NULL, *prefix = NULL, *settings_problem = NULL;
     bool check = false, only_list = false, temporary = false;
     const char *take = NULL; /* from another version: see take_over */
-    bool take_check = false, take_back = false;
+    bool take_check = false, take_back = false, status = false, json = false;
     int bits = -1, ascii = -1;
 
     dk_load(&shared);
@@ -8859,6 +8877,10 @@ int main(int argc, char **argv)
             take_check = strcmp(a, "--take-over") != 0;
             take_back = i + 2 < argc && !strcmp(argv[i + 2], "back");
             break;
+        } else if (!strcmp(a, "--status")) {
+            status = true;
+        } else if (!strcmp(a, "--json")) {
+            json = true;
         } else if (!strcmp(a, "--check")) {
             check = true;
         } else if (!strcmp(a, "--temp")) {
@@ -8888,6 +8910,10 @@ int main(int argc, char **argv)
             folder = a;
         }
     }
+    if (json && !status)
+        return bad("only for --status", "--json");
+    if (status)
+        return status_print(json, ascii == 1 || shared.ascii == 1);
     if (layout && !*layout) {
         layouts_load();
         for (int i = 0; i < nlayouts; i++)
