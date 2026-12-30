@@ -9,7 +9,7 @@ plain C with nothing but libc.
 - **The files when you need them:** `Ctrl+Space` `f` opens them in the middle, with a
   preview, and `Esc` closes them. The programs have the room the rest of the time.
 - **A panel that tells how it is going:** processor, memory, disk, network and battery, the
-  containers of Docker, the task of dcboard, the coins that you own in dcfolio, the war in Ukraine from dcwar, the news in dcrss, the song in dcamp with its buttons, and what each program does. It is
+  containers of Docker, the task of dcboard, the clock of dczen, the coins that you own in dcfolio, the war in Ukraine from dcwar, the news in dcrss, the song in dcamp with its buttons, and what each program does. It is
   at either side, or on two lines below or above the programs, and you choose what is on it.
 - **Enter opens a file in the right program:** JSON in dcjson, Markdown in dcnotes,
   music in dcamp, captures in dcprobe, and any other text in dcedit.
@@ -51,7 +51,7 @@ plain C with nothing but libc.
   that use the 16 basic colors get those of the theme too.
 - **Nothing to learn by heart:** stop after `Ctrl+Space`, and the keys are shown.
 - **Light:** it uses about 2 MB, and while nothing happens it only looks at the load
-  every two seconds, at the song every four and at the clock of dcboard every second, asks dcfolio once a minute if you own coins, and dcwar and dcrss twice a minute if you use them, and draws the visualizer 10 times a second
+  every two seconds, at the song every four and at the clocks of dcboard and dczen every second, asks dcfolio once a minute if you own coins, and dcwar and dcrss twice a minute if you use them, and draws the visualizer 10 times a second
   while a song plays. With `panel = none`, `load = no` and
   `song = no`, or detached, it does nothing at all.
 
@@ -458,6 +458,7 @@ for it, it is not seen until there is room again: at a side it needs a window of
 | `PROGRAMS` | every program with its file, folder or command, how it is going, and its use of the processor; above those of a divided tab its [name](#names-of-tabs), if you have given one |
 | `DCDOCKER` | how many of the containers run, and those in trouble by name |
 | `DCBOARD` | the task that the clock of dcboard runs for, and how long it has run |
+| `DCZEN` | what is left of the work or the break in dczen, and when it ends |
 | `DCFOLIO` | the coins that you own, with the price and the change in 24 hours, and at the top the change of them all |
 | `DCWAR` | the regions of Ukraine under air alert, the Russian losses of personnel on the latest day and the average of 30 days, and the occupied area. At the top is the day of the losses |
 | `DCRSS` | how many articles are not read, and the newest ones of them |
@@ -499,7 +500,12 @@ The task comes from the file that dcboard keeps of its clock, so dcboard need no
 a clock the part is not there. A click opens dcboard, or goes to it. The time turns yellow and
 gets `?` when the machine has slept or been off with the clock running: dcboard asks then
 what to do with that time. On the low panel the task takes the place of the last meter if there
-is no room for both. If your settings have a `panel_parts` of an older version, add `task`, `folio`, `war` and `rss` to it.
+is no room for both. If your settings have a `panel_parts` of an older version, add `task`, `zen`, `folio`, `war` and `rss` to it.
+
+What is left in dczen comes in the same way from the file that it keeps of its clock, so dczen need not
+be open. The minutes are rounded up, and the last one is told in seconds. When a period has ended and the
+next one has not begun, the part says `over` for ten minutes. Without a clock it is not there. A click opens
+dczen, or goes to it. On the low panel it takes the place of a meter in the same way as the task.
 
 The coins are those that have `hold=` in the settings of dcfolio, or that were added in it with
 an amount, the most valuable ones first; `folio_top` tells how many. Its other assets are not
@@ -772,7 +778,7 @@ cannot be detached and ends with its terminal. A dcos inside dcos cannot be eith
 
 ```
 $ dcos --status
-dcos 0.55.2, detached
+dcos 0.56.0, detached
 
 TAB  PROGRAM     CPU   MEMORY
 1    shell      0.0%    5.1 M
@@ -791,7 +797,7 @@ of its numbers, and `tab` is what [`--do`](#orders-from-scripts) understands:
 
 ```json
 {
-  "version": "0.55.2",
+  "version": "0.56.0",
   "session": "default",
   "detached": true,
   "seconds": 3.0,
@@ -926,8 +932,8 @@ prefix = ctrl-space   # or ctrl-a and so on, or f1 to f12
 files = tab           # or window: over the program; or side: always at the left
 panel = right         # or left; low or top: two lines below or above the programs; or none
 zoom_panel = yes      # no gives a program the whole window without the panel
-panel_parts = cpu memory disk network battery programs docker task folio war rss song   # in this order
-panel_folded = none   # or parts that are folded to a line: system docker task folio war rss song programs
+panel_parts = cpu memory disk network battery programs docker task zen folio war rss song   # in this order
+panel_folded = none   # or parts that are folded to a line: system docker task zen folio war rss song programs
 panel_width = 26      # columns (20-60); moving the border sets it
 visualizer = yes      # no leaves out the visualizer of the song
 docker_top = 3        # so many of the busiest containers on the panel (0-9)
@@ -1218,6 +1224,7 @@ session. A `dcos --temp` has no session, so it does not get any.
 | `src/folio.c` | the coins that are owned in dcfolio |
 | `src/news.c` | what dcwar and dcrss have fetched |
 | `src/task.c` | the task that the clock of dcboard runs for |
+| `src/zen.c` | the clock of dczen |
 | `src/song.c` | what dcamp plays |
 | `src/syntax.c` | colors for the preview, from dcedit |
 | `src/settings.c` | the settings file with its explanations |

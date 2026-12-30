@@ -76,6 +76,7 @@
 #define I_WAR         "\uf0ac" /* fa-globe, that of dcwar */
 #define I_RSS         "\uf09e" /* fa-rss */
 #define I_TASK        "\uf0ae" /* fa-tasks */
+#define I_ZEN         "\uf252" /* fa-hourglass_half, that of dczen */
 #define I_KEYS        "\uf11c" /* fa-keyboard_o */
 
 /* Whether they are drawn. Without a font that has them they are empty boxes. */

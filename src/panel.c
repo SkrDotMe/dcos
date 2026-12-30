@@ -13,11 +13,12 @@
 #include "sound.h"
 #include "task.h"
 #include "term.h"
+#include "zen.h"
 
 /* ---- what is shown ----------------------------------------------------- */
 
-static const char *const part_name[PARTS] = {"cpu", "memory", "disk", "network", "battery", "docker", "task", "folio", "war", "rss", "song", "programs"};
-static const Part usual_parts[PARTS] = {PART_CPU, PART_MEMORY, PART_DISK, PART_NETWORK, PART_BATTERY, PART_PROGRAMS, PART_DOCKER, PART_TASK, PART_FOLIO, PART_WAR, PART_RSS, PART_SONG};
+static const char *const part_name[PARTS] = {"cpu", "memory", "disk", "network", "battery", "docker", "task", "zen", "folio", "war", "rss", "song", "programs"};
+static const Part usual_parts[PARTS] = {PART_CPU, PART_MEMORY, PART_DISK, PART_NETWORK, PART_BATTERY, PART_PROGRAMS, PART_DOCKER, PART_TASK, PART_ZEN, PART_FOLIO, PART_WAR, PART_RSS, PART_SONG};
 /* The usual order until 0.36. It is in the settings of those who have edited them, but was not chosen. */
 static const Part usual_before[] = {PART_CPU, PART_MEMORY, PART_DISK, PART_NETWORK, PART_BATTERY, PART_DOCKER, PART_TASK, PART_SONG, PART_PROGRAMS};
 static Part parts[PARTS];
@@ -56,7 +57,7 @@ bool panel_has(Part p)
     return false;
 }
 
-static const char *const fold_name[FOLDS] = {"system", "docker", "task", "folio", "war", "rss", "song", "programs"};
+static const char *const fold_name[FOLDS] = {"system", "docker", "task", "zen", "folio", "war", "rss", "song", "programs"};
 static bool folded[FOLDS];
 
 bool panel_fold_choose(const char *names)
@@ -228,11 +229,11 @@ static void at_right(int x, int y, int w, Style s, const char *t)
 
 /* ---- the lines between the parts ---------------------------------------- */
 
-static const char docker_name[] = "DCDOCKER", task_name[] = "DCBOARD", folio_name[] = "DCFOLIO", war_name[] = "DCWAR", rss_name[] = "DCRSS", song_name[] = "DCAMP"; /* the programs that they are from */
+static const char docker_name[] = "DCDOCKER", task_name[] = "DCBOARD", zen_name[] = "DCZEN", folio_name[] = "DCFOLIO", war_name[] = "DCWAR", rss_name[] = "DCRSS", song_name[] = "DCAMP"; /* the programs that they are from */
 
 static bool is_ours(const char *name)
 {
-    static const char *const of[] = {docker_name, task_name, folio_name, war_name, rss_name, song_name};
+    static const char *const of[] = {docker_name, task_name, zen_name, folio_name, war_name, rss_name, song_name};
     for (int i = 0; i < LEN(of); i++)
         if (strcmp(name, of[i]) == 0)
             return true;
@@ -431,6 +432,44 @@ static void task_text(int x, int y, int w, int rows)
     else if (w - n >= 3)
         task_title(x + n, y, w - n);
 }
+
+/* ---- the clock of dczen ------------------------------------------------- */
+
+/* What is left of it. */
+static int zen_time(char out[32])
+{
+    const Zen *z = zen_get();
+    if (z->over)
+        snprintf(out, 32, "over");
+    else if (z->left < 60)
+        snprintf(out, 32, "%d s", z->left);
+    else
+        snprintf(out, 32, "%d min", z->left / 60);
+    return z->over ? DK_WARN : z->paused ? DK_DIM : z->work ? DK_ACCENT : DK_GOOD;
+}
+
+/* What it is and when it ends, and how far it is if there is a line for that. */
+static void zen_text(int x, int y, int w, int rows)
+{
+    const Zen *z = zen_get();
+    char t[48] = "";
+    const char *name = z->work ? "Work" : "Break";
+    int n = scr_text(x, y, w, scr_style(DK_TEXT, DK_BG, 0), name) + 1;
+    if (z->paused) {
+        snprintf(t, sizeof t, "paused");
+    } else if (z->over) {
+        snprintf(t, sizeof t, "has ended");
+    } else {
+        time_t at = (time_t)z->until;
+        struct tm tm;
+        strftime(t, sizeof t, "until %H:%M", localtime_r(&at, &tm));
+    }
+    if (n + scr_width(t) <= w)
+        at_right(x + n, y, w - n, scr_style(DK_DIM, DK_BG, 0), t);
+    if (rows > 1)
+        bar(x, y + 1, w, 1 - (double)z->left / z->length, z->paused ? DK_DIM : z->work ? DK_ACCENT : DK_GOOD);
+}
+
 /* ---- the coins ---------------------------------------------------------- */
 
 static int coins = 5;
@@ -752,10 +791,10 @@ int panel_volume(int right, int y)
 
 /* ---- the first line of a part ------------------------------------------- */
 
-static bool grouped(Part p) { return p == PART_DOCKER || p == PART_TASK || p == PART_FOLIO || p == PART_WAR || p == PART_RSS || p == PART_SONG || p == PART_PROGRAMS; }
-static Spot spot_of(Part p) { return p == PART_DOCKER ? ON_DOCKER : p == PART_TASK ? ON_TASK : p == PART_FOLIO ? ON_FOLIO : p == PART_WAR ? ON_WAR : p == PART_RSS ? ON_RSS : p == PART_SONG ? ON_SONG : p == PART_PROGRAMS ? ON_NOTHING : ON_LOAD; }
+static bool grouped(Part p) { return p == PART_DOCKER || p == PART_TASK || p == PART_ZEN || p == PART_FOLIO || p == PART_WAR || p == PART_RSS || p == PART_SONG || p == PART_PROGRAMS; }
+static Spot spot_of(Part p) { return p == PART_DOCKER ? ON_DOCKER : p == PART_TASK ? ON_TASK : p == PART_ZEN ? ON_ZEN : p == PART_FOLIO ? ON_FOLIO : p == PART_WAR ? ON_WAR : p == PART_RSS ? ON_RSS : p == PART_SONG ? ON_SONG : p == PART_PROGRAMS ? ON_NOTHING : ON_LOAD; }
 
-static Fold fold_of(Part p) { return p == PART_DOCKER ? FOLD_DOCKER : p == PART_TASK ? FOLD_TASK : p == PART_FOLIO ? FOLD_FOLIO : p == PART_WAR ? FOLD_WAR : p == PART_RSS ? FOLD_RSS : p == PART_SONG ? FOLD_SONG : p == PART_PROGRAMS ? FOLD_PROGRAMS : FOLD_SYSTEM; }
+static Fold fold_of(Part p) { return p == PART_DOCKER ? FOLD_DOCKER : p == PART_TASK ? FOLD_TASK : p == PART_ZEN ? FOLD_ZEN : p == PART_FOLIO ? FOLD_FOLIO : p == PART_WAR ? FOLD_WAR : p == PART_RSS ? FOLD_RSS : p == PART_SONG ? FOLD_SONG : p == PART_PROGRAMS ? FOLD_PROGRAMS : FOLD_SYSTEM; }
 
 static bool here(Part p, const Facts *f, int programs)
 {
@@ -766,6 +805,7 @@ static bool here(Part p, const Facts *f, int programs)
     case PART_PROGRAMS: return programs > 0;
     case PART_DOCKER: return docker_get()->n > 0;
     case PART_TASK: return task_get()->on;
+    case PART_ZEN: return zen_get()->on;
     case PART_FOLIO: return folio_get()->n > 0;
     case PART_WAR: return war_get()->on;
     case PART_RSS: return rss_get()->unread > 0;
@@ -788,6 +828,9 @@ static void head(Part p, int x, int y, int w, bool line, bool foldable, const Fa
     } else if (p == PART_TASK) {
         icon = plain ? "*" : icon_or(I_TASK, "\u25cf"), name = task_name;
         hue = right = task_time(t);
+    } else if (p == PART_ZEN) {
+        icon = I_ZEN, name = zen_name;
+        hue = right = zen_time(t);
     } else if (p == PART_FOLIO) {
         icon = I_COINS, hue = DK_GOOD, name = folio_name;
         right = folio_change(t);
@@ -852,6 +895,7 @@ static int rows_of(Part p, int level, int programs)
     case PART_PROGRAMS: return programs + first;
     case PART_DOCKER: return first ? 1 : imax(imin(docker_get()->bad, WORST + 1) + (level <= ROOMY) * busy_rows, 1);
     case PART_TASK: return level <= ROOMY && task_get()->title[0] && !task_on_a_line(text_w) ? 2 : 1;
+    case PART_ZEN: return level <= ROOMY && !zen_get()->over ? 2 : 1;
     case PART_FOLIO: return level <= ROOMY ? imin(folio_get()->n, coins) + (folio_get()->n > coins) : 1;
     case PART_WAR: return level <= ROOMY ? war_rows() : 1;
     case PART_RSS: return level <= ROOMY ? rss_rows() : 1;
@@ -1015,13 +1059,15 @@ void panel_side(int x, int y, int w, int h, const Facts *f, const Programs *p, B
                 head(part, x, y, w, false, true, f, p->programs);
         } else if (part == PART_SONG) {
             side_song(x + 1, y, cw, level);
-        } else if (part == PART_DOCKER || part == PART_TASK || part == PART_FOLIO || part == PART_WAR || part == PART_RSS) {
+        } else if (part == PART_DOCKER || part == PART_TASK || part == PART_ZEN || part == PART_FOLIO || part == PART_WAR || part == PART_RSS) {
             if (first)
                 head(part, x, y, w, false, false, f, p->programs);
             else if (part == PART_DOCKER)
                 side_docker(x + 1, y, cw);
             else if (part == PART_FOLIO)
                 coin_lines(x + 1, y, cw, r);
+            else if (part == PART_ZEN)
+                zen_text(x + 1, y, cw, r);
             else if (part == PART_WAR)
                 war_lines(x + 1, y, cw, r);
             else if (part == PART_RSS)
@@ -1086,6 +1132,11 @@ static void low_part(Part p, int x, int y, int w, const Facts *f)
             at_right(in, y + 1, cw, scr_style(hue, DK_BG, VA_BOLD), t);
             task_title(in, y + 1, cw - n - 1);
         }
+    } else if (p == PART_ZEN) {
+        int role = zen_time(t);
+        bool fits = scr_width(zen_name) + scr_width(t) + (icons_on() ? 5 : 3) <= w - 2 * title_in();
+        title(x, y, w, NULL, icons_on() ? I_ZEN : NULL, role, fits ? zen_name : "ZEN", DK_DIM, t, role);
+        zen_text(in, y + 1, cw, 1);
     } else if (p == PART_FOLIO) {
         int role = folio_change(t);
         title(x, y, w, NULL, icons_on() ? I_COINS : NULL, DK_GOOD, folio_name, DK_DIM, t, role);
@@ -1170,10 +1221,12 @@ void panel_low(int y, int w, const Facts *f, Borders how, bool closed)
     for (int i = 0; i < nparts && (room - from) / (n + 1) >= 16; i++) /* the first ones are the most useful */
         if (!(parts[i] == PART_SONG || parts[i] == PART_PROGRAMS) && here(parts[i], f, 0))
             show[n++] = parts[i];
-    /* But a clock that runs and trouble are more useful than the last of them. */
+    /* But clocks that run and trouble are more useful than the last of them. */
     int last = n - 1;
     if (task_get()->on && panel_has(PART_TASK))
         last -= make_room(show, n, last, PART_TASK);
+    if (zen_get()->on && panel_has(PART_ZEN) && (last >= 0 || !n))
+        last -= make_room(show, n, last, PART_ZEN);
     if (docker_get()->bad && panel_has(PART_DOCKER))
         make_room(show, n, imax(last, 0), PART_DOCKER);
     if (!n)

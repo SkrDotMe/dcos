@@ -2337,7 +2337,7 @@ def test_parts_in_the_settings_view(t):
     t.keys("Down", "Down")
     t.type(" ")
     t.see("[ ] network")
-    assert values(t)["panel_parts"] == "memory cpu disk battery programs docker task folio war rss song"
+    assert values(t)["panel_parts"] == "memory cpu disk battery programs docker task zen folio war rss song"
     t.keys("Escape")
     t.see("Place of the files")
     t.keys("Down", "Enter")
@@ -3892,9 +3892,9 @@ def test_welcome_goes_by_itself(t):
     t.start(h=36)
     last = lambda *a: t.screen(*a).rstrip("\n").split("\n")[-1]
     begin = lambda: last("-e").split("Ctrl+Space")[0]
-    t.wait(lambda: re.match(r" Ctrl\+Space +3 of 13 dc programs ready", last()), "no welcome")
+    t.wait(lambda: re.match(r" Ctrl\+Space +3 of 14 dc programs ready", last()), "no welcome")
     assert "dcos 0." not in last(), last()
-    at, colors = last().index("3 of 13"), begin()
+    at, colors = last().index("3 of 14"), begin()
     assert abs(at + 13 - 60) <= 1, last()        # in the middle of 120
     t.type("true\n")                     # a key does not take it away
     time.sleep(2)
@@ -4947,7 +4947,7 @@ def test_docker_opens_a_container(t):
     t.see("dcdocker <api>")
     click(t, *at(t, "! db"))                          # that one is open already
     t.see("dcdocker <db>")
-    assert "4 dc" not in t.screen()
+    assert "4 dc" not in tab_row(t)
     d.s.close()
 
 
@@ -5170,6 +5170,110 @@ def test_task_can_be_left_out(t):
     t.see("PROGRAMS")
     time.sleep(1.2)
     assert "SPARK-42" not in t.screen()
+
+
+def zen_file(t, left=600, phase="work", state="runs", ago=0, length=1500, **more):
+    """What dczen writes when its clock changes."""
+    with open("/proc/sys/kernel/random/boot_id") as f:
+        boot = f.read().strip()
+    now = time.time()
+    v = {"phase": phase, "state": state, "left": f"{left:.3f}", "length": length, "round": 1, "rounds": 4, "began": now - ago,
+         "at": f"{now - ago:.3f}", "awake": f"{time.clock_gettime(time.CLOCK_MONOTONIC) - ago:.3f}", "boot": boot, **more}
+    path = t.home + "/.local/state/dczen/now"
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".tmp", "w") as f:
+        f.write("".join(f"{k} = {x}\n" for k, x in v.items()))
+    os.rename(path + ".tmp", path)
+    return path
+
+
+def test_zen_on_the_panel(t):
+    t.program("dczen")
+    t.window()
+    t.start(h=40)
+    t.see("PROGRAMS")
+    assert "DCZEN" not in t.screen()
+    path = zen_file(t, 750)
+    head(t, "DCZEN", "13 min")
+    rows = side(t)
+    k = next(i for i, r in enumerate(rows) if "DCZEN" in r)
+    ends = {time.strftime("%H:%M", time.localtime(time.time() + 750 + d)) for d in (-3, 0, 3)}
+    assert rows[k + 1].split()[:2] == ["Work", "until"] and rows[k + 1].split()[2] in ends, t.screen()
+    assert re.search("\u2501{5,}.?\u2500{5,}", rows[k + 2]), rows
+    zen_file(t, 720.8)                                # it goes on by itself
+    t.see("13 min")
+    t.see("12 min")
+    zen_file(t, 45, "break", length=300)
+    t.see("Break")
+    t.see("44 s")
+    t.see("43 s")
+    zen_file(t, 1500, state="paused", ago=5000)
+    t.see("25 min")
+    t.see("paused")
+    zen_file(t, 1.2)                                  # dczen is not open
+    t.see("over")
+    t.see("has ended")
+    zen_file(t, 300, "break", "ready", length=300, ago=100)
+    t.see("Work")
+    t.see("over")
+    click(t, *at(t, "has ended"))
+    t.see("dczen <>")
+    t.keys("C-Space", "1")
+    t.wait(lambda: "1 shell \u00d7" in tab_row(t), "not the shell")
+    click(t, *at(t, "has ended"))                     # it is there already
+    t.wait(lambda: "2 dczen \u00d7" in tab_row(t) and "3 dc" not in tab_row(t), "not shown")
+    for text in ("", "nonsense\n= =\n", "phase = work\nstate = runs\nleft = nan\nlength = nan\nat = inf\n", "x" * 40000,
+                 "phase = break\nstate = runs\nleft = 1e300\nlength = 1e300\n"):
+        zen_file(t)
+        t.see("10 min")
+        with open(path, "w") as f:
+            f.write(text)
+        t.gone("DCZEN")
+    zen_file(t, 300, "break", "ready", ago=700)       # long ago
+    time.sleep(1.2)
+    assert "DCZEN" not in t.screen()
+    zen_file(t)
+    t.see("DCZEN")
+    os.remove(path)
+    t.gone("DCZEN")
+
+
+def test_zen_when_the_machine_slept(t):
+    awake = time.clock_gettime(time.CLOCK_MONOTONIC)
+    t.window()
+    zen_file(t, 600, ago=3600, awake=awake - 60)      # work waits for the machine
+    t.start()
+    t.see("9 min")
+    zen_file(t, 600, "break", ago=300, awake=awake - 60)
+    t.see("5 min")
+
+
+def test_zen_low_folded_and_left_out(t):
+    path = zen_file(t, 595)
+    clock_file(t, 5)
+    t.window("panel = low\n")
+    t.start("--ascii", w=160)
+    t.see("DCZEN")
+    t.see("until")
+    assert t.screen().isascii(), t.screen()
+    for w in (110, 80, 70, 62):
+        t.tmux("resize-window", "-t", "t", "-x", str(w), "-y", "30")
+        time.sleep(.3)
+        t.see("SPARK-42")                             # the task goes first
+        t.see("ZEN")                                  # its name is shorter if there is no room
+    t.tmux("kill-server")
+    t.window("panel_folded = zen\n")
+    t.start("--temp", boot=False, h=40)
+    t.see("DCZEN")
+    assert "until" not in t.screen()
+    click(t, *at(t, "DCZEN"))
+    t.see("until")
+    t.tmux("kill-server")
+    t.window("panel_parts = cpu programs\n")
+    t.start("--temp", boot=False, h=40)
+    t.see("PROGRAMS")
+    time.sleep(1.2)
+    assert "DCZEN" not in t.screen()
 
 
 def test_visualizer_on_the_low_panel(t):
@@ -5514,7 +5618,7 @@ def test_screensaver_and_detach(t):
 
 def test_check_at_start(t):
     t.start(boot=False)
-    t.see("3 of 13 programs ready")
+    t.see("3 of 14 programs ready")
     assert re.search(r"dctop +1\.2\.3 +OK", t.screen()), t.screen()
     t.keys("Escape")
     t.gone("Press any key")
@@ -5522,7 +5626,7 @@ def test_check_at_start(t):
     t.see("code 0 done")
     t.tmux("kill-server")
     t.start(boot=False)  # nothing has changed: no check
-    t.see("3 of 13 dc programs ready")
+    t.see("3 of 14 dc programs ready")
     t.tmux("kill-server")
     os.unlink(t.bin + "/dctop")
     t.program("dcmon")

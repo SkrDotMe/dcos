@@ -47,8 +47,9 @@
 #include "status.h"
 #include "term.h"
 #include "text.h"
+#include "zen.h"
 
-#define VERSION "0.55.2"
+#define VERSION "0.56.0"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -3418,6 +3419,7 @@ static const struct {
     {"Panel: fold or open the system", "", OWN, OWN_FOLD + FOLD_SYSTEM, I_LOAD},
     {"Panel: fold or open dcdocker", "", OWN, OWN_FOLD + FOLD_DOCKER, I_DOCKER},
     {"Panel: fold or open dcboard", "", OWN, OWN_FOLD + FOLD_TASK, I_TASK},
+    {"Panel: fold or open dczen", "", OWN, OWN_FOLD + FOLD_ZEN, I_ZEN},
     {"Panel: fold or open dcfolio", "", OWN, OWN_FOLD + FOLD_FOLIO, I_COINS},
     {"Panel: fold or open dcwar", "", OWN, OWN_FOLD + FOLD_WAR, I_WAR},
     {"Panel: fold or open dcrss", "", OWN, OWN_FOLD + FOLD_RSS, I_RSS},
@@ -3474,6 +3476,7 @@ static bool load_shown(void) { return show_load && W >= WIDE && !panel_seen() &&
 static bool load_read_now(void) { return load_shown() || (panel_seen() && term_attached()); }
 static bool song_on_panel(void) { return panel_seen() && panel_has(PART_SONG); }
 static bool task_on_panel(void) { return panel_seen() && panel_has(PART_TASK); }
+static bool zen_on_panel(void) { return panel_seen() && panel_has(PART_ZEN); }
 static bool folio_on_panel(void) { return panel_seen() && panel_has(PART_FOLIO); }
 static bool war_on_panel(void) { return panel_seen() && panel_has(PART_WAR); }
 static bool rss_on_panel(void) { return panel_seen() && panel_has(PART_RSS); }
@@ -5603,6 +5606,7 @@ static uint64_t sound_at; /* and how loud the output is */
 static uint64_t folio_at; /* when dcfolio is asked */
 static uint64_t war_at, rss_at; /* and dcwar and dcrss */
 static uint64_t task_at; /* and the clock of dcboard */
+static uint64_t zen_at; /* and that of dczen */
 static uint64_t docker_at; /* and how the containers are */
 
 static void tell_dcamp(const char *command)
@@ -7484,6 +7488,10 @@ static void panel_mouse(const Event *ev)
         if (!show_running("dcboard") && (a = app_named("dcboard")))
             run_app(a, NULL);
         break;
+    case ON_ZEN:
+        if (!show_running("dczen") && (a = app_named("dczen")))
+            run_app(a, NULL);
+        break;
     case ON_FOLIO:
         if (!show_running("dcfolio") && (a = app_named("dcfolio")))
             run_app(a, NULL);
@@ -8851,8 +8859,8 @@ static bool check_settings(void)
 
 /* As they are in the list. What can be chosen is all that the file may have, so
  * nothing wrong gets there. */
-#define PARTS_ALL "cpu memory disk network battery programs docker task folio war rss song"
-#define FOLDS_ALL "system docker task folio war rss song programs"
+#define PARTS_ALL "cpu memory disk network battery programs docker task zen folio war rss song"
+#define FOLDS_ALL "system docker task zen folio war rss song programs"
 typedef enum { S_ONE, S_YES, S_NUMBER, S_THEME, S_KEY, S_ORDER, S_SOME } SettingKind;
 static const struct {
     const char *section, *key, *label;
@@ -8878,7 +8886,7 @@ static const struct {
     {"Files", "follow_shell", "Follow cd", S_YES, NULL, NULL, NULL, 0, {"The files go to the same folder when you use cd in a shell.", ""}},
     {"Panel", "panel", "Place of the panel", S_ONE, "right low left top none", "right", NULL, 0, {"At a side, in a window of 90 columns or more, two lines below or above", "the programs, or not at all."}},
     {"Panel", "zoom_panel", "With a whole window", S_YES, NULL, NULL, NULL, 0, {"The panel stays where it is when a program has the whole window.", ""}},
-    {"Panel", "panel_parts", "Parts", S_ORDER, PARTS_ALL, PARTS_ALL, NULL, 0, {"What is on the panel, and in which order. task is from dcboard, folio from", "dcfolio, war from dcwar, rss from dcrss and song from dcamp."}},
+    {"Panel", "panel_parts", "Parts", S_ORDER, PARTS_ALL, PARTS_ALL, NULL, 0, {"What is on the panel, and in which order. task is from dcboard, zen from dczen,", "folio from dcfolio, war from dcwar, rss from dcrss and song from dcamp."}},
     {"Panel", "panel_folded", "Folded parts", S_SOME, FOLDS_ALL, "none", NULL, 0, {"These are only a line at the side. A click on the name of a part folds", "it too."}},
     {"Panel", "panel_width", "Width at the side", S_NUMBER, "columns", NULL, NULL, 1, {"At most a third of the window. Moving the border with the mouse", "changes this too."}},
     {"Panel", "visualizer", "Visualizer", S_YES, NULL, NULL, NULL, 0, {"Bars that move with the song of dcamp.", ""}},
@@ -10360,6 +10368,11 @@ int main(int argc, char **argv)
             task_ask(redraw);
             task_at = t + 1000;
         }
+        bool zens = term_attached() && zen_on_panel();
+        if (zens && t >= zen_at) {
+            zen_ask(redraw);
+            zen_at = t + 1000;
+        }
         App *folio = app_named("dcfolio");
         bool coins = term_attached() && folio_on_panel() && folio && folio->path[0];
         if (coins && t >= folio_at) {
@@ -10437,6 +10450,8 @@ int main(int argc, char **argv)
             wait = (int)(song_at - t);
         if (tasks && (wait < 0 || t + (uint64_t)wait > task_at))
             wait = (int)(task_at - t);
+        if (zens && (wait < 0 || t + (uint64_t)wait > zen_at))
+            wait = (int)(zen_at - t);
         if (coins && (wait < 0 || t + (uint64_t)wait > folio_at))
             wait = (int)(folio_at - t);
         if (wars && (wait < 0 || t + (uint64_t)wait > war_at))

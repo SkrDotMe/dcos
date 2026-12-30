@@ -1,4 +1,4 @@
-.TH DCOS 1 "December 2026" "dcos 0.55.2"
+.TH DCOS 1 "December 2026" "dcos 0.56.0"
 .SH NAME
 dcos \- the dc programs and your files in one terminal
 .SH SYNOPSIS
@@ -14,7 +14,9 @@ made for it.
 The panel, at first at the right side, tells how the processor, the memory, the disk, the network
 and the battery are, how many containers of Docker run and which of them are in trouble, the task that
 .BR dcboard (1)
-measures the time of, what
+measures the time of, what is left of the work or the break in
+.BR dczen (1),
+what
 .BR dcamp (1)
 plays and what each program does. A click on the song pauses it, goes to another or moves
 in it, and the wheel changes the volume of the output in use, such as the speakers or
@@ -294,7 +296,7 @@ The socket of the session. One with a name has its name after a dot.
 .SH PANEL
 At the side a click on the name of a part folds it to one line and opens it again.
 .B panel_folded
-keeps those that are folded: system, docker, task, folio, war, rss, song and programs, or none.
+keeps those that are folded: system, docker, task, zen, folio, war, rss, song and programs, or none.
 .SH BORDERS
 When a tab has many programs,
 .B borders
