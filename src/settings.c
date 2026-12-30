@@ -10,8 +10,8 @@
 static const char *const text[] = {
     "# Settings of dcos: ~/.config/dcos/config",
     "#",
-    "# Open this file with Ctrl+Space and then the comma, or with the comma in the files.",
-    "# When you save it there, the new values are taken into use at once. Otherwise they",
+    "# Ctrl+Space and then the comma lists the settings to choose from, and e there opens this",
+    "# file. When you save it there, the new values are taken into use at once. Otherwise they",
     "# are read when dcos starts or comes back.",
     "#",
     "# One setting on a line: name = value. What follows # is a comment. The values below",

@@ -1893,6 +1893,14 @@ def test_scroll_bars(t):
     t.see("\u2503")
 
 
+def as_text(t):
+    """The settings in the editor."""
+    t.type(",")
+    t.see("edit the file")
+    t.type("e")
+    t.gone("edit the file")
+
+
 def test_settings_file(t):
     t.program("dcedit", SED)
     conf = t.home + "/.config/dcos/config"
@@ -1901,7 +1909,7 @@ def test_settings_file(t):
     t.start()
     t.keys("C-Space")
     t.see(", settings")                 # in the panel of the keys
-    t.type(",")
+    as_text(t)
     t.see("1 dcedit")
     t.see("editing " + conf)
     with open(os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + "/config.example") as e:
@@ -1927,7 +1935,7 @@ def test_settings_file(t):
     t.see("There is no setting spilt")
     t.keys("F5", "Tab")
     t.see("Enter open")
-    t.type(",")                         # it is open already
+    as_text(t)                          # it is open already
     t.wait(lambda: re.search(r"^ F5 +dcos ", t.screen(), re.M), "no last line")
     assert "2 " not in tab_row(t)
 
@@ -1938,7 +1946,7 @@ def test_settings_file_gets_its_comments(t):
     settings(t, "split = 33\ntheme = nord\nnew_one = 1\nsaver = 7\n")
     os.chmod(conf, 0o600)
     t.start()
-    t.type(",")
+    as_text(t)
     t.see("editing " + conf)
     with open(conf) as f:
         got = f.read()
@@ -1953,7 +1961,7 @@ def test_own_comments_in_the_settings_stay(t):
     mine = "# mine\nsplit = 33 # narrow\n"
     settings(t, mine)
     t.start()
-    t.type(",")
+    as_text(t)
     t.see("editing ")
     assert t.config() == mine
 
@@ -1965,6 +1973,9 @@ def test_every_setting_is_told(t):
         assert f.read() == said
     with open(top + "/src/main.c") as f:
         table = f.read().split("} settings[] = {")[1].split("};")[0]
+        f.seek(0)
+        listed = f.read().split("} set_rows[] = {")[1].split("\n};")[0]
+    assert sorted(re.findall(r'^    \{"[^"]+", "(\w+)", ', listed, re.M)) == sorted(re.findall(r"^#?(\w+) = ", said, re.M))
     names = re.findall(r'\{(?:\.key = )?"(\w+)"', table)
     assert len(names) == 31
     assert sorted(names) == sorted(re.findall(r"^#?(\w+) = ", said, re.M))
@@ -1973,6 +1984,240 @@ def test_every_setting_is_told(t):
     for k, v in re.findall(r"^(\w+) = (\S+)", said, re.M):
         if k not in ("prefix", "tabs", "files", "panel", "panel_parts", "panel_columns", "borders", "panel_folded"):
             assert {"yes": "1", "no": "0"}.get(v, v) == usual[k], k
+
+
+def raw_config(t):
+    if not os.path.exists(t.home + "/.config/dcos/config"):
+        return ""                       # not yet
+    with open(t.home + "/.config/dcos/config") as f:
+        return f.read()
+
+
+def values(t):
+    return dict(re.findall(r"^(\w+) = (.*)$", raw_config(t), re.M))
+
+
+def set_row(t, name):
+    """The line of a setting, after going to it."""
+    for i in range(33):
+        rows = [l for l in t.screen().split("\n") if name in l and ("\u25c2" in l or "press the key" in l)]
+        if rows:
+            return rows[0]
+        t.keys("Down")
+        time.sleep(0.05)
+    raise AssertionError(f"no {name}\n{t.screen()}")
+
+
+def test_settings_view(t):
+    t.window()
+    t.start(w=130, h=50)
+    t.keys("C-Space", ",")
+    t.see("Place of the files")
+    set_row(t, "Between programs")
+    t.keys("Right")
+    t.see("\u25c2 line \u25b8")
+    t.wait(lambda: values(t).get("borders") == "line", "not saved")
+    with open(os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + "/config.example") as e:
+        assert raw_config(t) == e.read().replace("borders = frame", "borders = line")
+    t.keys("Left", "Left")
+    t.see("\u25c2 bar \u25b8")                                 # around
+    t.see("Del as usual")
+    t.keys("DC")
+    t.see("\u25c2 frame \u25b8")
+    t.gone("Del as usual")
+    set_row(t, "Hidden files")
+    t.keys("Enter")
+    t.see("\u25c2 yes \u25b8")
+    assert values(t)["hidden"] == "yes" and values(t)["borders"] == "frame"
+    t.keys("Escape")
+    t.gone("Place of the files")
+    t.file(".hid")
+    t.keys("C-Space", "f")
+    t.see(".hid")                                               # it is in use
+    t.type(",")                                                   # also from the files
+    t.see("\u25c2 yes \u25b8")                                 # the same row
+    t.keys("Escape")
+    t.gone("Place of the files")
+    assert "1 dcedit" not in t.screen()
+
+
+def test_numbers_in_the_settings_view(t):
+    t.window()
+    t.start(w=130, h=50)
+    t.keys("C-Space", ",")
+    t.see("Place of the files")
+    set_row(t, "Lines kept")
+    t.see("From 100 to 50000, usually 3000")
+    t.keys("Right")
+    t.see("4000 lines")
+    t.type("99\n")
+    t.see("It has to be a number from 100 to 50000")
+    assert values(t)["history"] == "4000"
+    t.type("x9-")
+    t.see("999_")                                                 # only digits
+    t.keys("Enter")
+    t.see("999 lines")
+    assert values(t)["history"] == "999"
+    t.keys("Left")
+    t.see("\u25c2 100 lines")
+    t.keys("Left")
+    t.keys("Enter")
+    t.type("50001\n")
+    t.see("It has to be")
+    t.keys("Escape")
+    t.see("\u25c2 100 lines")
+    assert values(t)["history"] == "100"
+    t.keys("Home")
+    set_row(t, "Screensaver after")
+    t.see("\u25c2 never \u25b8")
+    t.keys("Left", "Right")
+    t.see("\u25c2 5 minutes \u25b8")
+    t.type("0\n")
+    t.see("\u25c2 never \u25b8")
+    assert values(t)["saver"] == "0"
+
+
+def test_key_in_the_settings_view(t):
+    t.window()
+    t.start(w=130, h=50)
+    t.keys("C-Space", ",")
+    t.see("Place of the files")
+    set_row(t, "Key that calls dcos")
+    t.keys("Enter")
+    t.see("press the key")
+    t.type("x")
+    t.see("Not that one")
+    t.keys("Tab")                                                 # Ctrl+I
+    t.see("press the key")
+    t.keys("C-b")
+    t.see("\u25c2 ctrl-b \u25b8")
+    assert values(t)["prefix"] == "ctrl-b"
+    t.keys("Enter", "F5")
+    t.see("\u25c2 f5 \u25b8")
+    t.keys("Enter", "Escape")
+    t.see("\u25c2 f5 \u25b8")
+    t.keys("Escape")
+    t.gone("Place of the files")
+    t.keys("F5", ",")
+    t.see("\u25c2 f5 \u25b8")
+
+
+def test_parts_in_the_settings_view(t):
+    t.window()
+    t.start(w=130, h=50)
+    t.see("SYSTEM")
+    t.keys("C-Space", ",")
+    t.see("Place of the files")
+    for i in range(3):
+        t.keys("Tab")                                             # sections
+    t.see("panel in the file")
+    for i in range(3):
+        t.keys("Down")
+    t.see("panel_parts in the file")
+    t.keys("Enter")
+    t.see("[x] cpu")
+    t.type(">")                                                   # after the memory
+    t.wait(lambda: values(t).get("panel_parts", "").startswith("memory cpu disk"), "not moved")
+    t.keys("Down", "Down")
+    t.type(" ")
+    t.see("[ ] network")
+    assert values(t)["panel_parts"] == "memory cpu disk battery programs docker task folio war rss song"
+    t.keys("Escape")
+    t.see("Place of the files")
+    t.keys("Down", "Enter")
+    t.see("[ ] system")
+    t.keys("Space", "Down", "Space")
+    t.see("[x] docker")
+    assert values(t)["panel_folded"] == "system docker"
+    t.keys("Space", "Up", "Space")
+    t.see("[ ] system")
+    assert values(t)["panel_folded"] == "none"
+
+
+def test_one_part_stays(t):
+    t.window("panel_parts = cpu\n")
+    t.start(w=130, h=50)
+    t.keys("C-Space", ",")
+    t.see("Place of the files")
+    set_y = next(i for i, l in enumerate(t.screen().split("\n")) if " Parts " in l)
+    x = t.screen().split("\n")[set_y].index("cpu")
+    click(t, x, set_y)                                            # chooses the line
+    t.see("panel_parts in the file")
+    assert "[x]" not in t.screen()
+    click(t, x, set_y)                                            # and then opens it
+    t.see("[x] cpu")
+    t.keys("Space")
+    t.see("One has to stay")
+    assert values(t)["panel_parts"] == "cpu"
+    click(t, *at(t, "[ ] disk"))
+    t.see("[x] disk")
+    assert values(t)["panel_parts"] == "cpu disk"
+    click(t, 1, 45)                                               # outside: back, and away
+    t.see("Place of the files")
+    click(t, 1, 45)
+    t.gone("Place of the files")
+
+
+def test_theme_in_the_settings_view(t):
+    t.window()
+    t.start(w=130, h=50)
+    t.keys("C-Space", ",")
+    t.see("Place of the files")
+    t.keys("Right")
+    t.see("\u25c2 default \u25b8")
+    t.keys("Enter")
+    t.see("only for dcos")
+    t.keys("Down", "Down", "Enter")
+    t.see("Place of the files")                                   # it comes back
+    t.see("\u25c2 nord \u25b8")
+    assert values(t)["theme"] == "nord"
+    t.keys("Enter")
+    t.see("only for dcos")
+    t.keys("Down", "Escape")
+    t.see("\u25c2 nord \u25b8")
+    t.keys("DC")
+    t.see("\u25c2 shared \u25b8")
+    assert "theme" not in values(t)
+
+
+def test_wrong_values_in_the_settings_view(t):
+    mine = "# mine\nsplit = wide\nborders = LINE\nhidden = maybe\n"
+    t.window(mine)
+    t.start("--ascii", w=130, h=50)
+    t.keys("C-Space", ",")
+    t.see("Place of the files")
+    for i in range(8):
+        t.keys("Down")
+    t.see('The file has "wide" here')
+    t.see("< 40 % >")
+    t.keys("Right")
+    t.see("< 45 % >")
+    assert t.config() == mine.replace("wide", "45")               # the rest is as it was
+    os.chmod(t.home + "/.config/dcos", 0o500)
+    try:
+        t.keys("Right")
+        if os.getuid():
+            t.see("Not saved: ")
+            assert values(t)["split"] == "45"
+    finally:
+        os.chmod(t.home + "/.config/dcos", 0o700)
+
+
+def test_settings_view_in_a_small_window(t):
+    t.window()
+    t.start(w=60, h=12)
+    t.keys("C-Space", ",")
+    t.see("Theme")
+    t.keys("Up")
+    t.see("Lines kept")
+    t.keys("Right")
+    t.see("4000 lines")
+    t.keys("Home")
+    t.see("Looks")
+    t.tmux("resize-window", "-t", "t", "-x", "20", "-y", "5")
+    time.sleep(0.2)
+    t.tmux("resize-window", "-t", "t", "-x", "100", "-y", "30")
+    t.see("Usually shared")
 
 
 def test_keys_after_the_prefix(t):

@@ -134,6 +134,10 @@ Choosing a theme. dcedit and a shell are open as tabs.
 
 ![The list of themes over dcedit, in the gruvbox theme](screenshots/themes.png)
 
+The settings, with an explanation of each and only values that can be used:
+
+![The settings in groups, with the lines between programs being chosen](screenshots/settings.png)
+
 The check at the first start.
 
 ![The dc programs that were found, with their versions](screenshots/check.png)
@@ -747,7 +751,7 @@ cannot be detached and ends with its terminal. A dcos inside dcos cannot be eith
 
 ```
 $ dcos --status
-dcos 0.48.0, detached
+dcos 0.49.0, detached
 
 TAB  PROGRAM     CPU   MEMORY
 1    shell      0.0%    5.1 M
@@ -766,7 +770,7 @@ of its numbers, and `tab` is what [`--do`](#orders-from-scripts) understands:
 
 ```json
 {
-  "version": "0.48.0",
+  "version": "0.49.0",
   "session": "default",
   "detached": true,
   "seconds": 3.0,
@@ -867,9 +871,26 @@ not rely on that lock alone.
 
 ## Settings
 
-`Ctrl+Space` `,` opens the settings in the editor, and so does `,` in the files. The file
-explains every setting and has its default value. When you save it there, the new values are
-in use at once.
+`Ctrl+Space` `,` opens the settings, and so does `,` in the files. They are in a list with an
+explanation of the one you are on, and only values that dcos understands can be chosen. A change
+is saved and in use at once, so you see at the same time what it does. Those that are not as
+usual are in the accent color.
+
+| Key | |
+|---|---|
+| `Left` `Right` | another value, or a smaller and a larger number |
+| `Enter`, `Space` | the next value; the list of themes; a new key for dcos, which you press then; the parts of the panel |
+| `0`-`9` | write a number, and `Enter` |
+| `Del` | the usual value |
+| `Tab` | the next group of settings |
+| `e` | the file in the editor |
+| `Esc` | close |
+
+In the list of the parts `Space` takes one in or out, and `<` and `>` move it. With the mouse a
+click chooses a setting and another click changes it.
+
+`e` opens the file itself. It explains every setting and has its default value. When you save it
+there, the new values are in use at once.
 
 If the file is not there, it is made then. One that has only values, as dcos writes it when
 you change something with the keys, gets the explanations and keeps its values. A file with

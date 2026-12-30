@@ -48,7 +48,7 @@
 #include "term.h"
 #include "text.h"
 
-#define VERSION "0.48.0"
+#define VERSION "0.49.0"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -104,7 +104,7 @@ static const char do_usage[] =
 
 enum { MAX_TABS = 9, MAX_PANES = MAX_TABS * TAB_PANES, WIDE = 80, MIN_W = 40, MIN_H = 10, UNDOS = 20 };
 
-typedef enum { M_MAIN, M_BOOT, M_NEWS, M_APPS, M_THEMES, M_SESSIONS, M_LAYOUTS, M_HELP, M_PALETTE, M_GLANCE, M_MOVE, M_PROMPT, M_CONFIRM } Mode;
+typedef enum { M_MAIN, M_BOOT, M_NEWS, M_APPS, M_THEMES, M_SESSIONS, M_LAYOUTS, M_SETTINGS, M_HELP, M_PALETTE, M_GLANCE, M_MOVE, M_PROMPT, M_CONFIRM } Mode;
 
 static Files files;
 /* The programs are on tabs, one to four on each, and panes has all of them in the same order.
@@ -643,6 +643,10 @@ static bool parent(char *dir)
 }
 
 static bool check_settings(void);
+static void open_settings(void);
+static void draw_settings(void);
+static void settings_key(const Event *ev);
+static void settings_click(int x, int row);
 static void unknown_setting(void);
 
 static void reload(void)
@@ -3277,7 +3281,7 @@ static void draw_help(void)
 typedef enum { P_TAB, P_LAYOUT, P_FOLDER, P_OWN, P_ACTION, P_APP, P_FILE } PickKind;
 typedef struct { PickKind kind; int ref, score; } Pick;
 
-enum { OWN_LOAD = 1, OWN_SAVE, OWN_SAVER, OWN_IDLE, OWN_SHELL, OWN_RUN, OWN_ICONS, OWN_WINDOW, OWN_ACTIONS, OWN_PLAY, OWN_NEXT, OWN_PREVIOUS, OWN_GROUP_NAME, OWN_GROUP_COLOR, OWN_FOLD /* and FOLDS of them */ };
+enum { OWN_LOAD = 1, OWN_SAVE, OWN_SAVER, OWN_IDLE, OWN_SHELL, OWN_RUN, OWN_ICONS, OWN_WINDOW, OWN_ACTIONS, OWN_SETTINGS, OWN_PLAY, OWN_NEXT, OWN_PREVIOUS, OWN_GROUP_NAME, OWN_GROUP_COLOR, OWN_FOLD /* and FOLDS of them */ };
 
 static const struct {
     const char *name, *key;
@@ -3317,7 +3321,8 @@ static const struct {
     {"Go to the folder above", "Backspace", IN_FILES, K_BACKSPACE, I_UP},
     {"Shell in this folder", "$", IN_FILES, '$', I_SHELL},
     {"Theme", "t", IN_FILES, 't', I_THEME},
-    {"Settings: edit the file", ",", IN_FILES, ',', I_SETTINGS},
+    {"Settings", ",", IN_FILES, ',', I_SETTINGS},
+    {"Settings: edit the file as text", "", OWN, OWN_SETTINGS, I_SETTINGS},
     {"Your own actions: edit the file", "", OWN, OWN_ACTIONS, I_SETTINGS},
     {"Bookmark this folder, or not", "b", IN_FILES, 'b', I_BOOKMARK},
     {"Save the layout: this folder and its programs", "", OWN, OWN_SAVE, I_SAVE},
@@ -4181,6 +4186,7 @@ static void draw(void)
     case M_THEMES: draw_themes(); break;
     case M_SESSIONS: draw_sessions(); break;
     case M_LAYOUTS: draw_layouts(); break;
+    case M_SETTINGS: draw_settings(); break;
     case M_HELP: draw_help(); break;
     case M_PALETTE: draw_palette(); break;
     default: break;
@@ -4677,10 +4683,12 @@ static void use_theme(int choice)
 }
 
 static int theme_before;
+static bool from_settings; /* the list of themes was opened from there */
 
 static void open_themes(void)
 {
     theme_before = theme_pick;
+    from_settings = mode == M_SETTINGS;
     pick = theme_pick + 1;
     use_theme(theme_pick); /* the shared one may have changed */
     box.top = 0;
@@ -4716,7 +4724,7 @@ static void open_settings_file(const char *path, bool (*make)(const char *))
     edit(path, 0);
 }
 
-static void open_settings(void) { open_settings_file(own_config, settings_document); }
+static void edit_settings(void) { open_settings_file(own_config, settings_document); }
 
 static void open_shell(void) { run("shell", login_shell(), NULL); }
 
@@ -6703,6 +6711,7 @@ static void do_own(int what)
     case OWN_ICONS: toggle_icons(); break;
     case OWN_WINDOW: next_files_place(); break;
     case OWN_ACTIONS: edit_own(); break;
+    case OWN_SETTINGS: edit_settings(); break;
     case OWN_PLAY: tell_dcamp("toggle"); break;
     case OWN_NEXT: tell_dcamp("next"); break;
     case OWN_PREVIOUS: tell_dcamp("previous"); break;
@@ -6832,8 +6841,15 @@ static void themes_key(const Event *ev)
 {
     int n = dk_theme_count() + 1, to = pick;
     switch (ev->key) {
-    case K_ENTER: case 's': keep_theme(ev->key == 's'); return;
-    case K_ESC: case 'q': use_theme(theme_before); mode = M_MAIN; return;
+    case K_ENTER: case 's': case K_ESC: case 'q':
+        if (ev->key == K_ENTER || ev->key == 's')
+            keep_theme(ev->key == 's');
+        else
+            use_theme(theme_before);
+        mode = M_MAIN;
+        if (from_settings)
+            open_settings();
+        return;
     case K_UP: case 'k': case 'T': to = (pick + n - 1) % n; break;
     case K_DOWN: case 'j': case 't': to = (pick + 1) % n; break;
     case K_HOME: to = 0; break;
@@ -6898,6 +6914,7 @@ static void take_key(const Event *ev)
     case M_THEMES: themes_key(ev); return;
     case M_SESSIONS: sessions_key(ev); return;
     case M_LAYOUTS: layouts_key(ev); return;
+    case M_SETTINGS: settings_key(ev); return;
     case M_PALETTE: palette_key(ev); return;
     case M_GLANCE: glance_key(ev); return;
     case M_MOVE: move_key(ev); return;
@@ -6965,6 +6982,10 @@ static void box_mouse(const Event *ev)
                 pick = box.top + row;
                 sessions_key(&(Event){.type = EV_KEY, .key = K_ENTER});
             }
+            return;
+        }
+        if (mode == M_SETTINGS) {
+            settings_click(ev->x, in ? ev->y - box.y - 1 : -1);
             return;
         }
         if (mode == M_LAYOUTS) {
@@ -8431,21 +8452,8 @@ static const char *read_settings(bool first)
     return bad_one;
 }
 
-/* True if the file has changed. Then its new values are in use. */
-static bool check_settings(void)
+static void take_settings(void)
 {
-    static struct stat was;
-    static bool known;
-    struct stat st = {0};
-    if (stat(own_config, &st) != 0)
-        st = (struct stat){0};
-    bool same = st.st_ino == was.st_ino && st.st_size == was.st_size && st.st_mtim.tv_sec == was.st_mtim.tv_sec
-                && st.st_mtim.tv_nsec == was.st_mtim.tv_nsec;
-    was = st;
-    if (!known || same) {
-        known = true;
-        return false;
-    }
     bool git = show_git, hidden = files.hidden;
     const char *problem = read_settings(false);
     if (applied) {
@@ -8461,7 +8469,580 @@ static bool check_settings(void)
     if (problem)
         complain("%s has a value that is not understood", problem);
     dirty = true;
+}
+
+/* True if the file has changed. Then its new values are in use. */
+static bool check_settings(void)
+{
+    static struct stat was;
+    static bool known;
+    struct stat st = {0};
+    if (stat(own_config, &st) != 0)
+        st = (struct stat){0};
+    bool same = st.st_ino == was.st_ino && st.st_size == was.st_size && st.st_mtim.tv_sec == was.st_mtim.tv_sec
+                && st.st_mtim.tv_nsec == was.st_mtim.tv_nsec;
+    was = st;
+    if (!known || same) {
+        known = true;
+        return false;
+    }
+    take_settings();
     return true;
+}
+
+/* ---- settings to choose from -------------------------------------------- */
+
+/* As they are in the list. What can be chosen is all that the file may have, so
+ * nothing wrong gets there. */
+#define PARTS_ALL "cpu memory disk network battery programs docker task folio war rss song"
+#define FOLDS_ALL "system docker task folio war rss song programs"
+typedef enum { S_ONE, S_YES, S_NUMBER, S_THEME, S_KEY, S_ORDER, S_SOME } SettingKind;
+static const struct {
+    const char *section, *key, *label;
+    SettingKind kind;
+    const char *values; /* the words to choose from, or the unit of a number */
+    const char *usual;  /* or that of settings[] */
+    const char *zero;   /* what 0 means */
+    int step;
+    const char *help[2];
+} set_rows[] = {
+    {"Looks", "theme", "Theme", S_THEME, NULL, "shared", NULL, 0, {"The colors. shared is the theme of all dc programs, and another one is", "only for dcos. Enter shows them all."}},
+    {"Looks", "borders", "Between programs", S_ONE, "frame line bar", "frame", NULL, 0, {"A tab with many programs has a frame around each, thin lines between", "them, or bars with their names. The panel looks the same way."}},
+    {"Looks", "dim", "Darken the others", S_YES, NULL, NULL, NULL, 0, {"The programs that do not have the keys are a little darker.", ""}},
+    {"Looks", "shine", "Colorful names", S_YES, NULL, NULL, NULL, 0, {"The dc programs have the colors of the theme in their names on the tabs.", ""}},
+    {"Looks", "icons", "Icons", S_YES, NULL, NULL, NULL, 0, {"They need a Nerd Font, 3.2 or newer, in your terminal. If you see empty", "boxes, it has another font: choose no."}},
+    {"Looks", "tabs", "Ends of the tab", S_ONE, "round slant arrow plain", "round", NULL, 0, {"The shape of the chosen tab, when there are icons.", ""}},
+    {"Keys", "prefix", "Key that calls dcos", S_KEY, "ctrl-space ctrl-a ctrl-b ctrl-c ctrl-d ctrl-e ctrl-f ctrl-g ctrl-k ctrl-l ctrl-n ctrl-o ctrl-p ctrl-q ctrl-r ctrl-s ctrl-t ctrl-u ctrl-v ctrl-w ctrl-x ctrl-y ctrl-z f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12", "ctrl-space", NULL, 0, {"The commands of dcos come after it. Pressed twice, it goes to the", "program. Enter, and then press the key that you want."}},
+    {"Files", "files", "Place of the files", S_ONE, "tab window side", "tab", NULL, 0, {"On a tab of their own, in a window over the program, or always at the", "left side of the programs."}},
+    {"Files", "split", "Width of the files", S_NUMBER, "%", NULL, NULL, 5, {"The rest of the window is for the preview or the programs. Moving the", "border with the mouse changes this too."}},
+    {"Files", "hidden", "Hidden files", S_YES, NULL, NULL, NULL, 0, {"Shows the files whose names begin with a dot. The key . in the files", "changes it until dcos is closed."}},
+    {"Files", "git", "Changes in git", S_YES, NULL, NULL, NULL, 0, {"Tells which files have changed, and the branch.", ""}},
+    {"Files", "follow", "Preview when moving", S_YES, NULL, NULL, NULL, 0, {"With the files at the side: moving in them shows the preview. With no", "the program stays there."}},
+    {"Files", "follow_shell", "Follow cd", S_YES, NULL, NULL, NULL, 0, {"The files go to the same folder when you use cd in a shell.", ""}},
+    {"Panel", "panel", "Place of the panel", S_ONE, "side low none", "side", NULL, 0, {"At the right side in a window of 90 columns or more, two lines below the", "programs, or not at all."}},
+    {"Panel", "panel_columns", "When side by side", S_ONE, "same side low none", "same", NULL, 0, {"The place of the panel on such tabs. same is as above, but low instead", "of the side."}},
+    {"Panel", "zoom_panel", "With a whole window", S_YES, NULL, NULL, NULL, 0, {"The panel is low when a program has the whole window.", ""}},
+    {"Panel", "panel_parts", "Parts", S_ORDER, PARTS_ALL, PARTS_ALL, NULL, 0, {"What is on the panel, and in which order. task is from dcboard, folio from", "dcfolio, war from dcwar, rss from dcrss and song from dcamp."}},
+    {"Panel", "panel_folded", "Folded parts", S_SOME, FOLDS_ALL, "none", NULL, 0, {"These are only a line at the side. A click on the name of a part folds", "it too."}},
+    {"Panel", "panel_width", "Width at the side", S_NUMBER, "columns", NULL, NULL, 1, {"At most a third of the window. Moving the border with the mouse", "changes this too."}},
+    {"Panel", "visualizer", "Visualizer", S_YES, NULL, NULL, NULL, 0, {"Bars that move with the song of dcamp.", ""}},
+    {"Panel", "docker_top", "Containers", S_NUMBER, "busiest", NULL, "only trouble", 1, {"So many are told by name, if there is room. Those in trouble always are.", ""}},
+    {"Panel", "folio_top", "Coins", S_NUMBER, "most valuable", NULL, NULL, 1, {"So many of those that you own in dcfolio.", ""}},
+    {"Panel", "rss_top", "Articles", S_NUMBER, "newest", NULL, NULL, 1, {"So many of those that are not read in dcrss.", ""}},
+    {"Panel", "docker_news", "Trouble in Docker", S_YES, NULL, NULL, NULL, 0, {"Tells when a container ends with an error, starts again and again or gets", "unhealthy."}},
+    {"Last line", "load", "Load", S_YES, NULL, NULL, NULL, 0, {"The processor and the memory, when the panel does not tell them.", ""}},
+    {"Last line", "song", "Song", S_YES, NULL, NULL, NULL, 0, {"What dcamp plays, when the panel does not tell it.", ""}},
+    {"Programs", "quiet", "Tell of silence after", S_NUMBER, "seconds", NULL, "never", 5, {"The tab of a program that you do not see says quiet, when it has written", "something and then stopped."}},
+    {"Programs", "saver", "Screensaver after", S_NUMBER, "minutes", NULL, "never", 5, {"dcsaver starts when no key has been pressed for so long.", ""}},
+    {"Programs", "notices", "Cards stay for", S_NUMBER, "seconds", NULL, "no cards", 1, {"Messages, and commands that got ready in another tab. Without cards they", "are on the last line only."}},
+    {"Programs", "marks", "How commands ended", S_YES, NULL, NULL, NULL, 0, {"Beside each command in a shell, with the time it took.", ""}},
+    {"Programs", "history", "Lines kept", S_NUMBER, "lines", NULL, NULL, 1000, {"What has scrolled away can be read, searched and copied. It is for the", "programs that are started after this."}},
+};
+
+enum { SET_FOOT = 5, SET_WORDS = 40, SET_VALUE = 29 };
+static int set_pick, sub_pick = -1; /* the row, and the one in the list of its words, or -1 */
+static char set_typed[8], set_note[120];
+static bool set_waits; /* for a key that will call dcos */
+static struct { char name[12]; bool on; } words[SET_WORDS];
+static int nwords;
+
+static int setting_of(int row)
+{
+    int i = 0;
+    while (strcmp(settings[i].key, set_rows[row].key) != 0)
+        i++;
+    return i;
+}
+
+static void usual_value(int row, char *v, size_t size)
+{
+    int usual = settings[setting_of(row)].usual;
+    if (set_rows[row].kind == S_YES)
+        snprintf(v, size, "%s", usual ? "yes" : "no");
+    else if (set_rows[row].kind == S_NUMBER)
+        snprintf(v, size, "%d", usual);
+    else
+        snprintf(v, size, "%s", set_rows[row].usual);
+}
+
+/* The number of a word among many, or -1. */
+static int word_in(const char *all, const char *word, size_t len)
+{
+    int n = 0;
+    for (const char *s = all; *s; n++) {
+        size_t l = strcspn(s, " ");
+        if (l == len && strncasecmp(s, word, len) == 0)
+            return n;
+        s += l;
+        s += strspn(s, " ");
+    }
+    return -1;
+}
+
+static void word_at(const char *all, int n, char *v, size_t size)
+{
+    const char *s = all;
+    while (n-- > 0) {
+        s += strcspn(s, " ");
+        s += strspn(s, " ");
+    }
+    snprintf(v, size, "%.*s", (int)strcspn(s, " "), s);
+}
+
+/* What is in the file, or the usual value: also when that is not understood, and then
+ * this returns false. */
+static bool value_of(int row, char *v, size_t size)
+{
+    int i = setting_of(row);
+    const char *was = settings[i].was;
+    char *end;
+    bool good = true;
+    size_t n = 0;
+    usual_value(row, v, size);
+    if (!*was)
+        return true;
+    switch (set_rows[row].kind) {
+    case S_YES:
+        good = dk_switch(was) >= 0;
+        if (good)
+            snprintf(v, size, "%s", dk_switch(was) ? "yes" : "no");
+        break;
+    case S_NUMBER: {
+        long is = strtol(was, &end, 10);
+        good = !*end && is >= settings[i].least && is <= settings[i].most;
+        if (good)
+            snprintf(v, size, "%ld", is);
+        break;
+    }
+    case S_THEME:
+        good = dk_choice_find(was) != DK_NO_THEME;
+        if (good)
+            snprintf(v, size, "%s", was);
+        break;
+    case S_ONE: case S_KEY:
+        good = word_in(set_rows[row].values, was, strlen(was)) >= 0;
+        if (good)
+            word_at(set_rows[row].values, word_in(set_rows[row].values, was, strlen(was)), v, size);
+        break;
+    case S_ORDER: case S_SOME: {
+        char t[sizeof settings[0].was] = "";
+        for (const char *s = was; *(s += strspn(s, " ,\t"));) {
+            size_t len = strcspn(s, " ,\t");
+            if (word_in(set_rows[row].values, s, len) >= 0)
+                n += (size_t)snprintf(t + n, sizeof t - n, "%s%.*s", n ? " " : "", (int)len, s);
+            else if (len != 4 || strncmp(s, "none", 4) != 0 || set_rows[row].kind != S_SOME)
+                good = false;
+            s += len;
+        }
+        if (good && n)
+            snprintf(v, size, "%s", t);
+        break;
+    }
+    }
+    return good;
+}
+
+static bool is_usual(int row)
+{
+    char v[96], usual[96];
+    bool good = value_of(row, v, sizeof v);
+    usual_value(row, usual, sizeof usual);
+    return good && strcmp(v, usual) == 0;
+}
+
+/* Into the file, and into use. */
+static void set_value(int row, const char *v)
+{
+    char usual[96];
+    usual_value(row, usual, sizeof usual);
+    set_note[0] = 0;
+    bool none = set_rows[row].kind == S_THEME && strcmp(v, usual) == 0;
+    if (!settings_document(own_config) || (none ? dk_unset(own_config, "theme") : dk_set(own_config, set_rows[row].key, v)) != 0) {
+        snprintf(set_note, sizeof set_note, "Not saved: %s", strerror(errno));
+        return;
+    }
+    take_settings();
+    if (!message_bad)
+        message[0] = 0; /* it is seen here */
+    mode = M_SETTINGS;
+}
+
+static void open_settings(void)
+{
+    if (!own_config[0]) {
+        complain("There is no home folder for the settings");
+        return;
+    }
+    take_settings(); /* what is in the file now */
+    if (!message_bad)
+        message[0] = 0;
+    sub_pick = -1;
+    set_typed[0] = set_note[0] = 0;
+    set_waits = false;
+    box.top = 0;
+    mode = M_SETTINGS;
+}
+
+/* Up or down from what it is. */
+static void step_value(int row, int by)
+{
+    char v[96];
+    value_of(row, v, sizeof v);
+    int i = setting_of(row), n = 0, now;
+    set_note[0] = 0;
+    switch (set_rows[row].kind) {
+    case S_YES: set_value(row, strcmp(v, "yes") ? "yes" : "no"); return;
+    case S_THEME: {
+        int to = dk_choice_next(dk_choice_find(v), by);
+        set_value(row, to < 0 ? "shared" : dk_theme_get(to)->name);
+        return;
+    }
+    case S_NUMBER: {
+        int step = set_rows[row].step;
+        now = atoi(v);
+        n = iclamp(by > 0 ? (now / step + 1) * step : (now - 1) / step * step, settings[i].least, settings[i].most);
+        if (n == now || (by < 0 && !now))
+            return;
+        snprintf(v, sizeof v, "%d", n);
+        set_value(row, v);
+        return;
+    }
+    case S_ONE: case S_KEY:
+        for (const char *s = set_rows[row].values; *s; s += strcspn(s, " "), s += strspn(s, " "))
+            n++;
+        now = word_in(set_rows[row].values, v, strlen(v));
+        word_at(set_rows[row].values, (now + by + n) % n, v, sizeof v);
+        set_value(row, v);
+        return;
+    case S_ORDER: case S_SOME: return;
+    }
+}
+
+/* The words of a setting that can have many: those that it has come first, in their order. */
+static void open_words(int row)
+{
+    char v[96];
+    value_of(row, v, sizeof v);
+    const char *all = set_rows[row].values;
+    nwords = 0;
+    for (const char *s = set_rows[row].kind == S_ORDER ? v : ""; *s; s += strspn(s, " ")) {
+        size_t len = strcspn(s, " ");
+        snprintf(words[nwords].name, sizeof words[0].name, "%.*s", (int)len, s);
+        words[nwords++].on = true;
+        s += len;
+    }
+    for (const char *s = all; *s; s += strspn(s, " ")) {
+        size_t len = strcspn(s, " ");
+        bool on = word_in(v, s, len) >= 0;
+        if (set_rows[row].kind == S_SOME || !on) {
+            snprintf(words[nwords].name, sizeof words[0].name, "%.*s", (int)len, s);
+            words[nwords++].on = on;
+        }
+        s += len;
+    }
+    sub_pick = 0;
+    set_note[0] = 0;
+    box.top = 0;
+}
+
+static void save_words(void)
+{
+    char v[96] = "";
+    size_t n = 0;
+    for (int i = 0; i < nwords; i++)
+        if (words[i].on)
+            n += (size_t)snprintf(v + n, sizeof v - n, "%s%s", n ? " " : "", words[i].name);
+    set_value(set_pick, n ? v : "none");
+}
+
+static void switch_word(void)
+{
+    int on = 0;
+    for (int i = 0; i < nwords; i++)
+        on += words[i].on;
+    if (set_rows[set_pick].kind == S_ORDER && on == 1 && words[sub_pick].on) {
+        snprintf(set_note, sizeof set_note, "One has to stay. The place of the panel can be none");
+        return;
+    }
+    words[sub_pick].on = !words[sub_pick].on;
+    save_words();
+}
+
+static void words_key(const Event *ev)
+{
+    int to = sub_pick;
+    switch (ev->key) {
+    case K_ESC: case 'q': case K_LEFT: sub_pick = -1; set_note[0] = 0; box.top = 0; return;
+    case K_ENTER: case ' ': switch_word(); return;
+    case K_UP: case 'k': to = (sub_pick + nwords - 1) % nwords; break;
+    case K_DOWN: case 'j': to = (sub_pick + 1) % nwords; break;
+    case K_HOME: to = 0; break;
+    case K_END: to = nwords - 1; break;
+    case '<': case '>':
+        to = sub_pick + (ev->key == '<' ? -1 : 1);
+        if (set_rows[set_pick].kind != S_ORDER || to < 0 || to >= nwords)
+            return;
+        words[SET_WORDS - 1] = words[to];
+        words[to] = words[sub_pick];
+        words[sub_pick] = words[SET_WORDS - 1];
+        sub_pick = to;
+        save_words();
+        return;
+    default: return;
+    }
+    sub_pick = to;
+    set_note[0] = 0;
+}
+
+static void change_row(void)
+{
+    set_note[0] = 0;
+    switch (set_rows[set_pick].kind) {
+    case S_THEME: open_themes(); return;
+    case S_KEY: set_waits = true; return;
+    case S_ORDER: case S_SOME: open_words(set_pick); return;
+    case S_NUMBER: snprintf(set_typed, sizeof set_typed, " "); return; /* empty, but being written */
+    case S_ONE: case S_YES: step_value(set_pick, 1); return;
+    }
+}
+
+static void number_key(const Event *ev)
+{
+    size_t n = strlen(set_typed);
+    int i = setting_of(set_pick), v = atoi(set_typed);
+    set_note[0] = 0;
+    if (ev->key >= '0' && ev->key <= '9' && !ev->mods && n + 1 < sizeof set_typed) {
+        n = set_typed[0] == ' ' ? 0 : n;
+        set_typed[n] = (char)ev->key;
+        set_typed[n + 1] = 0;
+    } else if (ev->key == K_BACKSPACE && n > 1) {
+        set_typed[n - 1] = 0;
+    } else if (ev->key == K_BACKSPACE || (ev->mods & MOD_CTRL && ev->key == 'u')) {
+        snprintf(set_typed, sizeof set_typed, " ");
+    } else if (ev->key == K_ESC || (ev->key == K_ENTER && !strcmp(set_typed, " "))) {
+        set_typed[0] = 0;
+    } else if (ev->key == K_ENTER) {
+        if (v < settings[i].least || v > settings[i].most) {
+            snprintf(set_note, sizeof set_note, "It has to be a number from %d to %d", settings[i].least, settings[i].most);
+            return;
+        }
+        char t[12];
+        snprintf(t, sizeof t, "%d", v);
+        set_typed[0] = 0;
+        set_value(set_pick, t);
+    }
+}
+
+static void prefix_chosen(const Event *ev)
+{
+    char v[16] = "";
+    if (ev->mods == MOD_CTRL && ev->key == ' ')
+        snprintf(v, sizeof v, "ctrl-space");
+    else if (ev->mods == MOD_CTRL && ev->key >= 'a' && ev->key <= 'z')
+        snprintf(v, sizeof v, "ctrl-%c", (char)ev->key);
+    else if (!ev->mods && ev->key >= K_F1 && ev->key < K_F1 + 12)
+        snprintf(v, sizeof v, "f%d", ev->key - K_F1 + 1);
+    if (ev->key == K_ESC) {
+        set_waits = false;
+    } else if (word_in(set_rows[set_pick].values, v, strlen(v)) >= 0) {
+        set_waits = false;
+        set_value(set_pick, v);
+    } else {
+        snprintf(set_note, sizeof set_note, "Not that one: Ctrl with a letter but not H, I, J or M, or F1 to F12");
+    }
+}
+
+static void settings_key(const Event *ev)
+{
+    int to = set_pick;
+    char v[96];
+    if (sub_pick >= 0) {
+        words_key(ev);
+        return;
+    }
+    if (set_waits) {
+        prefix_chosen(ev);
+        return;
+    }
+    if (set_typed[0]) {
+        number_key(ev);
+        return;
+    }
+    switch (ev->key) {
+    case K_ESC: case 'q': case ',': mode = M_MAIN; return;
+    case 'e': mode = M_MAIN; edit_settings(); return;
+    case K_LEFT: case 'h': step_value(set_pick, -1); return;
+    case K_RIGHT: case 'l': step_value(set_pick, 1); return;
+    case K_ENTER: case ' ': change_row(); return;
+    case K_DEL:
+        if (!is_usual(set_pick)) {
+            usual_value(set_pick, v, sizeof v);
+            set_value(set_pick, v);
+        }
+        return;
+    case K_UP: case 'k': to = (set_pick + LEN(set_rows) - 1) % LEN(set_rows); break;
+    case K_DOWN: case 'j': to = (set_pick + 1) % LEN(set_rows); break;
+    case K_HOME: to = 0; break;
+    case K_END: to = LEN(set_rows) - 1; break;
+    case K_PGUP: to = imax(set_pick - 10, 0); break;
+    case K_PGDN: to = imin(set_pick + 10, LEN(set_rows) - 1); break;
+    case K_TAB: /* the next section */
+        while (to < LEN(set_rows) && set_rows[to].section == set_rows[set_pick].section)
+            to++;
+        to %= LEN(set_rows);
+        break;
+    default:
+        if (ev->key >= '0' && ev->key <= '9' && !ev->mods && set_rows[set_pick].kind == S_NUMBER)
+            snprintf(set_typed, sizeof set_typed, "%c", (char)ev->key);
+        set_note[0] = 0;
+        return;
+    }
+    set_pick = to;
+    set_note[0] = 0;
+}
+
+/* The row on a line of the list, or -1 if a name of a section or nothing is there. */
+static int row_on(int line)
+{
+    for (int i = 0, at = 0; i < LEN(set_rows); i++, at++) {
+        at += !i || set_rows[i].section != set_rows[i - 1].section;
+        if (at == line)
+            return i;
+    }
+    return -1;
+}
+
+static void settings_click(int x, int row)
+{
+    if (row < 0 || row >= box.n) {
+        if (row < 0 && sub_pick >= 0)
+            words_key(&(Event){.type = EV_KEY, .key = K_ESC});
+        else if (row < 0)
+            mode = M_MAIN;
+        return;
+    }
+    if (sub_pick >= 0) {
+        if (box.top + row < nwords) {
+            sub_pick = box.top + row;
+            switch_word();
+        }
+        return;
+    }
+    int to = row_on(box.top + row);
+    set_typed[0] = set_note[0] = 0;
+    set_waits = false;
+    if (to < 0)
+        return;
+    if (to != set_pick)
+        set_pick = to; /* only the next click changes it */
+    else if (x >= box.x + SET_VALUE && x < box.x + SET_VALUE + 2)
+        step_value(to, -1);
+    else if (x >= box.x + SET_VALUE)
+        change_row();
+}
+
+static void draw_words(int x, int w)
+{
+    box.top = iclamp(iclamp(box.top, sub_pick - box.n + 1, sub_pick), 0, imax(nwords - box.n, 0));
+    for (int i = 0; i < box.n && box.top + i < nwords; i++) {
+        int k = box.top + i, y = box.y + 1 + i;
+        Style s = k == sub_pick ? scr_selected() : scr_style(words[k].on ? DK_TEXT : DK_DIM, DK_PANEL, 0);
+        char t[24];
+        if (k == sub_pick)
+            scr_fill(box.x + 1, y, box.w - 2, 1, s);
+        snprintf(t, sizeof t, "[%c] %s", words[k].on ? 'x' : ' ', words[k].name);
+        scr_text(x, y, w, s, t);
+    }
+    box_bar(box.y + 1, nwords, box.top, box.n);
+}
+
+static void draw_rows(int x, int w)
+{
+    int lines = 0, at = 0;
+    for (int i = 0; i < LEN(set_rows); i++) {
+        lines += 1 + (!i || set_rows[i].section != set_rows[i - 1].section);
+        if (i == set_pick)
+            at = lines - 1;
+    }
+    bool first = !set_pick || set_rows[set_pick].section != set_rows[set_pick - 1].section;
+    box.top = iclamp(iclamp(box.top, at - box.n + 1, box.n > 1 ? at - first : at), 0, imax(lines - box.n, 0));
+    for (int i = 0, line = -box.top; i < LEN(set_rows); i++, line++) {
+        if (!i || set_rows[i].section != set_rows[i - 1].section) {
+            if (line >= 0 && line < box.n)
+                scr_text(x, box.y + 1 + line, w, scr_style(DK_ACCENT2, DK_PANEL, VA_BOLD), set_rows[i].section);
+            line++;
+        }
+        if (line < 0 || line >= box.n)
+            continue;
+        char v[96], t[140];
+        value_of(i, v, sizeof v);
+        bool sel = i == set_pick, many = set_rows[i].kind == S_ORDER || set_rows[i].kind == S_SOME;
+        int y = box.y + 1 + line, room = box.x + box.w - 2 - (box.x + SET_VALUE + 2);
+        Style s = sel ? scr_selected() : scr_style(DK_TEXT, DK_PANEL, 0);
+        if (sel)
+            scr_fill(box.x + 1, y, box.w - 2, 1, s);
+        scr_text(x + 2, y, SET_VALUE - 5, s, set_rows[i].label);
+        if (sel && set_waits)
+            snprintf(t, sizeof t, "press the key");
+        else if (sel && set_typed[0])
+            snprintf(t, sizeof t, "%s_", set_typed[0] == ' ' ? "" : set_typed);
+        else if (set_rows[i].kind == S_NUMBER)
+            snprintf(t, sizeof t, "%s%s%s", set_rows[i].zero && !strcmp(v, "0") ? set_rows[i].zero : v, set_rows[i].zero && !strcmp(v, "0") ? "" : " ",
+                     set_rows[i].zero && !strcmp(v, "0") ? "" : set_rows[i].values);
+        else
+            snprintf(t, sizeof t, "%s", set_rows[i].kind == S_ORDER && is_usual(i) ? "all" : v);
+        if (!sel)
+            s = is_usual(i) ? scr_style(DK_DIM, DK_PANEL, 0) : scr_style(DK_ACCENT, DK_PANEL, VA_BOLD);
+        bool arrows = sel && !many && !set_waits && !set_typed[0];
+        if (arrows)
+            scr_text(box.x + SET_VALUE, y, 1, s, ascii_only ? "<" : "\u25c2");
+        int used = scr_text(box.x + SET_VALUE + 2, y, room - 2, s, t);
+        if (arrows)
+            scr_text(box.x + SET_VALUE + 3 + used, y, 1, s, ascii_only ? ">" : "\u25b8");
+    }
+    box_bar(box.y + 1, lines, box.top, box.n);
+}
+
+static void draw_settings(void)
+{
+    char t[200], title[60], usual[96];
+    int foot = H >= 18 ? SET_FOOT : 1, sections = 0;
+    for (int i = 0; i < LEN(set_rows); i++)
+        sections += !i || set_rows[i].section != set_rows[i - 1].section;
+    snprintf(title, sizeof title, sub_pick < 0 ? "Settings" : "Settings: %s", set_rows[set_pick].label);
+    open_box(80, (sub_pick < 0 ? LEN(set_rows) + sections : nwords) + 2 + foot, titled(I_SETTINGS, title));
+    int x = box.x + 2, w = box.w - 4, y = box.y + box.h - 1 - foot;
+    box.n = imax(box.h - 2 - foot, 1);
+    if (sub_pick < 0)
+        draw_rows(x, w);
+    else
+        draw_words(x, w);
+    if (foot > 1) {
+        Style s = scr_style(DK_DIM, DK_PANEL, 0);
+        scr_hline(box.x + 1, y, box.w - 2, scr_style(DK_LINE, DK_PANEL, 0));
+        scr_text(x, y + 1, w, scr_style(DK_TEXT, DK_PANEL, 0), set_rows[set_pick].help[0]);
+        scr_text(x, y + 2, w, scr_style(DK_TEXT, DK_PANEL, 0), set_rows[set_pick].help[1]);
+        const int i = setting_of(set_pick);
+        usual_value(set_pick, usual, sizeof usual);
+        if (!value_of(set_pick, t, sizeof t))
+            snprintf(t, sizeof t, "The file has \"%s\" here, which is not understood. Now it is as usual", settings[i].was);
+        else if (set_rows[set_pick].kind == S_NUMBER)
+            snprintf(t, sizeof t, "%s in the file. From %d to %d, usually %s", set_rows[set_pick].key, settings[i].least, settings[i].most, usual);
+        else
+            snprintf(t, sizeof t, "%s in the file. Usually %s", set_rows[set_pick].key, set_rows[set_pick].kind == S_ORDER ? "all" : usual);
+        scr_text(x, y + 3, w, set_note[0] ? scr_style(DK_BAD, DK_PANEL, VA_BOLD) : s, set_note[0] ? set_note : t);
+    } else if (set_note[0]) {
+        scr_text(x, y, w, scr_style(DK_BAD, DK_PANEL, VA_BOLD), set_note);
+        return;
+    }
+    const Hint pick_keys[] = {{"Left Right", "change"}, {"Enter", "choose"}, is_usual(set_pick) ? (Hint){"Tab", "next part"} : (Hint){"Del", "as usual"}, {"e", "edit the file"}, {"Esc", "close"}};
+    static const Hint word_keys[] = {{"Space", "on or off"}, {"Esc", "back"}, {"< >", "move it"}}, type_keys[] = {{"Enter", "keep"}, {"Esc", "back"}};
+    if (sub_pick >= 0)
+        draw_hints(x, y + foot - 1, w, word_keys, set_rows[set_pick].kind == S_ORDER ? 3 : 2);
+    else if (set_waits || set_typed[0])
+        draw_hints(x, y + foot - 1, w, set_waits ? type_keys + 1 : type_keys, set_waits ? 1 : 2);
+    else
+        draw_hints(x, y + foot - 1, w, pick_keys, LEN(pick_keys));
 }
 
 /* Tells about a name in the file that is not one of a setting, as it may be a slip. */
