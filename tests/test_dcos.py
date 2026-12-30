@@ -250,7 +250,11 @@ def test_client_killed(t):
         pid = t.tmux("list-panes", "-F", "#{pane_pid}").strip()
         with open(f"/proc/{pid}/task/{pid}/children") as f:
             os.kill(int(f.read().split()[0]), sig)
-        t.see("done")
+        if sig == signal.SIGTERM:
+            t.see("done")
+        else:                           # the shell may write that before the session gives the terminal back
+            t.wait(lambda: t.tmux("display-message", "-p", "-t", "t", "#{alternate_on}").strip() == "0", "not given back")
+        t.gone("dctop")
         assert "dctop" not in t.screen() and len(t.sessions()) == 1, t.screen()
         t.tmux("kill-server")
         t.start(boot=False)
@@ -5243,6 +5247,79 @@ def test_the_keys_tell_of_update_and_sessions(t):
     t.keys("C-Space")
     t.see("U update dcos")
     t.see("S sessions")
+
+
+def test_list_of_layouts(t):
+    t.start(w=130, h=36)
+    t.keys("C-Space")
+    t.see("L layouts")
+    t.keys("L")
+    t.see("None yet")
+    t.keys("Enter", "Down", "DC")                                 # there is nothing to do these to
+    t.see("None yet")
+    t.type("s")
+    t.see("Name of the layout:")
+    t.type("plain\n")
+    t.see("Saved. dcos @plain or Ctrl+Space L opens it")
+    assert do(t, "run", "dctop")[0] == 0
+    t.see("dctop <>")
+    os.mkdir(t.dir + "/sub")
+    t.file(".config/dcos/layouts/web", f"folder = {t.dir}/sub\n\nprogram = dcjson\n\nprogram = shell\ncalled = tests\n", t.home)
+    t.keys("C-Space", "L")
+    t.see("Enter open")
+    s = t.screen()
+    assert re.search(r"plain .* ~/work ", s) and re.search(r"web +dcjson, tests .* ~/work/sub ", s), s
+    t.type("s")                                                   # the name of the last one is there
+    t.see("Name of the layout: plain")
+    t.keys("Enter")
+    t.see("Saved. dcos @plain")
+    t.keys("C-Space", "L")
+    t.wait(lambda: re.search(r"plain +dctop .* ~/work ", t.screen()), "it was not kept")
+    t.keys("Down", "Enter")
+    t.see("Layout web")
+    t.wait(lambda: "~/work/sub" in t.screen() and "tests" in t.screen(), "the layout does not open")
+    t.keys("C-Space", "L")
+    t.see("Enter open")
+    y = next(i for i, l in enumerate(t.screen().split("\n")) if re.search(r"plain +dctop", l))
+    click(t, 50, y)
+    t.see("Layout plain")
+    t.gone("Enter open")
+    t.keys("C-Space", "L")
+    t.see("Enter open")
+    click(t, 2, 20)                                               # outside
+    t.gone("Enter open")
+    t.keys("C-Space", "L")
+    t.see("Enter open")
+    t.keys("End", "DC")
+    t.see("Remove the layout web?")
+    t.type("n")
+    t.gone("Remove the layout")
+    assert os.path.exists(t.home + "/.config/dcos/layouts/web")
+    t.keys("C-Space", "L")
+    t.see("Enter open")
+    t.keys("End", "DC")
+    t.see("Remove the layout web?")
+    t.type("y")
+    t.see("Enter open")                                           # the list comes back
+    assert "tests" not in t.screen().split("Layouts")[1].split("Enter open")[0]
+    assert os.listdir(t.home + "/.config/dcos/layouts") == ["plain"]
+
+
+def test_many_layouts_in_a_small_window(t):
+    for i in range(30):
+        t.file(f".config/dcos/layouts/n{i:02}", f"folder = {t.dir}\n\nprogram = shell\n", t.home)
+    t.file(".config/dcos/layouts/n05", "\0\1 strange", t.home)
+    t.start(w=60, h=14)
+    t.keys("C-Space", "L")
+    t.see("n00")
+    assert "n29" not in t.screen()
+    t.keys("Up")
+    t.see("n29")
+    t.gone("n00")
+    t.keys("Home")
+    t.see("n00")
+    t.keys("Escape")
+    t.gone("n00")
 
 
 def test_do_say(t):

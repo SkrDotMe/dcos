@@ -340,6 +340,7 @@ it, a panel shows what can follow, and a click on it does the same. The keys are
 | `y` | copy what the chosen command wrote, or else the last one |
 | `x`, `q` | close the program, quit |
 | `d` | detach: leave everything running |
+| `L` | [the layouts](#layouts): open, save or remove one |
 | `S` | [another session](#many-sessions) |
 | `U` | take a new version of dcos into use, and [the programs go on](#leaving-and-coming-back) |
 | `,` | the settings |
@@ -712,12 +713,14 @@ signs out, but the keys work.
 
 ### Layouts
 
-`:` and *Save the layout* keeps the folder, the programs with their files, how they
-are placed on the tabs, and the groups. `dcos @name` opens it, and so does `:`. Programs that run already are used
+`Ctrl+Space` `L` lists the layouts, with their programs and folders. `s` in it saves a new one: it asks for a
+name, and keeps the folder, the programs with their files, how they are placed on the tabs, and the
+groups. `Enter` or a click opens a layout, and `Del` removes it. `dcos @name` opens one from the shell,
+and `:` finds them too. Programs that run already are used
 as they are. A shell opens in the folder where it was. If one of the dc programs ran in it, it is
 started again. Any other command, such as `ssh server`, is written to the shell and waits for your `Enter`.
 A pipe is left out, and what a command read from or wrote to a file with `<` or `>` is not kept. The
-command is in `~/.config/dcos/layouts/` as it was, also a password if you wrote one in it. `Del` in the search removes a layout.
+command is in `~/.config/dcos/layouts/` as it was, also a password if you wrote one in it.
 
 ### Git
 
@@ -744,7 +747,7 @@ cannot be detached and ends with its terminal. A dcos inside dcos cannot be eith
 
 ```
 $ dcos --status
-dcos 0.47.0, detached
+dcos 0.48.0, detached
 
 TAB  PROGRAM     CPU   MEMORY
 1    shell      0.0%    5.1 M
@@ -763,7 +766,7 @@ of its numbers, and `tab` is what [`--do`](#orders-from-scripts) understands:
 
 ```json
 {
-  "version": "0.47.0",
+  "version": "0.48.0",
   "session": "default",
   "detached": true,
   "seconds": 3.0,

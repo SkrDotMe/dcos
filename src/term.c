@@ -79,8 +79,17 @@ bool term_attached(void) { return out_fd >= 0; }
 
 void term_reset_screen(int fd)
 {
-    ssize_t r = write(fd, off_seq, sizeof off_seq - 1);
-    (void)r;
+    /* Not at the first try if somebody else, such as the shell, writes there right now. */
+    uint64_t end = now_ms() + 300;
+    for (size_t n = 0; n < sizeof off_seq - 1;) {
+        ssize_t w = write(fd, off_seq + n, sizeof off_seq - 1 - n);
+        if (w > 0)
+            n += (size_t)w;
+        else if ((w < 0 && errno != EAGAIN && errno != EINTR) || now_ms() >= end)
+            break;
+        else
+            poll(NULL, 0, 2);
+    }
 }
 
 /* For signal handlers and exit(): only async-signal-safe calls here. */

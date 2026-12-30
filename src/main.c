@@ -48,7 +48,7 @@
 #include "term.h"
 #include "text.h"
 
-#define VERSION "0.47.0"
+#define VERSION "0.48.0"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -104,7 +104,7 @@ static const char do_usage[] =
 
 enum { MAX_TABS = 9, MAX_PANES = MAX_TABS * TAB_PANES, WIDE = 80, MIN_W = 40, MIN_H = 10, UNDOS = 20 };
 
-typedef enum { M_MAIN, M_BOOT, M_NEWS, M_APPS, M_THEMES, M_SESSIONS, M_HELP, M_PALETTE, M_GLANCE, M_MOVE, M_PROMPT, M_CONFIRM } Mode;
+typedef enum { M_MAIN, M_BOOT, M_NEWS, M_APPS, M_THEMES, M_SESSIONS, M_LAYOUTS, M_HELP, M_PALETTE, M_GLANCE, M_MOVE, M_PROMPT, M_CONFIRM } Mode;
 
 static Files files;
 /* The programs are on tabs, one to four on each, and panes has all of them in the same order.
@@ -3127,6 +3127,33 @@ static void draw_sessions(void)
     draw_hints(x, box.y + box.h - 2, w, keys, LEN(keys));
 }
 
+typedef struct { char programs[120], dir[120]; } Kept; /* what is told of a layout */
+static Kept *kept;
+
+static void draw_layouts(void)
+{
+    open_box(76, imax(nlayouts, 1) + 4, titled(I_LAYOUT, "Layouts"));
+    int x = box.x + 2, w = box.w - 4, side = iclamp(w / 3, 8, 24);
+    box.n = imax(box.h - 4, 1);
+    box.top = iclamp(iclamp(box.top, pick - box.n + 1, pick), 0, imax(nlayouts - box.n, 0));
+    Style dim = scr_style(DK_DIM, DK_PANEL, 0);
+    if (!nlayouts)
+        scr_text(x, box.y + 1, w, dim, "None yet. s keeps this folder and its programs");
+    for (int i = 0; i < box.n && box.top + i < nlayouts; i++) {
+        int k = box.top + i, y = box.y + 1 + i;
+        Style s = k == pick ? scr_selected() : scr_style(DK_TEXT, DK_PANEL, 0), d = k == pick ? s : dim;
+        if (k == pick)
+            scr_fill(box.x + 1, y, box.w - 2, 1, s);
+        scr_text(x, y, side - 1, s, layouts[k]);
+        scr_text(x + side, y, w - 2 * side - 1, d, kept[k].programs);
+        int n = imin(scr_width(kept[k].dir), side);
+        scr_text(x + w - n, y, n, d, kept[k].dir);
+    }
+    box_bar(box.y + 1, nlayouts, box.top, box.n);
+    static const Hint keys[] = {{"Enter", "open"}, {"s", "save this one"}, {"Del", "remove"}, {"Esc", "back"}};
+    draw_hints(x, box.y + box.h - 2, w, nlayouts ? keys : keys + 1, nlayouts ? 4 : 1);
+}
+
 static void draw_themes(void)
 {
     int n = dk_theme_count() + 1; /* the first is the shared one */
@@ -3218,6 +3245,7 @@ static const Hint help[] = {
     {"P", "paste what was copied last in dcos"},
     {"r", "give a name to the tab, instead of its programs"},
     {"d", "detach: leave everything running; dcos comes back"},
+    {"L", "layouts: open, save or remove a folder and its programs"},
     {"S", "another session: go to one, or make a new one"},
     {"U", "take a new version of dcos into use; the programs go on"},
     {"x  t  q", "close the program, theme, quit"},
@@ -3301,6 +3329,7 @@ static const struct {
     {"Screensaver after 10 minutes, or never", "", OWN, OWN_IDLE, I_QUIET},
     {"Help", "?", IN_FILES, '?', I_ASK},
     {"Detach: leave everything running", "d", IN_DCOS, 'd', I_DETACH},
+    {"Layouts: list them", "L", IN_DCOS, 'L', I_LAYOUT},
     {"Sessions: go to another one, or make a new one", "S", IN_DCOS, 'S', I_WINDOW},
     {"Update: take the new version of dcos into use, and the programs go on", "U", IN_DCOS, 'U', I_AGAIN},
     {"Quit", "q", IN_DCOS, 'q', I_ENDED},
@@ -3774,7 +3803,7 @@ static const struct { const char *key, *text; int press; bool program; const cha
     {"a", "start a program", 'a', false, I_START}, {"A", "replace this one", 'A', true, I_SWAP}, {"$", "shell", '$', false, I_SHELL}, {":", "find anything", ':', false, I_SEARCH},
     {"[ ]", "commands of a shell", '[', true, I_HISTORY}, {"y", "copy its output", 'y', true, I_COPY},
     {"/", "find in its text", '/', true, I_SEARCH}, {"c", "choose text to copy", 'c', true, I_CHECK}, {"P", "paste the copy", 'P', true, I_PASTE}, {"r", "name the tab", 'r', true, I_EDIT}, {"g", "group of the tab", 'g', true, I_FOLDER}, {"G", "fold the group", 'G', true, I_FOLDER},
-    {"x", "close", 'x', true, I_CLOSE}, {"d", "detach", 'd', false, I_DETACH}, {"S", "sessions", 'S', false, I_WINDOW}, {"U", "update dcos", 'U', false, I_AGAIN}, {"t", "theme", 't', false, I_THEME}, {",", "settings", ',', false, I_SETTINGS}, {"?", "help", '?', false, I_ASK},
+    {"x", "close", 'x', true, I_CLOSE}, {"d", "detach", 'd', false, I_DETACH}, {"L", "layouts", 'L', false, I_LAYOUT}, {"S", "sessions", 'S', false, I_WINDOW}, {"U", "update dcos", 'U', false, I_AGAIN}, {"t", "theme", 't', false, I_THEME}, {",", "settings", ',', false, I_SETTINGS}, {"?", "help", '?', false, I_ASK},
     {"q", "quit", 'q', false, I_ENDED},
 };
 static struct { int x, y, cols, rows, n, of[LEN(after_keys)]; } keys_box;
@@ -4151,6 +4180,7 @@ static void draw(void)
     case M_APPS: draw_apps(false); break;
     case M_THEMES: draw_themes(); break;
     case M_SESSIONS: draw_sessions(); break;
+    case M_LAYOUTS: draw_layouts(); break;
     case M_HELP: draw_help(); break;
     case M_PALETTE: draw_palette(); break;
     default: break;
@@ -5290,6 +5320,7 @@ static void send_key(const Event *ev)
 static void open_palette(void);
 static void detach(void);
 static void open_sessions(void);
+static void open_layouts(void);
 static void tell_name(void);
 static void close_sessions(void);
 static void sessions_key(const Event *ev);
@@ -5518,6 +5549,7 @@ static void prefix_command(const Event *ev)
     case 'b': move_program(); break;
     case 'm': turn_tab(cur_tab); break;
     case 'B': next_borders(); break;
+    case 'L': open_layouts(); break;
     case 'S': open_sessions(); break;
     case 'U': update_asked = true; break; /* when what is going on now is over */
     case 'o': next_in_tab(); break;
@@ -6396,7 +6428,7 @@ static void save_layout(void)
         if (strchr(l.program[i].dir, '\n') || (l.program[i].file && strchr(l.program[i].file, '\n')))
             errno = EINVAL, l.n = -1;
     if (l.n >= 0 && !strchr(l.dir, '\n') && layout_write(layout_name, &l))
-        say("Saved. dcos @%s opens it, and so does :", layout_name);
+        say("Saved. dcos @%s or %s L opens it", layout_name, prefix_name);
     else
         complain("The layout was not saved: %s", strerror(errno));
     layout_free(&l);
@@ -6533,6 +6565,66 @@ static void remove_layout(void)
         say("The layout %s is removed", removing);
     else
         complain("%s: %s", removing, strerror(errno));
+}
+
+static void open_layouts(void)
+{
+    static Layout l;
+    layouts_load();
+    kept = xrealloc(kept, (size_t)(nlayouts + 1) * sizeof *kept);
+    pick = box.top = 0;
+    for (int i = 0; i < nlayouts; i++) {
+        Kept *k = &kept[i];
+        size_t n = 0;
+        if (!strcmp(layouts[i], layout_name))
+            pick = i;
+        k->programs[0] = k->dir[0] = 0;
+        if (layout_read(layouts[i], &l)) {
+            path_short(k->dir, sizeof k->dir, l.dir);
+            for (int p = 0; p < l.n && n < sizeof k->programs; p++)
+                n += (size_t)snprintf(k->programs + n, sizeof k->programs - n, "%s%s", p ? ", " : "", l.program[p].label ? l.program[p].label : l.program[p].name);
+        } else {
+            snprintf(k->programs, sizeof k->programs, "%s", strerror(errno));
+        }
+        layout_free(&l);
+    }
+    mode = M_LAYOUTS;
+}
+
+static void remove_and_list(void)
+{
+    remove_layout();
+    open_layouts();
+}
+
+static void layouts_key(const Event *ev)
+{
+    char name[64];
+    switch (ev->key) {
+    case K_ESC: case 'q': mode = M_MAIN; return;
+    case 's':
+        mode = M_MAIN;
+        ask("Name of the layout:", layout_name, layout_named, NULL);
+        return;
+    }
+    if (!nlayouts)
+        return;
+    switch (ev->key) {
+    case K_ENTER:
+        mode = M_MAIN;
+        snprintf(name, sizeof name, "%s", layouts[pick]);
+        open_layout(name);
+        return;
+    case K_DEL:
+        mode = M_MAIN;
+        snprintf(removing, sizeof removing, "%s", layouts[pick]);
+        confirm(remove_and_list, "Remove the layout %s?", removing);
+        return;
+    case K_UP: case 'k': pick = (pick + nlayouts - 1) % nlayouts; break;
+    case K_DOWN: case 'j': pick = (pick + 1) % nlayouts; break;
+    case K_HOME: pick = 0; break;
+    case K_END: pick = nlayouts - 1; break;
+    }
 }
 
 static void use_icons(bool yes)
@@ -6805,6 +6897,7 @@ static void take_key(const Event *ev)
     case M_APPS: apps_key(ev); return;
     case M_THEMES: themes_key(ev); return;
     case M_SESSIONS: sessions_key(ev); return;
+    case M_LAYOUTS: layouts_key(ev); return;
     case M_PALETTE: palette_key(ev); return;
     case M_GLANCE: glance_key(ev); return;
     case M_MOVE: move_key(ev); return;
@@ -6864,13 +6957,22 @@ static void box_mouse(const Event *ev)
         key(&k);
     } else if (ev->act == MA_DOWN) {
         bool in = ev->x >= box.x && ev->x < box.x + box.w && ev->y >= box.y && ev->y < box.y + box.h;
-        int row = ev->y - box.y - (mode == M_THEMES || mode == M_SESSIONS ? 1 : 3);
+        int row = ev->y - box.y - (mode == M_THEMES || mode == M_SESSIONS || mode == M_LAYOUTS ? 1 : 3);
         if (mode == M_SESSIONS) {
             if (!in) {
                 close_sessions();
             } else if (row >= 0 && row < box.n && box.top + row < noffered) {
                 pick = box.top + row;
                 sessions_key(&(Event){.type = EV_KEY, .key = K_ENTER});
+            }
+            return;
+        }
+        if (mode == M_LAYOUTS) {
+            if (!in) {
+                mode = M_MAIN;
+            } else if (row >= 0 && row < box.n && box.top + row < nlayouts) {
+                pick = box.top + row;
+                layouts_key(&(Event){.type = EV_KEY, .key = K_ENTER});
             }
             return;
         }
