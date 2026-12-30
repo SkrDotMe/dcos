@@ -76,23 +76,19 @@ follow_shell = yes
 # ---- The panel ----------------------------------------------------------------
 
 # How the machine is doing, the containers of Docker, what dcamp plays and which programs
-# there are: side, low or none. At the side it needs a window of 90 columns, and low it
-# takes two lines below the programs. Ctrl+Space i changes this.
-panel = side
+# there are: right, low, left, top or none. At a side it needs a window of 90 columns, and
+# 102 for programs side by side. low is two lines below the programs, and top above them.
+# It stays there until you move it, with Ctrl+Space i and the arrows.
+panel = right
 
-# The same on the tabs that have programs side by side: side, low, none, or same, which is
-# as above but low instead of the side, because the programs need the width. At the side
-# it needs a window of 102 columns there. Ctrl+Space i changes this on such a tab.
-panel_columns = same
-
-# When a program has the whole window (Ctrl+Space z), show the panel low: yes or no.
+# When a program has the whole window (Ctrl+Space z), show the panel too: yes or no.
 zoom_panel = yes
 
 # What there is on it, in this order. Leave out what you do not need. The battery is
 # shown if there is one, docker when there are containers, task when the clock of
 # dcboard runs, folio when you own a coin in dcfolio, war when dcwar has fetched something,
 # rss when there is something to read in dcrss, and the song when dcamp has one.
-# Low there are no programs.
+# Low and at the top there are no programs.
 panel_parts = cpu memory disk network battery programs docker task folio war rss song
 
 # Those of its parts at the side that are folded to one line: system, docker, task, folio,

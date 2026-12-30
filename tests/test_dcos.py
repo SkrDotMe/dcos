@@ -88,7 +88,7 @@ class T:
         if not os.path.exists(self.home + "/.config/dcos/config"):
             return ""
         with open(self.home + "/.config/dcos/config") as f:
-            return f.read().replace(SIDE, "").replace("files = side\n", "files = tab\n").replace("panel = none\n", "panel = side\n").replace("borders = line\n", "borders = frame\n")
+            return f.read().replace(SIDE, "").replace("files = side\n", "files = tab\n").replace("panel = none\n", "panel = right\n").replace("borders = line\n", "borders = frame\n")
 
     def read(self, name):
         with open(os.path.join(self.dir, name)) as f:
@@ -738,7 +738,7 @@ def test_each_tab_has_its_own_parts(t):
     t.keys("C-Space", "$")
     t.see("2 shell \u00d7")
     t.wait(lambda: not names_seen(t), "divided")
-    t.see("PROGRAMS")                    # there is room at the side again
+    t.see("PROGRAMS")
     t.keys("C-Space", "s")
     t.see("2 shell\u00b7shell")
     a, b = names_seen(t)
@@ -749,7 +749,8 @@ def test_each_tab_has_its_own_parts(t):
     listed = [r.strip("\u2502").split() for r in rows[begin + 1:rows.index("\u2570" + "\u2500" * 25 + "\u256f")]]
     assert [r[0] for r in listed if r] == ["1", "shell", "2", "shell"], listed
     t.keys("C-Space", "p")
-    t.gone("PROGRAMS")
+    t.wait(lambda: len(names_seen(t)) == 2 and names_seen(t)[0][0] == names_seen(t)[1][0], "not the first tab")
+    t.see("PROGRAMS")
     a, b = names_seen(t)
     assert a[0] == b[0] and a[1] < b[1], t.screen()
     assert [r[0] for r in do_list(t)] == ["1.1", "1.2", "2.1", "2.2"]
@@ -1412,43 +1413,161 @@ def test_side_by_side(t):
     t.see("size 28 71")
 
 
-def test_panel_goes_low_with_two_side_by_side(t):
+def put_panel(t, *keys, end="Enter"):
+    """With the arrows: Ctrl+Space i, them, and Enter."""
+    t.keys("C-Space", "i")
+    t.see(" PANEL ")
+    t.keys(*keys, end)
+    t.gone(" PANEL ")
+
+
+def panel_line(t):
+    """The line of a low or a high panel, or None."""
+    return next((i for i, r in enumerate(t.screen().split("\n")) if re.match("\u256d?\u2500 CPU ", r)), None)
+
+
+def test_panel_stays_with_two_side_by_side(t):
     t.window()
     t.start(h=40)
-    t.see("1 shell")
-    at_side = lambda: "PROGRAMS" in t.screen()
     t.see("PROGRAMS")
     t.keys("C-Space", "v")
-    t.wait(lambda: not at_side() and any(re.match("\u256d\u2500 CPU .*\u252c\u2500 MEM .*\u252c\u2500 DISK .*\u256e$", r) for r in t.screen().split("\n")), "not low")
-    t.keys("C-Space", "i")
-    t.see("No panel")
-    t.gone("DISK")
-    t.type("exit\n")                      # that was only for the tabs with columns
-    t.see("PROGRAMS")
-    t.keys("C-Space", "v")
-    t.gone("DISK")
-    t.keys("C-Space", "i")
-    t.see("The panel is at the side")
-    t.see("PROGRAMS")
+    t.wait(lambda: len(names_seen(t)) == 2, "not two")
     row = t.screen().split("\n")[1]
     assert row.count("\u256d") == 3 and row[92:94] == "\u256e\u256d", row
-    assert "panel_columns = side" in t.config() and "\npanel = " not in t.config(), t.config()
     t.type("tput cols\n")
     t.wait(lambda: re.search("\u2502(4[45])\\s", t.screen()), "not the new width")
     t.type("\x1b[<0;94;20M\x1b[<32;34;20M\x1b[<0;34;20m")     # wider, but not over the programs
     t.wait(lambda: border(t) == 81, "not 40 columns for each program")
-    t.tmux("resize-window", "-t", "t", "-x", "101", "-y", "40")   # no room: low until there is
+    t.tmux("resize-window", "-t", "t", "-x", "101", "-y", "40")   # no room: it does not go elsewhere
     t.gone("PROGRAMS")
-    t.see("DISK")
-    t.keys("C-Space", "i")
-    t.see("No panel")
-    t.keys("C-Space", "i")
-    t.see("The panel is on two lines")   # and the side is passed over
+    assert panel_line(t) is None, t.screen()
     t.tmux("resize-window", "-t", "t", "-x", "120", "-y", "40")
-    t.see("\u2500\u256f\u2570\u2500")
-    assert not at_side()
-    t.type("exit\n")
     t.see("PROGRAMS")
+    t.keys("C-Space", "z")               # nor with one of them in the whole window
+    t.wait(lambda: not names_seen(t), "not alone")
+    t.see("PROGRAMS")
+    t.keys("C-Space", "z")
+    t.wait(lambda: len(names_seen(t)) == 2, "not two again")
+    put_panel(t, "Down")
+    t.wait(lambda: panel_line(t) == 36, "not low")
+    t.type("exit\n")                     # and it is there on the other tabs too
+    t.wait(lambda: not names_seen(t), "not one")
+    assert panel_line(t) == 36 and "PROGRAMS" not in t.screen(), t.screen()
+    assert re.search("^panel = low$", raw_config(t), re.M), raw_config(t)
+
+
+def test_panel_goes_with_the_arrows(t):
+    t.window()
+    with_top_in_window(t)
+    t.see("dctop <> 28 93")
+    t.keys("C-Space", "i")
+    t.see(" PANEL ")
+    t.keys("Down")
+    t.see("size 25 120")
+    assert panel_line(t) == 26, t.screen()
+    t.keys("Left")
+    t.see("size 28 93")
+    rows = t.screen().split("\n")
+    assert rows[1].startswith("\u256d\u25be SYSTEM ") and rows[1][26:28] == "\u256ed", t.screen()
+    assert rows[0].startswith(" 0 files ") and re.search(r"\d\d:\d\d$", rows[0].rstrip()), rows[0]
+    t.keys("Up")
+    t.see("size 25 120")
+    rows = t.screen().split("\n")
+    assert panel_line(t) == 1 and rows[3][0] == "\u2570" and rows[4].startswith("dctop <"), t.screen()
+    t.keys("Up")                         # there already: away, and back
+    t.see("size 28 120")
+    t.see("shows it")
+    assert "CPU" in t.screen().split("\n")[29] or panel_line(t) is None
+    t.keys("Up")
+    t.see("size 25 120")
+    assert panel_line(t) == 1
+    assert "panel = " not in raw_config(t)           # not before it is accepted
+    t.keys("Escape")
+    t.see("size 28 93")
+    assert border(t) == 93 and "panel = " not in raw_config(t), t.screen()
+    for key, name, say in (("Left", "left", "The panel is at the left side"), ("Up", "top", "The panel is above"), ("Up", "none", "No panel"),
+                           ("Down", "low", "The panel is below"), ("Right", "right", "The panel is at the right side")):
+        put_panel(t, key)
+        t.see(say)
+        assert f"panel = {name}\n" in raw_config(t)
+    put_panel(t, "Left")
+    t.type("\x1b[<0;27;20M\x1b[<32;35;20M\x1b[<0;35;20m")      # its border can be moved
+    t.see("size 28 85")
+    t.keys("C-Space", ">")
+    t.see("size 28 82")
+    t.type("<")
+    t.see("size 28 85")
+    x, y = at(t, "PROGRAMS")
+    assert x < 34
+    click(t, x, y)
+    t.see("\u25b8 PROGRAMS")
+    click(t, x, y)
+    t.see("\u25be PROGRAMS")
+    x, y = next((r.index(" 1 shell") + 3, i) for i, r in enumerate(t.screen().split("\n")) if i and " 1 shell" in r)
+    click(t, x, y)
+    t.see("$")
+    t.tmux("resize-window", "-t", "t", "-x", "85", "-y", "30")
+    t.gone("PROGRAMS")
+    t.keys("C-Space", "i")
+    t.keys("Right")
+    t.see("no room for the panel there")
+    t.keys("Down")
+    t.wait(lambda: panel_line(t) == 26, "not low")
+    t.keys("Escape")
+    t.wait(lambda: panel_line(t) is None, "still low")
+
+
+def test_panel_places_in_the_settings(t):
+    for n, (text, seen) in enumerate((("panel = none\n", None), ("panel = low\n", 36), ("panel = top\n", 1), ("panel = side\n", "right"),
+                                      ("panel = left\n", "left"), ("panel = Right\npanel_columns = low\n", "right"))):
+        t.window(text)
+        t.start("--temp", h=40, boot=not n)
+        t.see("1 shell")
+        t.keys("C-Space", "v")
+        t.wait(lambda: len(names_seen(t)) == 2, "not two")
+        s = t.screen()
+        side = "PROGRAMS" in s and ("left" if at(t, "PROGRAMS")[0] < 30 else "right")
+        assert (side or panel_line(t)) == seen and "not understood" not in s, text + s
+        t.tmux("kill-server")
+
+
+def test_panel_above_and_at_the_left(t):
+    """With each kind of borders, and with the files always at the side."""
+    t.file("a.txt", "inside\n")
+    for n, how in enumerate(("frame", "line", "bar")):
+        for place in ("top", "left"):    # there the clock is at the end of the tabs
+            t.window(f"files = side\nborders = {how}\npanel = {place}\n")
+            t.start("--temp", w=170, h=30, boot=not n and place == "top")
+            t.see("a.txt  ")
+            t.see("MEM")
+            x, y = at(t, "a.txt  ")
+            assert (x > 26) == (place == "left") and (y > 3) == (place == "top"), f"{how} {place} {x} {y}\n{t.screen()}"
+            click(t, x, y)
+            click(t, x, y)
+            t.see("dcedit <")
+            t.see("0 view")
+            click(t, *at(t, "0 view"))   # the tabs are where they are seen to be
+            t.see("inside")
+            click(t, at(t, "1 dcedit")[0] + 2, 0)
+            t.see("dcedit <")
+            t.tmux("kill-server")
+            t.window(f"borders = {how}\npanel = {place}\n")
+            t.start("--temp", w=120, h=30, boot=False)
+            t.see("$")
+            t.type("stty size\n")
+            high = 28 if place == "left" else 25
+            t.see(f"{high} {93 if place == 'left' else 120}")
+            t.type("clear; seq 100\n")
+            t.see("100")
+            t.keys("C-Space", "PPage")
+            t.see("lines back")          # not under the panel
+            t.keys("f")                  # the prefix still waits
+            t.see("a.txt  ")
+            x, y = at(t, "a.txt  ")
+            assert (x > 26) == (place == "left") and (y > 3) == (place == "top"), f"{how} {place} {x} {y}\n{t.screen()}"
+            click(t, x, y)
+            t.see("inside")
+            t.tmux("kill-server")
 
 
 def test_borders(t):
@@ -1505,7 +1624,7 @@ def test_borders(t):
     t.keys("C-Space", "B")
     t.see("Frames around the programs")
     t.wait(lambda: corners() == [1, 1, 1, 1], "not frames")
-    t.keys("C-Space", "i")               # a low panel is right below them
+    put_panel(t, "Down")                 # a low panel is right below them
     t.wait(lambda: t.screen().split("\n")[26].startswith("\u256d\u2500 CPU"), "no panel")
     rows = t.screen().split("\n")
     assert rows[25].startswith("\u2570") and rows[28].startswith("\u2570") and rows[28].rstrip().endswith("\u256f"), t.screen()
@@ -1520,21 +1639,6 @@ def test_borders(t):
     t.see("$")
     t.keys("C-Space", "v")
     t.wait(lambda: corners() == [1, 0, 0, 0], "not lines")
-
-
-def test_panel_columns_setting(t):
-    for n, (text, seen) in enumerate((("panel = none\n", "none"), ("panel = low\n", "low"), ("panel_columns = side\n", "side"),
-                       ("panel = none\npanel_columns = low\n", "low"), ("panel_columns = nonsense\n", "low"))):
-        t.window(text)
-        t.start("--temp", h=40, boot=not n)
-        t.see("1 shell")
-        t.keys("C-Space", "v")
-        t.see("1 shell\u00b7shell")
-        t.wait(lambda: len(names_seen(t)) == 2, "not two")
-        s = t.screen()
-        low = any(r.startswith("\u256d\u2500 CPU ") for r in s.split("\n"))
-        assert ("PROGRAMS" in s) == (seen == "side") and low == (seen == "low"), text + s
-        t.tmux("kill-server")
 
 
 def test_two_programs_in_small_windows(t):
@@ -1977,12 +2081,12 @@ def test_every_setting_is_told(t):
         listed = f.read().split("} set_rows[] = {")[1].split("\n};")[0]
     assert sorted(re.findall(r'^    \{"[^"]+", "(\w+)", ', listed, re.M)) == sorted(re.findall(r"^#?(\w+) = ", said, re.M))
     names = re.findall(r'\{(?:\.key = )?"(\w+)"', table)
-    assert len(names) == 31
+    assert len(names) == 30
     assert sorted(names) == sorted(re.findall(r"^#?(\w+) = ", said, re.M))
     # The values that are told to be the default ones are.
     usual = dict(re.findall(r'\{"(\w+)", \S+ \S+ (\d+)', table))
     for k, v in re.findall(r"^(\w+) = (\S+)", said, re.M):
-        if k not in ("prefix", "tabs", "files", "panel", "panel_parts", "panel_columns", "borders", "panel_folded"):
+        if k not in ("prefix", "tabs", "files", "panel", "panel_parts", "borders", "panel_folded"):
             assert {"yes": "1", "no": "0"}.get(v, v) == usual[k], k
 
 
@@ -2111,7 +2215,7 @@ def test_parts_in_the_settings_view(t):
     for i in range(3):
         t.keys("Tab")                                             # sections
     t.see("panel in the file")
-    for i in range(3):
+    for i in range(2):
         t.keys("Down")
     t.see("panel_parts in the file")
     t.keys("Enter")
@@ -3798,7 +3902,7 @@ def test_files_window_in_a_narrow_one(t):
     t.keys("C-Space", "f")
     t.see("a.txt")
     assert "inside" not in t.screen() and "CPU" not in t.screen()
-    t.keys("C-Space", "i")               # low: two lines
+    put_panel(t, "Down")
     t.see("CPU")
     t.tmux("resize-window", "-t", "t", "-x", "45", "-y", "12")
     t.gone("CPU")
@@ -3838,27 +3942,32 @@ def test_panel(t):
     k = next(i for i, r in enumerate(rows) if "PROGRAMS" in r)
     assert k < 9 and rows[k][93:] == "\u251c\u25be PROGRAMS " + "\u2500" * 14 + "\u2524" and rows[k + 2][94:].startswith(" 2 dctop")
     assert rows[28][93:] == "\u2570" + "\u2500" * 25 + "\u256f"
-    t.keys("C-Space", "z")               # the whole window: on two lines
+    t.keys("C-Space", "z")               # it has the whole window already
+    t.see("It is alone here already")
+    assert border(t) == 93
+    put_panel(t, "Down")
     t.see("size 25 120")
-    assert "CPU" in t.screen().split("\n")[26] and "PROGRAMS" not in t.screen()
-    t.keys("C-Space", "i")
+    assert "PROGRAMS" not in t.screen()
+    put_panel(t, "Down")
     t.see("size 28 120")
-    t.see("No panel")
-    t.keys("C-Space", "i")
-    t.see("size 25 120")
+    t.type("k")
+    t.see("CPU")                         # then it is on the last line
+    assert "CPU" in t.screen().split("\n")[29]
+
+
+def test_whole_window_without_the_panel(t):
+    t.window("zoom_panel = no\n")
+    with_top_in_window(t)
+    t.see("dctop <> 28 93")
     t.keys("C-Space", "z")
-    t.see("size 28 93")
-    for size, say in (("25 120", "The panel is on two lines"), ("28 120", "No panel"), ("28 93", "The panel is at the side")):
-        t.keys("C-Space", "i")
-        t.see("size " + size)
-        t.see(say)
-        name = {"25 120": "low", "28 120": "none", "28 93": "side"}[size]
-        with open(t.home + "/.config/dcos/config") as f:
-            assert f"panel = {name}\n" in f.read()
-        if name == "none":
-            t.type("k")
-            t.see("CPU")                 # then it is on the last line
-            assert "CPU" in t.screen().split("\n")[29]
+    t.see("size 28 120")
+    t.keys("C-Space", "i")
+    t.see("size 28 93")                  # to be moved it is seen
+    t.keys("Escape")
+    t.see("size 28 120")
+    put_panel(t, "Down")
+    t.see("size 25 120")
+    assert "panel = low\n" in raw_config(t) and "zoom_panel = yes\n" in raw_config(t)
 
 
 def with_top_in_window(t, **a):
@@ -4537,9 +4646,10 @@ def test_panel_in_ascii_and_a_low_window(t):
         t.see(name)
     t.see("1 shell work")
     assert t.screen().isascii(), t.screen()
-    t.keys("C-Space", "i")
-    t.see("on two lines")
-    assert t.screen().isascii(), t.screen()
+    for key in ("Down", "Up", "Left"):
+        put_panel(t, key)
+        t.see("CPU")
+        assert t.screen().isascii(), t.screen()
 
 
 def play(t, levels, **more):
@@ -4983,7 +5093,7 @@ def test_radio_has_no_time_line(t):
     assert "\u25b8\u25b8" in rows[rows.index("\u266a Night") + 1] and not line(), rows
     t.tmux("resize-window", "-t", "t", "-x", "120", "-y", "40")
     t.see("DCAMP")
-    t.keys("C-Space", "i")
+    put_panel(t, "Down")
     t.see("Night  Radio")
     assert "\u2501" not in t.screen().split("\n")[37].split("\u25c2\u25c2")[1]
     s.close()
@@ -5142,8 +5252,8 @@ def test_song_on_the_panel(t):
     t.gone("paused")
     click(t, *at(t, "DCAMP"))
     t.see("Evening Walk")
-    t.keys("C-Space", "i")
-    t.see("on two lines")
+    put_panel(t, "Down")
+    t.see("The panel is below")
     t.type(" ")
     t.see("Evening Walk  The Lanterns")
     assert re.search("\u25c2\u25c2  \u25b8   \u25b8\u25b8|\u25c2\u25c2  \u25aa\u25aa  \u25b8\u25b8", t.screen().split("\n")[37]) and " / 3:20" in t.screen().split("\n")[37]

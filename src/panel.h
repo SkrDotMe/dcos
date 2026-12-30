@@ -1,5 +1,5 @@
 /* panel.h - how the machine is doing, the containers of Docker, the task that a clock runs
- * for, the coins of dcfolio, the news of dcwar and dcrss, what dcamp plays and which programs there are: at the right side of the window, or low, below the programs */
+ * for, the coins of dcfolio, the news of dcwar and dcrss, what dcamp plays and which programs there are: at a side of the window, or low, below or above the programs */
 #ifndef DCOS_PANEL_H
 #define DCOS_PANEL_H
 
@@ -36,12 +36,13 @@ typedef struct {
 } Programs;
 
 /* The names of the parts are on the lines or the bars between them. A frame begins on the column
- * before x, where there is a line already if there are lines. joined: another line comes to
- * the top of that one. */
+ * before x. With lines there is one already, beside it: before x, or after it if x is 0.
+ * joined: another line comes to the top of that one. */
 void panel_side(int x, int y, int w, int h, const Facts *f, const Programs *p, Borders how, bool joined);
 /* A line with the names, one with the rest, and the end of a frame. */
 static inline int low_rows(Borders how) { return how == AS_FRAMES ? 3 : 2; }
-void panel_low(int y, int w, const Facts *f, Borders how);
+/* closed: a line below it, which is one row more, if it has no frame. */
+void panel_low(int y, int w, const Facts *f, Borders how, bool closed);
 
 /* The volume of the output, when there is a song, on another line, before the column right. Returns the
  * columns it took. */

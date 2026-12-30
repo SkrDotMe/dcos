@@ -48,7 +48,7 @@
 #include "term.h"
 #include "text.h"
 
-#define VERSION "0.52.0"
+#define VERSION "0.53.0"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -104,7 +104,7 @@ static const char do_usage[] =
 
 enum { MAX_TABS = 9, MAX_PANES = MAX_TABS * TAB_PANES, WIDE = 80, MIN_W = 40, MIN_H = 10, UNDOS = 20 };
 
-typedef enum { M_MAIN, M_BOOT, M_NEWS, M_APPS, M_THEMES, M_SESSIONS, M_LAYOUTS, M_SETTINGS, M_HELP, M_PALETTE, M_GLANCE, M_MOVE, M_PROMPT, M_CONFIRM } Mode;
+typedef enum { M_MAIN, M_BOOT, M_NEWS, M_APPS, M_THEMES, M_SESSIONS, M_LAYOUTS, M_SETTINGS, M_HELP, M_PALETTE, M_GLANCE, M_MOVE, M_PANEL, M_PROMPT, M_CONFIRM } Mode;
 
 static Files files;
 /* The programs are on tabs, one to four on each, and panes has all of them in the same order.
@@ -128,12 +128,12 @@ static bool zoom, prefixed, running = true, dirty = true;
  * a window. Or else they are always at the left side. */
 static bool windowed = true;
 static bool framed;       /* the window has a border and is smaller, else it is like a tab */
-/* The panel: at the right side, on two lines below the programs, or nowhere. */
-typedef enum { AT_SIDE, AT_LOW, NOWHERE, SAME } Place;
-static const char *const place_name[] = {"side", "low", "none", "same"};
-static int panel = AT_SIDE;
-static int panel_columns = SAME; /* with programs side by side. SAME: as panel, but low instead of the side */
-static bool zoom_panel = true; /* the two lines when a program has the whole window */
+/* The panel: at a side, on two lines below or above the programs, or nowhere. It stays where
+ * it is until the user moves it. */
+typedef enum { AT_RIGHT, AT_LOW, AT_LEFT, AT_TOP, NOWHERE, PANEL_PLACES } Place;
+static const char *const place_name[] = {"right", "low", "left", "top", "none"};
+static int panel = AT_RIGHT;
+static bool zoom_panel = true; /* it is there also when a program has the whole window */
 static int panel_width = 26;
 static int split = 40;     /* width of the files, per cent */
 static bool split_moved, panel_moved; /* which of the widths is to be saved */
@@ -212,48 +212,68 @@ typedef struct { int x, w; } Span;
 static bool alone(void) { return !windowed && (W < WIDE || zoom); }
 static int left_width(void) { return iclamp(W * split / 100, 24, W - 41); }
 
-/* Where the panel is now. Programs side by side need the width, so then it is low unless
- * it is wanted at the side and there is room for that. */
+/* Are there programs side by side? They need the width. */
 static bool wide_pair(void) { return npanes && !zoom && tab_columns(&tab_list[cur_tab]); }
 static int side_columns(void) /* of the panel, if there is room for it at the side, or 0 */
 {
-    int w = iclamp(panel_width, 20, W / 3);
+    int w = iclamp(panel_width, 20, W / 3), beside = windowed || alone() ? 0 : left_width() + 1;
     if (wide_pair()) { /* 81 for the programs and what is around them */
-        w = imin(w, W - (windowed ? 0 : left_width() + 1) - 82);
+        w = imin(w, W - beside - 82);
         return w >= 20 ? w : 0;
     }
-    return (windowed ? W >= 90 : W - left_width() - w - 2 >= 60) ? w : 0;
+    return (!beside ? W >= 90 : W - beside - w - 1 >= 60) ? w : 0;
 }
+/* Where it is seen. If there is no room for it there, it is not seen, and does not go elsewhere. */
 static Place panel_place(void)
 {
-    if (zoom)
-        return zoom_panel && panel != NOWHERE ? AT_LOW : NOWHERE;
-    if (!wide_pair())
-        return panel;
-    int p = panel_columns == SAME ? panel : panel_columns;
-    return p == AT_SIDE && (panel_columns == SAME || !side_columns()) ? AT_LOW : p;
+    if ((zoom && !zoom_panel) || panel == NOWHERE)
+        return NOWHERE;
+    return (panel == AT_RIGHT || panel == AT_LEFT ? side_columns() > 0 : W >= 60 && H >= 16) ? (Place)panel : NOWHERE;
 }
-static int side_panel(void) { return panel_place() == AT_SIDE ? side_columns() : 0; } /* its columns, or 0 */
-static bool low_panel(void) { return panel_place() == AT_LOW && W >= 60 && H >= 16; }
-static bool panel_seen(void) { return side_panel() || low_panel(); }
+static bool panel_seen(void) { return panel_place() != NOWHERE; }
+static int right_panel(void) { return panel_place() == AT_RIGHT ? side_columns() : 0; } /* its columns, or 0 */
+static int left_panel(void) { return panel_place() == AT_LEFT ? side_columns() : 0; }
+static int side_panel(void) { return imax(right_panel(), left_panel()); }
+static bool top_panel(void) { return panel_place() == AT_TOP; }
+
+/* Bars need colors: without them there are lines. */
+static Borders edges(void) { return borders == AS_BARS && !scr_fine() ? AS_LINES : borders; }
+/* The first column beside a panel at the left side, and the first line below one at the top. */
+static int first_column(void) { return left_panel() ? left_panel() + 1 : 0; }
+/* At the top a line ends it, unless many programs have their names there. */
+static bool top_closed(void) { return edges() != AS_FRAMES && (!npanes || zoom || tab_panes(&tab_list[cur_tab], NULL) < 2); }
+static int top_rows(void) { return top_panel() ? low_rows(edges()) + top_closed() : 0; }
+static int first_row(void) { return 1 + top_rows(); }
+static int rows(void) { return H - 2 - top_rows() - (panel_place() == AT_LOW ? low_rows(edges()) : 0); }
+static int end_row(void) { return first_row() + rows(); }
 
 static Span program_span(void)
 {
-    int l = windowed || alone() ? 0 : left_width() + 1, p = side_panel();
+    int l = first_column() + (windowed || alone() ? 0 : left_width() + 1), p = right_panel();
     return (Span){l, W - l - (p ? p + 1 : 0)};
 }
-/* Bars need colors: without them there are lines. */
-static Borders edges(void) { return borders == AS_BARS && !scr_fine() ? AS_LINES : borders; }
-static int rows(void) { return H - 2 - (low_panel() ? low_rows(edges()) : 0); }
+/* The tabs. They go over a panel at the left side, but not over the title of the files. */
+static Span tabs_span(void)
+{
+    Span s = program_span();
+    return windowed || top_panel() ? (Span){0, s.x + s.w} : s;
+}
 static Pane *pane(void) { return npanes ? panes[cur] : NULL; }
+
+/* All of the room of the programs. */
+static Area field(void)
+{
+    Span s = program_span();
+    return (Area){s.x, first_row(), s.w, rows()};
+}
 
 /* The window of the files, with its border if it has one. */
 static Area window_area(void)
 {
     if (!framed)
-        return (Area){0, 1, program_span().w, rows()};
-    int high = rows() + 1, w = W < 100 ? W : iclamp(W * 86 / 100, 98, 170), h = high < 24 ? high : high * 86 / 100;
-    return (Area){(W - w) / 2, (high - h) / 2, w, h};
+        return field();
+    int top = top_panel() ? first_row() : 0, high = end_row() - top, w = W < 100 ? W : iclamp(W * 86 / 100, 98, 170), h = high < 24 ? high : high * 86 / 100;
+    return (Area){(W - w) / 2, top + (high - h) / 2, w, h};
 }
 static Area inside_window(void)
 {
@@ -273,7 +293,7 @@ static bool files_alone(void) { return window_open() && !framed; } /* nothing of
 static Area files_area(void)
 {
     if (!windowed)
-        return (Area){0, 0, alone() ? W : left_width(), rows() + 1};
+        return (Area){first_column(), top_panel() ? first_row() : 0, alone() ? W - first_column() : left_width(), rows() + !top_panel()};
     Area a = inside_window();
     if (a.w >= WIDE - 2)
         a.w = iclamp(a.w * split / 100, 24, a.w - 41);
@@ -286,13 +306,6 @@ static Area view_area(void)
     Area a = inside_window(), l = files_area();
     int x = l.x + l.w + 1;
     return (Area){x, l.y, imax(a.x + a.w - x, 0), l.h};
-}
-
-/* All of the room of the programs. */
-static Area field(void)
-{
-    Span s = program_span();
-    return (Area){s.x, 1, s.w, rows()};
 }
 
 /* The tab that a program is on, or -1. */
@@ -2887,13 +2900,13 @@ static void draw_program(Pane *p)
     if (both()) { /* its name is on the line above it */
         draw_title(p);
     }
-    if (p->view) {
-        char t[32];
-        int n = snprintf(t, sizeof t, " %d lines back ", p->view);
-        scr_text(a.x + a.w - n - 3 * (both() && edges() == AS_BARS), a.y - 1, n, scr_style(DK_WARN, a.y > 1 ? DK_BG : DK_PANEL, VA_BOLD), t);
-    }
     draw_cells(p, a);
     draw_signs(p, a);
+    if (p->view) {
+        char t[32];
+        int n = snprintf(t, sizeof t, " %d lines back ", p->view), y = !both() && panel_seen() && !right_panel() ? a.y : a.y - 1; /* not under the panel or the clock */
+        scr_text(a.x + a.w - n - 3 * (both() && edges() == AS_BARS), y, n, scr_style(DK_WARN, y ? DK_BG : DK_PANEL, VA_BOLD), t);
+    }
     if (p->view)
         scr_bar(a.x + a.w - 1, a.y, a.h, vt_history(v) + v->rows, vt_history(v) - p->view, v->rows, scr_style(DK_WARN, DK_BG, 0));
     if (dimmed && !(p == pane() && in_program))
@@ -2914,7 +2927,7 @@ static Drop drop_at(int x, int y)
     if (own < 0)
         return (Drop){0};
     if (y == 0) {
-        int t = tab_at(program_span(), x, &on_cross);
+        int t = tab_at(tabs_span(), x, &on_cross);
         if (t >= 0 && t != own)
             return (Drop){TO_TAB, t, NULL};
         return (Drop){t == NO_TAB && x >= tab_row.end ? OWN_TAB : NOWHERE_THERE, 0, NULL};
@@ -2934,7 +2947,7 @@ static void draw_programs(Span s)
     if (!windowed && (viewing || !npanes))
     {
         Area a = both() ? tab_half(&tab_list[cur_tab], 0, field()) : field();
-        draw_preview((Area){a.x, 0, a.w, a.h + 1});
+        draw_preview((Area){a.x, a.y - 1, a.w, a.h + 1}); /* the panel or the tabs are over its title */
     }
     draw_tabs(s); /* with the name of what is in the preview */
     ncrosses = ntitles = 0;
@@ -3401,7 +3414,7 @@ static const struct {
     {"Quit", "q", IN_DCOS, 'q', I_ENDED},
     {"Preview of the file", "0", IN_FILES, '0', I_VIEW},
     {"Files: open or close them", "f", IN_DCOS, 'f', I_FILES},
-    {"Panel at the side, on two lines, or not at all", "i", IN_DCOS, 'i', I_LOAD},
+    {"Panel: move or hide it", "i", IN_DCOS, 'i', I_LOAD},
     {"Panel: fold or open the system", "", OWN, OWN_FOLD + FOLD_SYSTEM, I_LOAD},
     {"Panel: fold or open dcdocker", "", OWN, OWN_FOLD + FOLD_DOCKER, I_DOCKER},
     {"Panel: fold or open dcboard", "", OWN, OWN_FOLD + FOLD_TASK, I_TASK},
@@ -3794,6 +3807,14 @@ static void draw_status(void)
                                                  {"o", "another"}, {"m", "turn"}, {"{}", "the group"}}, 9);
         return;
     }
+    if (mode == M_PANEL) {
+        int x = 1 + scr_text(1, y, 7, moved_style(), " PANEL ") + 1;
+        if (message[0])
+            scr_text(x, y, width - x - 1, scr_style(message_bad ? DK_BAD : DK_GOOD, DK_PANEL, 0), message);
+        else
+            draw_hints(x, y, width - x - 1, (Hint[]){{"arrows", panel == NOWHERE ? "bring it there" : "where it goes"}, {"the same again", panel == NOWHERE ? "shows it" : "hides it"}, {"Enter", "done"}, {"Esc", "undo"}}, 4);
+        return;
+    }
     if (mode == M_GLANCE && !message[0]) {
         draw_hints(1, y, width - 2, (Hint[]){{"Arrows", "choose"}, {"Enter", "open"}, {"Esc", "back"}, {"M", "move"}, {"g", "group"}, {"<>", "order"}, {"x", "close"}, {"r", "name"}}, 8);
         return;
@@ -3864,7 +3885,7 @@ static void draw_status(void)
 static const struct { const char *key, *text; int press; bool program; const char *icon; } after_keys[] = {
     {"Tab", "files or program", K_TAB, true, I_SWAP}, {"f", "files", 'f', false, I_FILES}, {"w", "all at a glance", 'w', true, I_LAYOUT},
     {"1-9", "choose a tab", 0, true, I_WINDOW}, {"n", "the next one", 'n', true, I_RIGHT}, {"p", "the previous one", 'p', true, I_LEFT},
-    {"z", "whole window", 'z', true, I_ZOOM}, {"i", "panel: side or low", 'i', false, I_LOAD}, {"s", "divide: one below", 's', true, I_HEIGHT}, {"v", "divide: side by side", 'v', true, I_SPLIT}, {"o", "the next on the tab", 'o', true, I_SWAP}, {"b", "to another tab", 'b', true, I_DETACH}, {"m", "turn: columns, rows", 'm', true, I_SWAP}, {"M", "move programs, tabs", 'M', true, I_MOVE}, {"B", "borders", 'B', false, I_WINDOW},
+    {"z", "whole window", 'z', true, I_ZOOM}, {"i", "move the panel", 'i', false, I_LOAD}, {"s", "divide: one below", 's', true, I_HEIGHT}, {"v", "divide: side by side", 'v', true, I_SPLIT}, {"o", "the next on the tab", 'o', true, I_SWAP}, {"b", "to another tab", 'b', true, I_DETACH}, {"m", "turn: columns, rows", 'm', true, I_SWAP}, {"M", "move programs, tabs", 'M', true, I_MOVE}, {"B", "borders", 'B', false, I_WINDOW},
     {"< >", "width", 0, true, I_WIDTH}, {"+ -", "height", 0, true, I_MOVE}, {"PgUp", "read back", K_PGUP, true, I_UP},
     {"a", "start a program", 'a', false, I_START}, {"A", "replace this one", 'A', true, I_SWAP}, {"$", "shell", '$', false, I_SHELL}, {":", "find anything", ':', false, I_SEARCH},
     {"[ ]", "commands of a shell", '[', true, I_HISTORY}, {"y", "copy its output", 'y', true, I_COPY},
@@ -4064,14 +4085,17 @@ static int place_x; /* where the folder is told on the first line */
  * them as there is room for. */
 static void draw_place(void)
 {
-    int x = W - 1, from = windowed ? tabs_end + 2 : W - side_panel(), bg = DK_PANEL;
+    bool left = !windowed && left_panel(); /* then it is above the panel there */
+    int end = left ? left_panel() : W, x = end - 1, from = windowed ? tabs_end + 2 : left ? 1 : W - right_panel(), bg = DK_PANEL;
     char path[PATH_SIZE];
     path_short(path, sizeof path, files.dir);
     const char *branch = windowed ? branch_text() : "";
     int bw = scr_width(branch), pw = imin(scr_width(path), 40);
     place_x = W;
-    if (side_panel())
-        scr_fill(imax(from, W - side_panel() - 1), 0, W, 1, scr_style(DK_TEXT, bg, 0));
+    if (left)
+        scr_fill(0, 0, end + 1, 1, scr_style(DK_TEXT, bg, 0));
+    else if (right_panel())
+        scr_fill(imax(from, W - right_panel() - 1), 0, W, 1, scr_style(DK_TEXT, bg, 0));
     if (panel_seen() && x - 5 >= from) {
         x -= 5;
         scr_text(x, 0, 5, scr_style(DK_TEXT, bg, 0), meters.clock);
@@ -4101,6 +4125,7 @@ static void draw_place(void)
 static void draw_panel(void)
 {
     int w = side_panel();
+    bool left = left_panel() > 0;
     Facts f = {load, meters.net, meters.battery, meters.disk, meters.charging};
     if (!alone() || in_program)
         draw_place();
@@ -4110,14 +4135,15 @@ static void draw_panel(void)
     panel_coins(folio_top);
     panel_headlines(rss_top);
     if (w) {
-        bool many = both() && !files_alone();
+        bool many = both() && !files_alone() && (windowed || !left); /* they are right beside it */
+        int border = left ? w : W - w - 1;
         if (edges() == AS_LINES || (edges() == AS_BARS && !many)) /* bars tell where they end */
-            scr_vline(W - w - 1, 1, rows(), scr_style(DK_LINE, DK_BG, 0));
-        panel_side(W - w, 1, w, rows(), &f, &(Programs){npanes, draw_listed}, edges(), many);
-    } else if (low_panel()) {
-        panel_low(rows() + 1, W, &f, edges());
-        if (edges() == AS_LINES && files_alone() && view_area().w) /* the line beside the files */
-            scr_meet(files_area().x + files_area().w, rows() + 1, MEET_UP);
+            scr_vline(border, 1, rows(), scr_style(DK_LINE, DK_BG, 0));
+        panel_side(left ? edges() == AS_FRAMES : W - w, 1, w, rows(), &f, &(Programs){npanes, draw_listed}, edges(), many);
+    } else if (panel_seen()) {
+        panel_low(top_panel() ? 1 : end_row(), W, &f, edges(), top_panel() && top_closed());
+        if (edges() == AS_LINES && (!windowed ? !alone() : files_alone() && view_area().w) && (!top_panel() || top_closed())) /* the line beside the files */
+            scr_meet(files_area().x + files_area().w, top_panel() ? first_row() - 1 : end_row(), top_panel() ? MEET_DOWN : MEET_UP);
     }
 }
 
@@ -4146,7 +4172,7 @@ static void draw_cards(void)
 {
     Span s = glancing() ? (Span){0, W} : program_span();
     uint64_t t = now_ms();
-    int y = 1;
+    int y = glancing() ? 1 : first_row();
     for (int i = 0; i < ncards; i++) {
         Card *c = &cards[i];
         char line[CARD_LINES][400], head[60], when[16];
@@ -4219,19 +4245,20 @@ static void draw(void)
     if (!windowed && (!alone() || !in_program))
         draw_files();
     if (!alone() || in_program) {
-        Span s = program_span();
-        draw_programs(s);
+        draw_programs(tabs_span());
     }
     draw_panel();
     if (!windowed && !alone()) {
-        scr_vline(left_width(), 0, rows() + 1, scr_style(DK_LINE, DK_BG, 0));
-        scr_bar(left_width(), 1, rows(), files.nv, files.top, rows(), scr_style(DK_DIM, DK_BG, 0));
+        Area l = files_area();
+        int x = l.x + l.w;
+        scr_vline(x, l.y, l.h, scr_style(DK_LINE, DK_BG, 0));
+        scr_bar(x, l.y + 1, l.h - 1, files.nv, files.top, l.h - 1, scr_style(DK_DIM, DK_BG, 0));
         if (in_program) { /* beside the one that has the keys */
             Area a = area(pane());
             if (dimmed)
-                scr_dim(0, 1, left_width(), rows());
-            if (a.x == left_width() + 1 && !(both() && edges() == AS_BARS))
-                scr_vline(left_width(), a.y - 1, a.h + 1, scr_style(DK_ACCENT, DK_BG, 0));
+                scr_dim(l.x, l.y + 1, l.w, l.h - 1);
+            if (a.x == x + 1 && !(both() && edges() == AS_BARS))
+                scr_vline(x, imax(a.y - 1, l.y), a.y + a.h - imax(a.y - 1, l.y), scr_style(DK_ACCENT, DK_BG, 0));
         }
     }
     if (both() && edges() == AS_LINES && (!alone() || in_program) && !files_alone())
@@ -5035,7 +5062,11 @@ static void toggle_zoom(void)
 {
     if (!npanes)
         return;
-    bool z = !zoom;
+    bool z = !zoom, was = in_program;
+    if (z && was && windowed && tab_panes(&tab_list[cur_tab], NULL) < 2 && (zoom_panel || !panel_seen())) {
+        say(panel_seen() ? "It is alone here already. %s i moves the panel or takes it away" : "It is alone here already", prefix_name);
+        return;
+    }
     focus(true);
     zoom = z;
     fit_panes();
@@ -5364,7 +5395,7 @@ static void move_border(int by)
     if (in_program && move_line(line_near(true), by < 0 ? -5 : 5))
         return;
     if (windowed && in_program && side_panel())
-        set_panel_width(side_panel() - by);
+        set_panel_width(side_panel() + (left_panel() ? by : -by));
     else
         set_split(split + by);
 }
@@ -5515,28 +5546,67 @@ static void tell_dcamp(const char *command)
     song_at = now_ms() + 300; /* another song may take a moment to open */
 }
 
-static void next_panel(void)
+/* In M_PANEL the arrows show the side of the window where the panel goes. */
+static struct { int panel; bool zoom_panel; } before_panel;
+
+static void start_panel(void)
 {
-    if (zoom) { /* there it is low or nowhere */
-        zoom_panel = !zoom_panel || panel == NOWHERE;
-        panel = panel == NOWHERE ? AT_LOW : panel;
-    } else if (wide_pair()) { /* these tabs have a place of their own for it */
-        Place p = panel_place();
-        panel_columns = p == AT_LOW ? NOWHERE : p == NOWHERE && side_columns() ? AT_SIDE : AT_LOW;
-    } else {
-        panel = (panel + 1) % 3;
+    before_panel.panel = panel;
+    before_panel.zoom_panel = zoom_panel;
+    zoom_panel |= zoom; /* it has to be seen */
+    message[0] = 0;
+    mode = M_PANEL;
+    fit_panes();
+}
+
+/* To that side, or away if it is there already. */
+static void panel_to(Place to)
+{
+    int was = panel;
+    panel = panel == (int)to && panel_seen() ? NOWHERE : (int)to;
+    if (panel != NOWHERE && !panel_seen()) {
+        panel = was;
+        complain("The window has no room for the panel there");
     }
     fit_panes();
-    bool columns = wide_pair();
-    bool ok = dk_set(own_config, columns ? "panel_columns" : "panel", place_name[columns ? panel_columns : panel]) == 0;
-    if (zoom)
-        ok &= dk_set(own_config, "zoom_panel", zoom_panel ? "yes" : "no") == 0;
-    if (!ok)
-        complain("Not saved: %s", strerror(errno));
-    else if (panel_place() != NOWHERE && !panel_seen())
-        complain("The panel is %s, but the window has no room for it", panel_place() == AT_SIDE ? "at the side" : "low");
+}
+
+static void end_panel(void)
+{
+    static const char *const told[] = {"The panel is at the right side", "The panel is below", "The panel is at the left side", "The panel is above", "No panel"};
+    mode = M_MAIN;
+    bool ok = panel == before_panel.panel || dk_set(own_config, "panel", place_name[panel]) == 0;
+    if (zoom_panel != before_panel.zoom_panel)
+        ok &= dk_set(own_config, "zoom_panel", "yes") == 0;
+    if (ok)
+        say("%s", told[panel]);
     else
-        say(!panel_seen() ? "No panel" : side_panel() ? "The panel is at the side" : "The panel is on two lines");
+        complain("Not saved: %s", strerror(errno));
+}
+
+static void undo_panel(void)
+{
+    panel = before_panel.panel;
+    zoom_panel = before_panel.zoom_panel;
+    mode = M_MAIN;
+    fit_panes();
+}
+
+static void panel_key(const Event *ev)
+{
+    message[0] = 0;
+    if (ev->key == prefix_key && ev->mods == prefix_mods) {
+        end_panel();
+        return;
+    }
+    switch (ev->key) {
+    case K_LEFT: case 'h': panel_to(AT_LEFT); break;
+    case K_RIGHT: case 'l': panel_to(AT_RIGHT); break;
+    case K_UP: case 'k': panel_to(AT_TOP); break;
+    case K_DOWN: case 'j': panel_to(AT_LOW); break;
+    case K_ENTER: case 'i': case 'q': end_panel(); break;
+    case K_ESC: undo_panel(); break;
+    }
 }
 
 static void use_borders(Borders to)
@@ -5593,7 +5663,7 @@ static void prefix_command(const Event *ev)
     case 'M': start_move(pane(), false); break;
     case K_TAB: focus(!in_program); break;
     case 'f': focus(windowed && !in_program); break;
-    case 'i': next_panel(); break;
+    case 'i': start_panel(); break;
     case '0': show_view(); break;
     case 'w': open_glance(); break;
     case 'z': toggle_zoom(); break;
@@ -7118,6 +7188,7 @@ static void take_key(const Event *ev)
     case M_PALETTE: palette_key(ev); return;
     case M_GLANCE: glance_key(ev); return;
     case M_MOVE: move_key(ev); return;
+    case M_PANEL: panel_key(ev); return;
     case M_PROMPT: prompt_key(ev); return;
     case M_CONFIRM:
         if (ev->key == 'y' || ev->key == 'Y') {
@@ -7454,7 +7525,7 @@ static void carry_tab(int x)
     static Tab was[MAX_PANES];
     for (int k = 0; k < 3 * MAX_TABS; k++) {
         int i = tab_index(carry.p);
-        place_tabs(program_span());
+        place_tabs(tabs_span());
         Span own = tab_row.tab[i];
         int by = x < own.x ? -1 : x >= own.x + own.w ? 1 : 0;
         if (!by)
@@ -7464,7 +7535,7 @@ static void carry_tab(int x)
         if (now < 0)
             return;
         cur_tab = now;
-        place_tabs(program_span());
+        place_tabs(tabs_span());
         own = tab_row.tab[now];
         if (by < 0 ? x >= own.x + own.w : x < own.x) {
             memcpy(tab_list, was, sizeof was);
@@ -7530,11 +7601,13 @@ static void mouse(const Event *ev)
     }
     if (mode == M_MOVE && ev->act == MA_DOWN)
         end_move();
+    if (mode == M_PANEL && ev->act == MA_DOWN)
+        end_panel();
     if (mode == M_GLANCE) {
         glance_mouse(ev);
         return;
     }
-    if (mode == M_MOVE)
+    if (mode == M_MOVE || mode == M_PANEL)
         return;
     if (carry.p) {
         carry_mouse(ev);
@@ -7559,7 +7632,8 @@ static void mouse(const Event *ev)
         dragging = NOT;
     if (window_open() ? view_area().w && ev->act == MA_DOWN && ev->x == view_area().x - 1 && ev->y >= view_area().y
                             && ev->y < view_area().y + view_area().h
-                      : !windowed && !alone() && ev->act == MA_DOWN && ev->x == left_width() && ev->y <= rows()) {
+                      : !windowed && !alone() && ev->act == MA_DOWN && ev->x == files_area().x + files_area().w
+                            && ev->y >= files_area().y && ev->y < end_row()) {
         dragging = SIDE;
         return;
     }
@@ -7578,11 +7652,11 @@ static void mouse(const Event *ev)
         if (ev->act == MA_MOVE) {
             Area a = inside_window();
             if (dragging == PANEL)
-                set_panel_width(W - 1 - ev->x);
+                set_panel_width(left_panel() ? ev->x : W - 1 - ev->x);
             else if (windowed)
                 set_split(((ev->x - a.x) * 100 + a.w - 1) / a.w);
             else
-                set_split((ev->x * 100 + W - 1) / W);
+                set_split(((ev->x - first_column()) * 100 + W - 1) / W);
         }
         return;
     }
@@ -7605,17 +7679,18 @@ static void mouse(const Event *ev)
             focus(true); /* a click beside it closes it */
             return;
         }
-    } else if (!windowed && (alone() ? !in_program : ev->x < left_width()) && ev->y <= rows()) {
+    } else if (!windowed && (!alone() || !in_program) && ev->x >= l.x && ev->x < l.x + l.w && ev->y >= l.y && ev->y < end_row()) {
         files_mouse(ev);
         return;
     }
-    if (side_panel() && ev->act == MA_DOWN && ev->x == W - side_panel() - 1 && ev->y > 0 && ev->y <= rows()) {
+    bool beside = ev->y > 0 && ev->y < end_row(); /* a panel at a side has these lines */
+    if (side_panel() && ev->act == MA_DOWN && ev->x == (left_panel() ? left_panel() : W - right_panel() - 1) && beside) {
         dragging = PANEL;
         return;
     }
     if (ev->act == MA_DOWN || ev->act == MA_WHEEL) {
-        if ((side_panel() && ev->x > W - side_panel() - 1 && ev->y > 0 && ev->y <= rows())
-            || (low_panel() && ev->y > rows() && ev->y < H - 1)
+        if ((right_panel() && ev->x > W - right_panel() - 1 && beside) || (ev->x < left_panel() && beside)
+            || (ev->y > 0 && ev->y < first_row()) || (ev->y >= end_row() && ev->y < H - 1)
             || (ev->y == H - 1 && panel_seen() && panel_at(ev->x, ev->y, &(int){0}) == ON_VOLUME)) {
             panel_mouse(ev);
             return;
@@ -7629,17 +7704,16 @@ static void mouse(const Event *ev)
             return;
         }
     }
-    Span s = program_span();
     Pane *p = pane();
     if (!windowed && ev->act == MA_WHEEL && ev->y > 0 && (!p || (viewing && !(both() && under(ev->x, ev->y) && !behind_view(under(ev->x, ev->y)))))) {
         preview_scroll(ev->wheel * 3);
         return;
     }
-    if (!p || (ev->y > rows() && !held))
+    if (!p || ((ev->y >= end_row() || (ev->y > 0 && ev->y < first_row())) && !held))
         return;
     if (ev->y == 0) {
         bool on_cross = false;
-        int t = ev->act == MA_DOWN ? tab_at(s, ev->x, &on_cross) : NO_TAB;
+        int t = ev->act == MA_DOWN ? tab_at(tabs_span(), ev->x, &on_cross) : NO_TAB;
         if (t == VIEW_TAB && window_open())
             focus(true);
         else if (t == VIEW_TAB)
@@ -8552,7 +8626,7 @@ static struct {
     int usual, least, most;
     char was[96];            /* what the file said the last time */
 } settings[] = {
-    {.key = "theme"}, {.key = "prefix"}, {.key = "tabs"}, {.key = "files"}, {.key = "panel"}, {.key = "panel_parts"}, {.key = "panel_columns"}, {.key = "borders"}, {.key = "panel_folded"},
+    {.key = "theme"}, {.key = "prefix"}, {.key = "tabs"}, {.key = "files"}, {.key = "panel"}, {.key = "panel_parts"}, {.key = "borders"}, {.key = "panel_folded"},
     {"panel_width", NULL, &panel_width, 26, 20, 60, ""}, {"zoom_panel", &zoom_panel, NULL, 1, 0, 1, ""}, {"split", NULL, &split, 40, 15, 80, ""},
     {"hidden", &files.hidden, NULL, 0, 0, 1, ""}, {"load", &show_load, NULL, 1, 0, 1, ""},
     {"song", &show_song, NULL, 1, 0, 1, ""}, {"visualizer", &visualizer, NULL, 1, 0, 1, ""},
@@ -8564,6 +8638,9 @@ static struct {
     {"saver", NULL, &saver_after, 0, 0, 1440, ""},
 };
 static int applied; /* how many settings got another value */
+
+/* Until 0.52 the right side was the only one. */
+static const char *new_word(const char *v) { return strcasecmp(v, "side") == 0 ? "right" : v; }
 
 /* Takes into use what has changed in the file, and nothing else: the user may have
  * changed the others meanwhile. Returns a setting that is not understood, or NULL. */
@@ -8606,22 +8683,21 @@ static const char *read_settings(bool first)
             to = good ? to : FILES_TAB;
             windowed = to != FILES_SIDE;
             framed = to == FILES_WINDOW;
-        } else if (i == 4 || i == 6) {
-            int *place = i == 4 ? &panel : &panel_columns, last = i == 4 ? NOWHERE : SAME, usual = i == 4 ? AT_SIDE : SAME;
-            old = *place;
-            to = v[0] ? AT_SIDE : usual;
-            while (v[0] && to <= last && strcasecmp(v, place_name[to]) != 0)
+        } else if (i == 4) {
+            old = panel;
+            to = 0;
+            while (v[0] && to < PANEL_PLACES && strcasecmp(new_word(v), place_name[to]) != 0)
                 to++;
-            good = to <= last;
-            *place = to = good ? to : usual;
-        } else if (i == 7) {
+            good = to < PANEL_PLACES;
+            panel = to = good ? to : AT_RIGHT;
+        } else if (i == 6) {
             old = (int)borders;
             to = 0;
             while (v[0] && to < BORDERS && strcasecmp(v, borders_name[to]) != 0)
                 to++;
             good = to < BORDERS;
             use_borders((Borders)(to = good ? to : AS_FRAMES));
-        } else if (i == 8) {
+        } else if (i == 7) {
             char before[80], after[80];
             panel_folded(before, sizeof before);
             good = panel_fold_choose(v);
@@ -8722,9 +8798,8 @@ static const struct {
     {"Files", "git", "Changes in git", S_YES, NULL, NULL, NULL, 0, {"Tells which files have changed, and the branch.", ""}},
     {"Files", "follow", "Preview when moving", S_YES, NULL, NULL, NULL, 0, {"With the files at the side: moving in them shows the preview. With no", "the program stays there."}},
     {"Files", "follow_shell", "Follow cd", S_YES, NULL, NULL, NULL, 0, {"The files go to the same folder when you use cd in a shell.", ""}},
-    {"Panel", "panel", "Place of the panel", S_ONE, "side low none", "side", NULL, 0, {"At the right side in a window of 90 columns or more, two lines below the", "programs, or not at all."}},
-    {"Panel", "panel_columns", "When side by side", S_ONE, "same side low none", "same", NULL, 0, {"The place of the panel on such tabs. same is as above, but low instead", "of the side."}},
-    {"Panel", "zoom_panel", "With a whole window", S_YES, NULL, NULL, NULL, 0, {"The panel is low when a program has the whole window.", ""}},
+    {"Panel", "panel", "Place of the panel", S_ONE, "right low left top none", "right", NULL, 0, {"At a side, in a window of 90 columns or more, two lines below or above", "the programs, or not at all."}},
+    {"Panel", "zoom_panel", "With a whole window", S_YES, NULL, NULL, NULL, 0, {"The panel stays where it is when a program has the whole window.", ""}},
     {"Panel", "panel_parts", "Parts", S_ORDER, PARTS_ALL, PARTS_ALL, NULL, 0, {"What is on the panel, and in which order. task is from dcboard, folio from", "dcfolio, war from dcwar, rss from dcrss and song from dcamp."}},
     {"Panel", "panel_folded", "Folded parts", S_SOME, FOLDS_ALL, "none", NULL, 0, {"These are only a line at the side. A click on the name of a part folds", "it too."}},
     {"Panel", "panel_width", "Width at the side", S_NUMBER, "columns", NULL, NULL, 1, {"At most a third of the window. Moving the border with the mouse", "changes this too."}},
@@ -8823,6 +8898,8 @@ static bool value_of(int row, char *v, size_t size)
             snprintf(v, size, "%s", was);
         break;
     case S_ONE: case S_KEY:
+        if (strcmp(set_rows[row].key, "panel") == 0)
+            was = new_word(was);
         good = word_in(set_rows[row].values, was, strlen(was)) >= 0;
         if (good)
             word_at(set_rows[row].values, word_in(set_rows[row].values, was, strlen(was)), v, size);

@@ -1003,7 +1003,7 @@ void panel_side(int x, int y, int w, int h, const Facts *f, const Programs *p, B
             if (look != AS_FRAMES || y > top)
                 rule(x, y, w);
             if (look == AS_LINES && y == top)
-                scr_text(x - 1, y, 1, scr_style(DK_LINE, DK_BG, 0), plain ? "+" : joined ? "\u252c" : "\u256d");
+                scr_text(x ? x - 1 : w, y, 1, scr_style(DK_LINE, DK_BG, 0), plain ? "+" : joined ? "\u252c" : x ? "\u256d" : "\u256e");
             head(part, x, y++, w, true, true, f, p->programs);
         }
         if (room.closed) {
@@ -1144,7 +1144,7 @@ static void low_song(int x, int y, int w)
     song_bar(left, y, mid);
 }
 
-void panel_low(int y, int w, const Facts *f, Borders how)
+void panel_low(int y, int w, const Facts *f, Borders how, bool closed)
 {
     bool song = song_get()->on && panel_has(PART_SONG);
     int n = 0;
@@ -1156,7 +1156,9 @@ void panel_low(int y, int w, const Facts *f, Borders how)
     int from = look == AS_FRAMES ? 0 : -1, to = look == AS_FRAMES ? w - 1 : w;
     int room = song ? to - iclamp(w * 38 / 100 + (look == AS_FRAMES), 30, 64) : to;
     Style line = scr_style(DK_LINE, DK_BG, 0);
-    scr_fill(0, y, w, low_rows(look), scr_style(DK_TEXT, DK_BG, 0));
+    scr_fill(0, y, w, low_rows(look) + closed, scr_style(DK_TEXT, DK_BG, 0));
+    if (closed)
+        scr_hline(0, y + 2, w, line);
     if (look == AS_FRAMES)
         scr_frame(0, y, w, 3, line);
     else if (look == AS_LINES)

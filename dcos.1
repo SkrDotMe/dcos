@@ -1,4 +1,4 @@
-.TH DCOS 1 "December 2026" "dcos 0.52.0"
+.TH DCOS 1 "December 2026" "dcos 0.53.0"
 .SH NAME
 dcos \- the dc programs and your files in one terminal
 .SH SYNOPSIS
@@ -11,7 +11,7 @@ Runs up to nine programs as tabs, the first of which is a shell.
 shows the files, and Enter opens a file in the program that is
 made for it.
 .PP
-The panel at the right side tells how the processor, the memory, the disk, the network
+The panel, at first at the right side, tells how the processor, the memory, the disk, the network
 and the battery are, how many containers of Docker run and which of them are in trouble, the task that
 .BR dcboard (1)
 measures the time of, what
@@ -20,8 +20,9 @@ plays and what each program does. A click on the song pauses it, goes to another
 in it, and the wheel changes the volume of the output in use, such as the speakers or
 the headphones.
 .B Ctrl+Space i
-moves the panel to two lines below the programs, and takes it away.
-Tabs with programs side by side have a place of their own for it, which is low at first.
+and an arrow move the panel to that side of the window: right, left, below the programs or above them.
+The same arrow again hides it, and brings it back. Enter accepts, and Esc undoes.
+The panel stays where it is until it is moved.
 .PP
 With
 .B files = window
@@ -154,7 +155,7 @@ renames, also many marked files in the editor, and
 go back and forward. In a program every key goes to the program, except
 .BR Ctrl+Space ,
 which is followed by a command:
-.BR f " or " Tab " to the files, " i " for the place of the panel, " w " for all programs at a glance, " z " for the whole window, " a " for another program (its letter starts it on a new tab, the capital letter on this one; Tab lists your own programs), " A " to replace the program with another one, " s " for a shell below the program on the same tab, " v " for one at its right side, " o " and the arrows to the other programs of the tab, " b " to move the program to a tab of its own or to the tab before, " m " to turn the tab from side by side to one above the other and back, " M " to move programs and tabs, " g " to put the tab into a group, " G " to fold the group, " B " for frames, lines or bars around the programs, " x " to close, " [ " and " ] " for the commands of a shell, " y " to copy what one wrote, " / " to find in what the program has written, " c " to choose text in it, " P " to paste what was copied, " r " to name the tab, " , " for the settings (e there opens the file), " d " to detach, " q " to quit."
+.BR f " or " Tab " to the files, " i " and the arrows to move or hide the panel, " w " for all programs at a glance, " z " for the whole window, " a " for another program (its letter starts it on a new tab, the capital letter on this one; Tab lists your own programs), " A " to replace the program with another one, " s " for a shell below the program on the same tab, " v " for one at its right side, " o " and the arrows to the other programs of the tab, " b " to move the program to a tab of its own or to the tab before, " m " to turn the tab from side by side to one above the other and back, " M " to move programs and tabs, " g " to put the tab into a group, " G " to fold the group, " B " for frames, lines or bars around the programs, " x " to close, " [ " and " ] " for the commands of a shell, " y " to copy what one wrote, " / " to find in what the program has written, " c " to choose text in it, " P " to paste what was copied, " r " to name the tab, " , " for the settings (e there opens the file), " d " to detach, " q " to quit."
 .PP
 After
 .B M
@@ -252,7 +253,7 @@ The exit code is 0 when it was done, 1 when it could not be, and 2 when the orde
 .SH FILES
 .TP
 .I ~/.config/dcos/config
-.BR theme ", " prefix ", " files " (tab, window or side), " panel " (side, low or none), " split " (15\-80, per cent), " hidden ", " load ", " song ", " visualizer ", " docker_news " and " git " (yes or no), " docker_top " (0\-9), " quiet " (seconds), " history " (lines), " notices " (seconds) and " saver " (minutes),"
+.BR theme ", " prefix ", " files " (tab, window or side), " panel " (right, low, left, top or none), " split " (15\-80, per cent), " hidden ", " load ", " song ", " visualizer ", " docker_news " and " git " (yes or no), " docker_top " (0\-9), " quiet " (seconds), " history " (lines), " notices " (seconds) and " saver " (minutes),"
 and others, as
 .IR "key = value" .
 .B dcos \-\-config

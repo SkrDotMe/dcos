@@ -10,7 +10,7 @@ plain C with nothing but libc.
   preview, and `Esc` closes them. The programs have the room the rest of the time.
 - **A panel that tells how it is going:** processor, memory, disk, network and battery, the
   containers of Docker, the task of dcboard, the coins that you own in dcfolio, the war in Ukraine from dcwar, the news in dcrss, the song in dcamp with its buttons, and what each program does. It is
-  at the side or on two lines below, and you choose what is on it.
+  at either side, or on two lines below or above the programs, and you choose what is on it.
 - **Enter opens a file in the right program:** JSON in dcjson, Markdown in dcnotes,
   music in dcamp, captures in dcprobe, and any other text in dcedit.
 - **Up to nine tabs of programs.** They go on running while you look at
@@ -69,9 +69,13 @@ Only what has changed since the last commit, to be looked through and staged.
 
 ![Three changed files and the changes of the second one](screenshots/changed.png)
 
-dcedit in the whole window, with the panel on two lines below it. The theme is nord.
+dcedit, with the panel on two lines below it. The theme is nord.
 
 ![dcedit, and below it the load and the song](screenshots/low.png)
+
+[Moving the panel](#the-panel) with `Ctrl+Space` `i` and the arrows. Here it has gone to the left side.
+
+![The panel at the left of dcedit, and the keys for moving it on the last line](screenshots/panel.png)
 
 The files always at the left side, with `files = side`.
 
@@ -112,7 +116,7 @@ An editor and a shell.
 
 The same side by side.
 
-![dcedit at the left of a shell, with a line between them](screenshots/beside.png)
+![dcedit at the left of a shell, and the panel beside them](screenshots/beside.png)
 
 Four programs on one tab, which is the most.
 
@@ -324,9 +328,9 @@ it, a panel shows what can follow, and a click on it does the same. The keys are
 | Key | Action |
 |---|---|
 | `f`, `Tab`, `0` | the files |
-| `i` | the panel: at the side, on two lines, or not at all |
+| `i` | the panel: the arrows move it to a side of the window or hide it, and `Enter` accepts |
 | `w` | all programs at a glance |
-| `z` | the program in the whole window with the panel below it, and back |
+| `z` | the program in the whole window, with the panel where it is, and back |
 | `:` | find an action, a program or a file |
 | `a`, `$` | [the list of programs](#starting-a-program), a shell |
 | `A` | [another program in the place of this one](#starting-a-program) |
@@ -434,12 +438,14 @@ Tab 2 is `Ctrl+Space` `a` `w` and `Ctrl+Space` `a` `T`. `Ctrl+Space` `2` goes th
 
 ### The panel
 
-`Ctrl+Space` `i` moves it from the side to below the programs, takes it away and
-brings it back. A program in the whole window (`z`) has it there too, unless
-`zoom_panel = no`. Programs side by side need the width, so the panel is below them
-on the tabs that have them. `Ctrl+Space` `i` on such a tab takes it away, moves it to the side and brings
-it back low, and the choice is remembered for these tabs only. At the side it needs a window of 102 columns
-there.
+`Ctrl+Space` `i` moves it. An arrow shows where it goes: to the right or the left side, below
+the programs, or above them. The arrow of the side where it is already hides it, and the same
+arrow once more brings it back. `Enter` accepts, and `Esc` puts the panel back where it was.
+
+dcos remembers the place, and the panel stays there on every tab, until you move it. It is there
+also when a program has the whole window (`z`), unless `zoom_panel = no`. If the window has no room
+for it, it is not seen until there is room again: at a side it needs a window of 90 columns, or
+102 when programs are side by side. The files at the side need their own columns besides that.
 
 | Part | What it tells |
 |---|---|
@@ -536,15 +542,15 @@ many tabs, the date is the first to give room.
 dc programs and is after `programs` is at the bottom of the panel, and so are the programs when
 they are the last ones. The usual order until 0.36, with the programs last, is taken as the one
 of today, as it is in the settings that were made then. When the window is low, the parts
-get closer to each other and have no lines between them. At the side the panel needs a
-window of 90 columns, and below the programs 60 columns and 16 lines. Without it the load
+get closer to each other and have no lines between them. At a side the panel needs a
+window of 90 columns, and below or above the programs 60 columns and 16 lines. Without it the load
 and the song are on the last line, as told below.
 
 ### The files at the side
 
 With `files = side`, or `:` "Files as a tab, in a window, or always at the left side", the files are
 always at the left of the programs, and dcos starts with them. `Ctrl+Space` `Tab` goes from
-one to the other, and `q` in the files quits. The panel is at the right if the programs still
+one to the other, and `q` in the files quits. The panel is at a side only if the programs still
 have 60 columns.
 
 The preview is then tab `0 view`, which cannot be closed. Moving in the files brings it in
@@ -758,7 +764,7 @@ cannot be detached and ends with its terminal. A dcos inside dcos cannot be eith
 
 ```
 $ dcos --status
-dcos 0.52.0, detached
+dcos 0.53.0, detached
 
 TAB  PROGRAM     CPU   MEMORY
 1    shell      0.0%    5.1 M
@@ -777,7 +783,7 @@ of its numbers, and `tab` is what [`--do`](#orders-from-scripts) understands:
 
 ```json
 {
-  "version": "0.52.0",
+  "version": "0.53.0",
   "session": "default",
   "detached": true,
   "seconds": 3.0,
@@ -910,8 +916,7 @@ In short, `~/.config/dcos/config`, every line optional:
 theme = shared        # that of all dc programs; or a name, such as nord, only for dcos
 prefix = ctrl-space   # or ctrl-a and so on, or f1 to f12
 files = tab           # or window: over the program; or side: always at the left
-panel = side          # or low: two lines below the programs, or none
-panel_columns = same  # with programs side by side: side, low, none; same is as panel, but low for side
+panel = right         # or left; low or top: two lines below or above the programs; or none
 zoom_panel = yes      # no gives a program the whole window without the panel
 panel_parts = cpu memory disk network battery programs docker task folio war rss song   # in this order
 panel_folded = none   # or parts that are folded to a line: system docker task folio war rss song programs
