@@ -31,9 +31,7 @@ static const struct { const char *name, *files, *about; } family[] = {
     {"dcrss", "", "News feeds"},
     {"dcfolio", "", "Cryptocurrency prices"},
     {"dcwar", "", "The war in Ukraine in numbers"},
-    {"dcgame", "", "Idle role-playing game"},
     {"dcsaver", "", "Screensaver"},
-    {"dc96", "", "Windows 95 style desktop"},
 };
 
 static App *add_app(const char *name)

@@ -3676,9 +3676,9 @@ def test_welcome_goes_by_itself(t):
     t.start(h=36)
     last = lambda *a: t.screen(*a).rstrip("\n").split("\n")[-1]
     begin = lambda: last("-e").split("Ctrl+Space")[0]
-    t.wait(lambda: re.match(r" Ctrl\+Space +3 of 15 dc programs ready", last()), "no welcome")
+    t.wait(lambda: re.match(r" Ctrl\+Space +3 of 13 dc programs ready", last()), "no welcome")
     assert "dcos 0." not in last(), last()
-    at, colors = last().index("3 of 15"), begin()
+    at, colors = last().index("3 of 13"), begin()
     assert abs(at + 13 - 60) <= 1, last()        # in the middle of 120
     t.type("true\n")                     # a key does not take it away
     time.sleep(2)
@@ -5084,7 +5084,7 @@ def test_screensaver_and_detach(t):
 
 def test_check_at_start(t):
     t.start(boot=False)
-    t.see("3 of 15 programs ready")
+    t.see("3 of 13 programs ready")
     assert re.search(r"dctop +1\.2\.3 +OK", t.screen()), t.screen()
     t.keys("Escape")
     t.gone("Press any key")
@@ -5092,7 +5092,7 @@ def test_check_at_start(t):
     t.see("code 0 done")
     t.tmux("kill-server")
     t.start(boot=False)  # nothing has changed: no check
-    t.see("3 of 15 dc programs ready")
+    t.see("3 of 13 dc programs ready")
     t.tmux("kill-server")
     os.unlink(t.bin + "/dctop")
     t.program("dcmon")

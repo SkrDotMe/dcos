@@ -348,7 +348,7 @@ it, a panel shows what can follow, and a click on it does the same. The keys are
 | `S` | [another session](#many-sessions) |
 | `U` | take a new version of dcos into use, and [the programs go on](#leaving-and-coming-back) |
 | `,` | the settings |
-| `Ctrl+Space` | send `Ctrl+Space` to the program (dc96 opens its Start menu with it) |
+| `Ctrl+Space` | send `Ctrl+Space` to the program |
 
 The mouse works too: click a file, double-click to open it, click a tab, drag the
 borders. The `×` on the tab closes the program, and so does the middle button on any tab;
@@ -399,7 +399,7 @@ name is kept in a layout, and `dcos --do` finds the tab by it.
 ### Starting a program
 
 `Ctrl+Space` `a`, or `a` in the files, opens the list of programs. The letter after `dc`
-starts one at once: `a` is dcamp, `t` is dctop and `9` is dc96. It is underlined in each name.
+starts one at once: `a` is dcamp, `t` is dctop and `e` is dcedit. It is underlined in each name.
 A program that runs already is shown instead. `/` searches by the name and by what the
 program does, and the arrows and `Enter` choose one, which is the way to your own programs
 whose names do not begin with `dc`. The same letters work in *Open with* (`o` in the files).
@@ -751,7 +751,7 @@ cannot be detached and ends with its terminal. A dcos inside dcos cannot be eith
 
 ```
 $ dcos --status
-dcos 0.49.0, detached
+dcos 0.50.0, detached
 
 TAB  PROGRAM     CPU   MEMORY
 1    shell      0.0%    5.1 M
@@ -770,7 +770,7 @@ of its numbers, and `tab` is what [`--do`](#orders-from-scripts) understands:
 
 ```json
 {
-  "version": "0.49.0",
+  "version": "0.50.0",
   "session": "default",
   "detached": true,
   "seconds": 3.0,
@@ -1203,11 +1203,11 @@ session. A `dcos --temp` has no session, so it does not get any.
 | `src/jobs.c` | copying, moving, trash and undo, in a process of their own |
 | `src/own.c` | the user's own actions |
 | `src/pane.c` | a program on a pseudo-terminal |
-| `src/vt.c` | the terminal emulator, from dc96 |
+| `src/vt.c` | the terminal emulator |
 | `src/text.c` | finding and copying in what a program has written |
 | `src/status.c` | what the session and its programs use |
 | `src/session.c` | the background process, its connection to a terminal, and orders to it |
-| `src/term.c` | keys, mouse and output of the real terminal, from dc96 |
+| `src/term.c` | keys, mouse and output of the real terminal |
 | `src/screen.c` | drawing, colors, sending only what changed |
 | `src/dckit.h` | themes and settings common to the dc programs (a copy) |
 

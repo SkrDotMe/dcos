@@ -48,7 +48,7 @@
 #include "term.h"
 #include "text.h"
 
-#define VERSION "0.49.0"
+#define VERSION "0.50.0"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
