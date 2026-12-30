@@ -48,7 +48,7 @@
 #include "term.h"
 #include "text.h"
 
-#define VERSION "0.53.0"
+#define VERSION "0.54.0"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -4042,8 +4042,31 @@ static void draw_glance(void)
 
 /* ---- the panel --------------------------------------------------------- */
 
-/* The number, name and what it does, for a list of all. */
-static void draw_listed(int i, int x, int y, int w)
+/* Has the tab a name that its programs do not tell? */
+static bool named_apart(const Tab *t) { return t->label[0] && tab_panes(t, NULL) > 1; }
+static int names_apart(void)
+{
+    int n = 0;
+    for (int i = 0; i < ntabs; i++)
+        n += named_apart(&tab_list[i]);
+    return n;
+}
+
+/* The number and the name of a tab, above its programs. */
+static void draw_listed_tab(int i, int x, int y, int w)
+{
+    const Tab *t = &tab_list[i];
+    bool chosen = i == cur_tab;
+    char number[16];
+    snprintf(number, sizeof number, "%d", i + 1);
+    if (t->group)
+        scr_text(x, y, 1, scr_style(group_hue(t->group), DK_BG, VA_BOLD), ascii_only ? "|" : "\u258c");
+    int at = x + 2 + scr_text(x + 1, y, 2, scr_style(chosen ? DK_ACCENT : DK_DIM, DK_BG, VA_BOLD), number);
+    scr_text(at, y, x + w - 1 - at, scr_style(chosen ? DK_BRIGHT : DK_TEXT, DK_BG, chosen ? VA_BOLD : 0), t->label);
+}
+
+/* The number, name and what it does, for a list of all. numbered: the first one of a tab has its number. */
+static void draw_listed(int i, bool numbered, int x, int y, int w)
 {
     const Pane *p = panes[i];
     bool chosen = p == pane(), keys = p->job && p->takes_keys && !p->told;
@@ -4053,7 +4076,7 @@ static void draw_listed(int i, int x, int y, int w)
     int bg = chosen ? DK_PANEL : DK_BG;
     scr_fill(x, y, w, 1, st);
     int of = tab_index(p);
-    if (!i || tab_index(panes[i - 1]) != of) /* the others of a tab are below the first one */
+    if (numbered && (!i || tab_index(panes[i - 1]) != of)) /* the others of a tab are below the first one */
         snprintf(number, sizeof number, "%d", of + 1);
     if (tab_list[of].group) /* the color of its group */
         scr_text(x, y, 1, scr_style(group_hue(tab_list[of].group), bg, VA_BOLD), ascii_only ? "|" : "\u258c");
@@ -4077,6 +4100,24 @@ static void draw_listed(int i, int x, int y, int w)
     }
     if (end - at >= 3)
         scr_text(at, y, end - at, scr_style(DK_DIM, bg, 0), what);
+}
+
+/* A line of the list. A tab is told as MAX_PANES and more. */
+static int draw_line(int line, bool names, int x, int y, int w)
+{
+    for (int i = 0; i < npanes; i++) {
+        int of = tab_index(panes[i]);
+        bool apart = names && named_apart(&tab_list[of]);
+        if (apart && (!i || tab_index(panes[i - 1]) != of) && !line--) {
+            draw_listed_tab(of, x, y, w);
+            return MAX_PANES + of;
+        }
+        if (!line--) {
+            draw_listed(i, !apart, x, y, w);
+            return i;
+        }
+    }
+    return 0;
 }
 
 static int place_x; /* where the folder is told on the first line */
@@ -4139,7 +4180,7 @@ static void draw_panel(void)
         int border = left ? w : W - w - 1;
         if (edges() == AS_LINES || (edges() == AS_BARS && !many)) /* bars tell where they end */
             scr_vline(border, 1, rows(), scr_style(DK_LINE, DK_BG, 0));
-        panel_side(left ? edges() == AS_FRAMES : W - w, 1, w, rows(), &f, &(Programs){npanes, draw_listed}, edges(), many);
+        panel_side(left ? edges() == AS_FRAMES : W - w, 1, w, rows(), &f, &(Programs){npanes, names_apart(), draw_line}, edges(), many);
     } else if (panel_seen()) {
         panel_low(top_panel() ? 1 : end_row(), W, &f, edges(), top_panel() && top_closed());
         if (edges() == AS_LINES && (!windowed ? !alone() : files_alone() && view_area().w) && (!top_panel() || top_closed())) /* the line beside the files */
@@ -7386,6 +7427,15 @@ static void panel_mouse(const Event *ev)
             else
                 tell_dcamp(t);
         }
+        return;
+    }
+    if (on == ON_PROGRAM && ref >= MAX_PANES) { /* the name of a tab */
+        if (ref - MAX_PANES >= ntabs || ev->btn > 2)
+            return;
+        message[0] = 0;
+        show_tab(ref - MAX_PANES);
+        if (ev->btn == 2)
+            ask_close_tab(ref - MAX_PANES);
         return;
     }
     if (on == ON_PROGRAM && ev->btn == 2) {

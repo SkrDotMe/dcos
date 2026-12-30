@@ -401,7 +401,8 @@ programs that are started after that.
 ### Names of tabs
 
 `Ctrl+Space` `r` gives a tab a name of its own, such as `server`, and an empty name takes it away. On the
-first line a tab with many programs then has only that name: `2 server`. The
+first line a tab with many programs then has only that name: `2 server`. The panel at a side has the
+name on a line above the programs of the tab, if there is room, and a click on it goes to the tab. The
 name is kept in a layout, and `dcos --do` finds the tab by it.
 
 ### Starting a program
@@ -454,7 +455,7 @@ for it, it is not seen until there is room again: at a side it needs a window of
 | `DISK` | how full the disk of the folder is |
 | `NET` | bytes in a second from the network and to it |
 | `BAT` | the battery, if there is one; `+` when it is charged |
-| `PROGRAMS` | every program with its file, folder or command, how it is going, and its use of the processor |
+| `PROGRAMS` | every program with its file, folder or command, how it is going, and its use of the processor; above those of a divided tab its [name](#names-of-tabs), if you have given one |
 | `DCDOCKER` | how many of the containers run, and those in trouble by name |
 | `DCBOARD` | the task that the clock of dcboard runs for, and how long it has run |
 | `DCFOLIO` | the coins that you own, with the price and the change in 24 hours, and at the top the change of them all |
@@ -764,7 +765,7 @@ cannot be detached and ends with its terminal. A dcos inside dcos cannot be eith
 
 ```
 $ dcos --status
-dcos 0.53.0, detached
+dcos 0.54.0, detached
 
 TAB  PROGRAM     CPU   MEMORY
 1    shell      0.0%    5.1 M
@@ -783,7 +784,7 @@ of its numbers, and `tab` is what [`--do`](#orders-from-scripts) understands:
 
 ```json
 {
-  "version": "0.53.0",
+  "version": "0.54.0",
   "session": "default",
   "detached": true,
   "seconds": 3.0,

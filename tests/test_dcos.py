@@ -4353,6 +4353,48 @@ def test_names_of_programs_on_the_tabs(t):
     assert "work +" not in first_row(t)
 
 
+def test_panel_has_the_names_of_tabs(t):
+    t.window()
+    t.start(w=130, h=40)
+    t.see("$")
+    listed = lambda: [" ".join(re.sub(r" +[\d.]+%$", "", r[104:].rstrip(" \u2502")).split()) for r in t.screen().split("\n")[1:] if re.match(r"\u2502[ \u258c]", r[103:])
+                      and re.search("shell|server|logs", r[103:])]
+    def name(text):
+        t.keys("C-Space", "r")
+        t.see("Name of the tab:")
+        t.keys("C-u")
+        t.type(text + "\n")
+        t.gone("Name of the tab:")
+    name("logs")                         # alone the program has it
+    t.wait(lambda: listed() == ["1 logs work"], "not the name of the one")
+    t.keys("C-Space", "$")
+    t.see("2 shell \u00d7")
+    t.keys("C-Space", "s")
+    t.see("2 shell\u00b7shell")
+    t.wait(lambda: listed() == ["1 logs work", "2 shell work", "shell work"], "not three")
+    name("server")
+    t.wait(lambda: listed() == ["1 logs work", "2 server", "shell work", "shell work"], "no line for the name")
+    t.keys("C-Space", "1")
+    t.see("1 logs \u00d7")
+    x = 107
+    y = next(i for i, r in enumerate(t.screen().split("\n")) if i and "2 server" in r[103:])
+    click(t, x, y)                       # goes to the tab
+    t.see("2 server \u00d7")
+    click(t, x, y + 1)                   # and the lines below it are still of the programs
+    t.wait(lambda: names_seen(t)[0][1] >= 0 and "shell work \u00d7" in t.screen().split("\n")[1], "not the first one")
+    click(t, x, y, 1)
+    t.see("Close server and all 2 programs there?")
+    t.type("n")
+    t.gone("Close server")
+    # In a low window the name gives way before anything else does.
+    t.tmux("resize-window", "-t", "t", "-x", "130", "-y", "12")
+    t.wait(lambda: listed() == ["1 logs work", "2 shell work", "shell work"], "the name takes the room of others")
+    t.tmux("resize-window", "-t", "t", "-x", "130", "-y", "40")
+    t.wait(lambda: len(listed()) == 4, "not back")
+    name("")
+    t.wait(lambda: listed() == ["1 logs work", "2 shell work", "shell work"], "the name is still there")
+
+
 def test_date_and_time(t):
     t.window()
     t.start()

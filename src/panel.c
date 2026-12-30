@@ -960,25 +960,29 @@ void panel_side(int x, int y, int w, int h, const Facts *f, const Programs *p, B
     /* The other parts do not get smaller for the visualizer, nor for the busiest containers. */
     int busy = panel_has(PART_DOCKER) && !folded[FOLD_DOCKER] ? docker_busiest((const Container *[BUSIEST]){0}, busiest) : 0;
     int levels = visualizer && song_get()->on && panel_has(PART_SONG) && !folded[FOLD_SONG] ? cw : 0;
+    level_room = busy_rows = 0;
+    int lines = p->programs + p->names;
+    if (rows_all(f, ROOMY, lines) > h) /* the other parts do not get smaller for the names either */
+        lines = p->programs;
     level_room = levels;
     busy_rows = busy;
-    if (rows_all(f, SPACED, p->programs) > h) {
+    if (rows_all(f, SPACED, lines) > h) {
         level_room = busy_rows = 0;
         level = ROOMY;
-        while (level < TIGHT && rows_all(f, level, p->programs) > h)
+        while (level < TIGHT && rows_all(f, level, lines) > h)
             level++;
-        if (level == ROOMY && rows_all(f, level, p->programs) < h)
+        if (level == ROOMY && rows_all(f, level, lines) < h)
             level_room = levels;
         if (level == ROOMY)
-            busy_rows = iclamp(h - rows_all(f, level, p->programs), 0, busy);
+            busy_rows = iclamp(h - rows_all(f, level, lines), 0, busy);
     }
     if (level == TIGHT)
         y += look == AS_FRAMES;
-    int all = rows_all(f, level, p->programs), room_h = end - y, used = 0;
+    int all = rows_all(f, level, lines), room_h = end - y, used = 0;
     bool after = false; /* the programs have been */
     for (int i = 0; i < nparts; i++) {
         Part part = parts[i];
-        if (!room_of(part, f, level, p->programs, last, full, &room)) {
+        if (!room_of(part, f, level, lines, last, full, &room)) {
             after |= part == PART_PROGRAMS;
             continue;
         }
@@ -1028,8 +1032,8 @@ void panel_side(int x, int y, int w, int h, const Facts *f, const Programs *p, B
             if (first)
                 head(part, x, y, w, false, true, f, p->programs);
             for (int k = 0; k < r - first; k++) {
-                p->program(k, x, y + first + k, w);
-                spot(ON_PROGRAM, k, x, y + first + k, w, 1);
+                int ref = p->line(k, lines > p->programs, x, y + first + k, w);
+                spot(ON_PROGRAM, ref, x, y + first + k, w, 1);
             }
         } else {
             side_meter(part, x + 1, y, cw, f);

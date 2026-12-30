@@ -30,9 +30,9 @@ typedef struct {
 void panel_remember(const Facts *f);
 
 typedef struct {
-    int programs;
-    /* Draws one of them on a line. */
-    void (*program)(int i, int x, int y, int w);
+    int programs, names; /* names: of tabs, each on a line above its programs, if there is room for all */
+    /* Draws the line i of them, and returns what a click on it has as its ref. */
+    int (*line)(int i, bool names, int x, int y, int w);
 } Programs;
 
 /* The names of the parts are on the lines or the bars between them. A frame begins on the column
@@ -50,7 +50,7 @@ int panel_volume(int right, int y);
 
 /* What the mouse is on. */
 typedef enum { ON_NOTHING, ON_LOAD, ON_DOCKER, ON_TASK, ON_FOLIO, ON_WAR, ON_RSS, ON_SONG, ON_TOGGLE, ON_PREVIOUS, ON_NEXT, ON_TIME, ON_VOLUME, ON_PROGRAM, ON_FOLD } Spot;
-/* ref: a Fold, the number of a program, the second of the song, or see panel_container. */
+/* ref: a Fold, what the line of a program returned, the second of the song, or see panel_container. */
 Spot panel_at(int x, int y, int *ref);
 /* Milliseconds until a long name of a song moves, or -1. */
 int panel_wait(uint64_t now);
