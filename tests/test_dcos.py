@@ -158,7 +158,7 @@ class T:
             try:
                 with open(f"/proc/{p}/environ", "rb") as f:
                     mine = f"HOME={self.home}\0".encode() in f.read()
-                if mine and os.readlink(f"/proc/{p}/exe") == DCOS and os.getsid(int(p)) == int(p):
+                if mine and os.readlink(f"/proc/{p}/exe").split(" ")[0] in (DCOS, self.home + "/own-dcos") and os.getsid(int(p)) == int(p):
                     found.append(int(p))
             except OSError:
                 pass
@@ -338,8 +338,12 @@ def test_another_version_is_installed(t):
     install("9.8.7")
     t.wait(lambda: "(9.8.7 is installed)" in last(), "not told", 10)
     t.see("New version")
-    t.see("dcos 9.8.7 is installed, but")
+    t.see("dcos 9.8.7 is installed, and")
+    t.see("takes it into use, and the programs go on")
     assert re.search(r"Ctrl\+Space +dcos 0[\d.]+ \(9\.8\.7 is installed\)", last()), last()
+    x, y = at(t, "(9.8.7 is")
+    t.type(f"\033[<0;{x + 3};{y + 1}M\033[<0;{x + 3};{y + 1}m")
+    t.see("Not updated: dcos 9.8.7 cannot go on")
     t.keys("C-Space", "d")
     t.see("code 0 done")
     t.tmux("kill-server")
@@ -348,6 +352,203 @@ def test_another_version_is_installed(t):
     t.see("(9.8.7 is installed)")
     install(None)
     t.wait(lambda: "installed)" not in last(), "still told", 10)
+
+
+def own_dcos(t):
+    """A copy that can be changed while it runs."""
+    shutil.copy(DCOS, t.home + "/own-dcos")
+    return t.home + "/own-dcos"
+
+
+def another(t, script=None):
+    own = t.home + "/own-dcos"
+    if script is None:
+        shutil.copy(DCOS, own + ".new")
+    else:
+        t.file("own-dcos.new", script, t.home)
+        os.chmod(own + ".new", 0o755)
+    os.replace(own + ".new", own)
+
+
+def own_do(t, *a):
+    r = subprocess.run([DCOS, "--do", *a], env=t.env, cwd=t.dir, text=True, capture_output=True, timeout=20)
+    return r.returncode, r.stdout + r.stderr
+
+
+def without_cards(t):
+    """What the programs show: the cards come and go, and so does the last line."""
+    return [r[:60].rstrip() for r in t.screen().rstrip("\n").split("\n")[1:-1]]
+
+
+def test_update_while_programs_run(t):
+    t.window("panel = none\nnotices = 1\nshine = no\n")
+    t.start(program=own_dcos(t), w=140, h=30)
+    t.see("$")
+    t.type("seq 1 200; printf '\\033[1;31mred \\303\\244\\344\\270\\255 end\\033[0m\\n'\n")
+    t.see("red \u00e4\u4e2d end")
+    t.type("sleep 3; echo late $((40 + 2))\n")
+    t.keys("C-Space", "v")
+    t.see("shell\u00b7shell")
+    t.type("echo at''side\n")
+    t.see("atside")
+    red = lambda: [l[:80] for l in t.screen("-e").split("\n") if "red " in l and "printf" not in l]
+    colored = red()
+    assert len(colored) == 1
+    t.keys("C-Space", "r")
+    t.see("Name of the tab:")
+    t.type("work\n")
+    t.keys("C-Space", "a")
+    t.see("/ searches")
+    t.type("/dctop")
+    t.keys("Enter")
+    t.see("dctop <>")
+    t.type("k")
+    t.see("key k")
+    t.keys("C-Space", "g")
+    t.see("roup")
+    t.type("group\n")
+    t.wait(lambda: "group" in first_row(t), "no group")
+    t.gone("Message")
+    first, was, row = t.sessions(), without_cards(t), first_row(t)
+    code, said = own_do(t, "update")
+    assert code == 1 and "nothing newer" in said, said
+    another(t)
+    t.keys("C-Space", "U")
+    t.see("and the programs went on")
+    assert t.sessions() == first
+    t.wait(lambda: without_cards(t) == was and first_row(t) == row, f"not {was}\n{row}")
+    t.type("j")
+    t.see("key j")
+    t.keys("C-Space", "1")
+    t.see("late 42")                     # the command went on
+    assert red() == colored, red()
+    t.see("atside")
+    t.type("echo typ''ed\n")
+    t.see("typed")
+    t.keys("C-Space", "Left")
+    t.keys("C-Space", *["PgUp"] * 6)
+    t.see("37")                          # and what had scrolled away is there
+    t.keys("Escape")
+    time.sleep(0.3)                      # or it would be Alt+e
+    t.type("exit\n")
+    t.wait(lambda: own_do(t, "list")[1].count("\n") == 2, "the shell does not end")
+    another(t)                           # again, and by an order, when nobody looks
+    t.keys("C-Space", "d")
+    t.see("code 0 done")
+    code, said = own_do(t, "update")
+    assert code == 0 and not said, said
+    assert t.sessions() == first
+    t.tmux("kill-server")
+    t.start(boot=False)
+    t.see("the programs went on")
+    t.keys("Escape")
+    time.sleep(0.3)
+    t.see("typed")
+    t.keys("C-Space", "2")
+    t.see("key j")
+    code, said = own_do(t, "list")
+    assert code == 0 and said.count("\n") == 2 and "dctop" in said, said
+    t.keys("C-Space", "q")
+    t.see("lose")
+    t.type("y")
+    t.see("code 0 done")
+    t.wait(lambda: not t.sessions(), "the session goes on")
+
+
+def test_update_of_a_temporary_one(t):
+    t.start("--temp", program=own_dcos(t))
+    t.type("$")
+    t.see("1 shell")
+    t.type("X=kept\n")
+    another(t)
+    t.keys("C-Space", "U")
+    t.see("the programs went on")
+    t.type("echo is $X\n")
+    t.see("is kept")
+    assert not t.sessions()
+    t.type("exit\n")
+    t.gone("1 shell")
+    t.keys("C-Space", "q")
+    t.see("code 0 done")
+
+
+def test_update_keeps_the_rest(t):
+    t.env["SHELL"] = "/bin/bash"         # it tells how its commands end
+    for n in "abc":
+        t.file(n, n)
+    t.file("sub/x")
+    t.file(".config/dcos/actions", "[Slow]\ncommand = sleep 2; echo why >&2; exit 3\ntab = no\n", t.home)
+    t.start(program=own_dcos(t))
+    t.pick("a")
+    t.type("d")
+    t.wait(lambda: "a" not in t.names(), "not in the trash")
+    t.unfilter()
+    t.pick("c")
+    t.type("c")
+    t.unfilter()
+    t.type("$")
+    t.see("1 shell")
+    t.see("work$")                       # what is written before the prompt confuses it
+    t.wait(lambda: "idle" in own_do(t, "list")[1], "no prompt")
+    t.type("sleep 2; (exit 7)\n")
+    waiter = subprocess.Popen([DCOS, "--do", "wait", "1"], env=t.env)
+    code, said = own_do(t, "action", "Slow")
+    assert code == 0, said
+    time.sleep(0.5)
+    another(t)
+    code, said = own_do(t, "update")
+    assert code == 0, said
+    t.see("Slow failed with code 3: why")
+    assert waiter.wait(10) == 7
+    t.keys("C-Space", "Tab")
+    t.see("Enter open")
+    t.type("u")
+    t.wait(lambda: "a" in t.names(), "not undone")
+    t.pick("sub")
+    t.keys("Enter")
+    t.see("work/sub")
+    t.type("v")
+    t.wait(lambda: os.path.exists(t.dir + "/sub/c"), "not pasted")
+
+
+def test_update_that_does_not_go_well(t):
+    t.start(program=own_dcos(t))
+    t.type("$")
+    t.see("1 shell")
+    t.type("X=kept\n")
+    first = t.sessions()
+    for script in ("#!/bin/sh\nexit 1\n", "#!/bin/sh\necho dcos 9.8.7\n", "#!/bin/sh\nkill -SEGV $$\n", "#!/no/such/thing\n"):
+        another(t, script)
+        code, said = own_do(t, "update")
+        assert code == 1 and "cannot go on from here" in said, said
+    t.keys("C-Space", "U")
+    t.see("Not updated")
+    says = lambda text: t.wait(lambda: text in own_do(t, "read", "1")[1], "not " + text)   # under the card
+    t.type("echo is $X\n")
+    says("is kept")
+    # A new version that gives up in the end: the old one goes on.
+    another(t, f"""#!/usr/bin/python3
+import os, struct, sys
+if sys.argv[1] == "--take-over-check":
+    sys.exit(45)
+if sys.argv[1] != "--take-over":
+    print("dcos 9.8.7"); sys.exit()
+b = os.pread(int(sys.argv[2]), 1 << 26, 0)
+key = struct.pack("II", 3, 8) + b"old\\0"
+old = struct.unpack_from("q", b, b.index(key) + len(key))[0]
+os.execv("/proc/self/fd/%d" % old, ["dcos", "--take-over", sys.argv[2], "back"])
+""")
+    code, said = own_do(t, "update")
+    assert code == 1 and "did not start" in said, said
+    assert t.sessions() == first
+    t.type("echo again $X\n")
+    says("again kept")
+    another(t)                           # and it can still be updated
+    code, said = own_do(t, "update")
+    assert code == 0, said
+    t.type("echo third $X\n")
+    says("third kept")
+    assert t.sessions() == first
 
 
 def test_job_goes_on_detached(t):

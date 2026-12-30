@@ -30,6 +30,9 @@ int session_find(int *listener, char *why, size_t size);
 int session_connect(void);
 void session_remove(void); /* the socket, before the listener is closed */
 
+/* In the program that has come in the place of the session: where its socket is. */
+bool session_go_on(void);
+
 /* An order from a command line: dcos --do. arg[0] is the folder it was given in. */
 typedef struct { char *text, **arg; int n; } Order;
 enum { ORDER_DONE = '+', ORDER_FAILED = '-', ORDER_WRONG = '?',

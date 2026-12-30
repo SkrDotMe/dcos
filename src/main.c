@@ -11,6 +11,7 @@
 #include <sys/inotify.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/prctl.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -46,7 +47,7 @@
 #include "term.h"
 #include "text.h"
 
-#define VERSION "0.44.0"
+#define VERSION "0.45.0"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -90,7 +91,8 @@ static const char do_usage[] =
     "  group TAB [NAME]     put the tab into a group, or without a name take it out of its own\n"
     "  close TAB            close a tab without asking\n"
     "  list                 print the programs: number, name, state, folder, and * for the chosen one\n"
-    "  chosen               print the marked files, or else the one under the cursor\n\n"
+    "  chosen               print the marked files, or else the one under the cursor\n"
+    "  update               take a new version of dcos into use; the programs go on\n\n"
     "TAB is the number or the name of a tab, or . for the chosen one. If there are many\n"
     "programs on a tab, 2.1 is the first one of tab 2. They can have names too.\n";
 
@@ -1282,6 +1284,9 @@ static void time_text(char out[32], uint64_t ms)
         snprintf(out, 32, "%d h %d min", sec / 3600, sec / 60 % 60);
 }
 
+static bool update_asked;     /* it is to be taken into use now */
+static int update_asker = -1; /* a dcos --do that waits for the answer, or -1 */
+
 /* An update puts a new file in the place of the one that this dcos was started from, but the
  * session goes on with the old one. */
 #define INSTALLED_MS 3000
@@ -1334,7 +1339,7 @@ static void look_after_update(uint64_t t)
     }
     if (installed[0] && !installed_told && mode == M_MAIN && !saver) {
         char text[160];
-        snprintf(text, sizeof text, "dcos %s is installed, but this is still " VERSION ". Quit with %s q and start dcos again",
+        snprintf(text, sizeof text, "dcos %s is installed, and this is " VERSION ". %s U takes it into use, and the programs go on",
                  installed, prefix_name);
         add_card(NULL, DK_GOOD, "New version", I_INFO, text);
         installed_told = true;
@@ -3167,6 +3172,7 @@ static const Hint help[] = {
     {"P", "paste what was copied last in dcos"},
     {"r", "give a name to the tab, instead of its programs"},
     {"d", "detach: leave everything running; dcos comes back"},
+    {"U", "take a new version of dcos into use; the programs go on"},
     {"x  t  q", "close the program, theme, quit"},
 };
 static int help_top;
@@ -3248,6 +3254,7 @@ static const struct {
     {"Screensaver after 10 minutes, or never", "", OWN, OWN_IDLE, I_QUIET},
     {"Help", "?", IN_FILES, '?', I_ASK},
     {"Detach: leave everything running", "d", IN_DCOS, 'd', I_DETACH},
+    {"Update: take the new version of dcos into use, and the programs go on", "U", IN_DCOS, 'U', I_AGAIN},
     {"Quit", "q", IN_DCOS, 'q', I_ENDED},
     {"Preview of the file", "0", IN_FILES, '0', I_VIEW},
     {"Files: open or close them", "f", IN_DCOS, 'f', I_FILES},
@@ -3571,6 +3578,8 @@ static void marked_text(char *out, size_t size, int marked)
 
 static int tile_at(int x, int y);
 static void group_done(const char *text);
+static Span told_version; /* on the last line when another one is installed: a click takes it into use */
+
 static void draw_status(void)
 {
     static const Hint after[] = {{"f", "files"}, {"i", "panel"}, {"w", "all"}, {"z", "zoom"}, {"a", "programs"}, {":", "find"}, {"1-9", "choose"},
@@ -3578,6 +3587,7 @@ static void draw_status(void)
                                  {"Esc", "back"}};
     char t[300];
     int y = H - 1;
+    told_version.w = 0;
     scr_fill(0, y, W, 1, scr_style(DK_TEXT, DK_PANEL, 0));
     /* What there is to say needs the room more than the graphs do. */
     int width = W - draw_load(y, mode != M_PROMPT && mode != M_CONFIRM && !prefixed && !message[0] && !job_running());
@@ -3687,6 +3697,8 @@ static void draw_status(void)
         width -= draw_song(y, width, 60);
         scr_text(1, y, width - 2, scr_style(DK_ACCENT, DK_PANEL, VA_BOLD), prefix_name);
         int x = imin((W - n) / 2, width - n - 2);
+        if (x > left && installed[0] && !fresh)
+            told_version = (Span){x, n};
         if (x > left)
             scr_text(x, y, n, scr_style(fresh ? DK_GOOD : installed[0] ? DK_WARN : DK_DIM, DK_PANEL, 0), name);
         return;
@@ -5451,6 +5463,7 @@ static void prefix_command(const Event *ev)
     case 'b': move_program(); break;
     case 'm': turn_tab(cur_tab); break;
     case 'B': next_borders(); break;
+    case 'U': update_asked = true; break; /* when what is going on now is over */
     case 'o': next_in_tab(); break;
     case K_UP: go_to(0, -1); break;
     case K_DOWN: go_to(0, 1); break;
@@ -7215,6 +7228,10 @@ static void mouse(const Event *ev)
             panel_mouse(ev);
             return;
         }
+        if (ev->act == MA_DOWN && ev->btn == 1 && ev->y == H - 1 && ev->x >= told_version.x && ev->x < told_version.x + told_version.w) {
+            update_asked = true;
+            return;
+        }
         if (windowed && ev->act == MA_DOWN && ev->y == 0 && ev->x >= place_x) {
             focus(!in_program);
             return;
@@ -7751,10 +7768,10 @@ static void order_list(FILE *f)
  * user does it. */
 static char obey(int fd, FILE *f, const Order *o)
 {
-    enum { SAY, WARN, OPEN, RUN, SPLIT, BESIDE, SHOW, ACTION, LIST, CHOSEN, SEND, KEYS, READ, WAIT, NAME, GROUP, CLOSE };
+    enum { SAY, WARN, OPEN, RUN, SPLIT, BESIDE, SHOW, ACTION, LIST, CHOSEN, UPDATE, SEND, KEYS, READ, WAIT, NAME, GROUP, CLOSE };
     static const struct { const char *name; int least, most; } orders[] = {
         {"say", 1, 9999}, {"warn", 1, 9999}, {"open", 1, 1}, {"run", 1, 9999}, {"split", 0, 9999}, {"beside", 0, 9999},
-        {"show", 1, 1}, {"action", 1, 1}, {"list", 0, 0}, {"chosen", 0, 0}, {"send", 2, 9999}, {"keys", 2, 9999},
+        {"show", 1, 1}, {"action", 1, 1}, {"list", 0, 0}, {"chosen", 0, 0}, {"update", 0, 0}, {"send", 2, 9999}, {"keys", 2, 9999},
         {"read", 1, 2}, {"wait", 1, 1}, {"name", 2, 2}, {"group", 1, 2}, {"close", 1, 1},
     };
     const char *cwd = o->arg[0], *name = o->n > 1 ? o->arg[1] : "";
@@ -7787,6 +7804,15 @@ static char obey(int fd, FILE *f, const Order *o)
         }
         notice(what == WARN, "%s", t);
         return ORDER_DONE;
+    }
+    if (what == UPDATE) {
+        if (update_asker >= 0 || mode != M_MAIN || reading.p || !W) {
+            fputs("something else is going on in dcos", f);
+            return ORDER_FAILED;
+        }
+        update_asker = fd; /* the new version answers */
+        update_asked = true;
+        return 0;
     }
     Pane *p = NULL;
     if (what >= SEND) {
@@ -8171,11 +8197,645 @@ static void first_shell(void)
     message_bad = was_bad;
 }
 
+/* ---- another version of dcos in the place of this one ------------------ */
+
+/* The programs are children of this process and the open files are its own, and both stay when
+ * the process runs another program file. What they are is told through a file in memory. First
+ * the new version has to read all of it and draw a picture in a process of its own: if that
+ * does not go well, nothing is changed here. */
+
+enum { CHECK_MS = 10000, CHECK_GOOD = 45 /* the exit code: any other program could give a 0 */ };
+
+#define KEPT_TAB(kind, m) MEMBER("tab.", Tab, kind, m)
+static const Member tab_kept[] = {
+    KEPT_TAB(M_YES, beside), KEPT_TAB(M_INT, middle), KEPT_TAB(M_INT, inner[0]), KEPT_TAB(M_INT, inner[1]),
+    KEPT_TAB(M_CHARS, label), KEPT_TAB(M_INT, group),
+};
+static const Member group_kept[] = {
+    MEMBER("group.", Group, M_CHARS, name), MEMBER("group.", Group, M_INT, color), MEMBER("group.", Group, M_YES, folded),
+};
+
+static void save_visits(State *s, const char *dir, const char *name, const Visit *v, int n)
+{
+    for (int i = 0; i < n; i++) {
+        state_str(s, dir, v[i].dir);
+        state_str(s, name, v[i].name);
+    }
+}
+
+static void save_session(State *s, int old)
+{
+    const Entry *e = files_current(&files);
+    state_str(s, "version", VERSION);
+    state_str(s, "own_path", own_path);
+    state_num(s, "old", old); /* the file of this version */
+    state_num(s, "listener", listener);
+    state_num(s, "client", client);
+    state_num(s, "asker", update_asker);
+    state_str(s, "no_session", no_session);
+    term_save(s);
+    state_num(s, "W", W);
+    state_num(s, "H", H);
+    state_num(s, "color_bits", color_bits);
+    state_num(s, "ascii", ascii_only);
+    state_num(s, "painted", painted);
+    state_str(s, "theme", theme_pick < 0 ? "shared" : dk_theme_get(theme_pick)->name);
+    state_num(s, "prefix_key", prefix_key);
+    state_num(s, "prefix_mods", prefix_mods);
+    state_str(s, "prefix_name", prefix_name);
+    state_str(s, "layout_name", layout_name);
+    state_num(s, "touched", (int64_t)touched);
+
+    state_str(s, "dir", files.dir);
+    state_num(s, "hidden", files.hidden);
+    state_num(s, "sort", files.sort);
+    state_str(s, "file", e ? e->name : NULL);
+    for (int i = 0; i < files.n && !files.flat; i++)
+        if (files.all[i].marked)
+            state_str(s, "marked", files.all[i].name);
+    save_visits(s, "behind.dir", "behind.name", behind, nbehind);
+    save_visits(s, "ahead.dir", "ahead.name", ahead, nahead);
+    state_num(s, "cut", cut);
+    for (int i = 0; i < nclip; i++)
+        state_str(s, "clip", clip[i]);
+    if (copied)
+        state_data(s, "copied", copied, ncopied);
+    for (int i = 0; i < nundo; i++) {
+        state_num(s, "undo", undos[i].kind);
+        for (int k = 0; k < undos[i].n; k++) {
+            state_str(s, "undo.from", undos[i].items[k].from);
+            state_str(s, "undo.to", undos[i].items[k].to);
+        }
+    }
+    state_num(s, "older_news", older_news);
+    for (int i = 0; i < nnews; i++) {
+        state_num(s, "news.at", news[i].at);
+        state_str(s, "news.text", news[i].text);
+    }
+
+    for (int i = 0; i < npanes; i++)
+        pane_save(panes[i], s);
+    for (int i = 1; i <= GROUPS; i++) {
+        state_num(s, "group", i);
+        state_members(s, &groups[i], group_kept, LEN(group_kept));
+    }
+    for (int i = 0; i < ntabs; i++) {
+        const Tab *t = &tab_list[i];
+        state_num(s, "tab", i);
+        state_members(s, t, tab_kept, LEN(tab_kept));
+        for (int k = 0; k < TAB_PANES; k++)
+            state_num(s, "tab.cell", index_of(t->cell[k / 2][k % 2]));
+        state_num(s, "tab.last", index_of(t->last));
+    }
+    state_num(s, "cur", cur);
+    state_num(s, "previous", index_of(previous));
+    state_num(s, "in_program", in_program);
+    state_num(s, "viewing", viewing);
+    state_num(s, "zoom", zoom);
+    state_num(s, "diffs", diffs);
+
+    for (int i = 0; i < LEN(behind_us); i++) {
+        if (!behind_us[i].pid)
+            continue;
+        state_num(s, "own.pid", behind_us[i].pid);
+        state_num(s, "own.fd", behind_us[i].fd);
+        state_str(s, "own.name", behind_us[i].name);
+        state_str(s, "own.said", behind_us[i].said);
+    }
+    for (int i = 0; i < LEN(waiters); i++) {
+        if (!waiters[i].p)
+            continue;
+        state_num(s, "waiter.fd", waiters[i].fd);
+        state_num(s, "waiter.pane", index_of(waiters[i].p));
+    }
+}
+
+typedef struct {
+    char version[24], path[PATH_SIZE], dir[PATH_SIZE], file[PATH_SIZE], theme[24];
+    char **marked;
+    int nmarked, sort, old;
+    bool hidden;
+} Taken;
+
+static Pane *pane_or_null(int64_t i) { return i >= 0 && i < npanes ? panes[i] : NULL; }
+
+/* Is every program on one tab, and are the tabs whole? */
+static bool tabs_are_whole(void)
+{
+    int on[MAX_PANES] = {0};
+    for (int i = 0; i < ntabs; i++) {
+        Tab *t = &tab_list[i];
+        Pane *all[TAB_PANES];
+        int n = tab_panes(t, all);
+        bool has = false;
+        for (int k = 0; k < n; k++) {
+            on[index_of(all[k])]++;
+            has |= all[k] == t->last;
+        }
+        if (!n || !t->cell[0][0] || (t->cell[1][1] && !t->cell[1][0]))
+            return false;
+        if (!has)
+            t->last = all[0];
+        t->middle = iclamp(t->middle, 1, 99);
+        t->inner[0] = iclamp(t->inner[0], 1, 99);
+        t->inner[1] = iclamp(t->inner[1], 1, 99);
+        t->group = t->group >= 0 && t->group <= GROUPS && groups[t->group].name[0] ? t->group : 0;
+    }
+    for (int i = 0; i < npanes; i++)
+        if (on[i] != 1)
+            return false;
+    return true;
+}
+
+static bool load_session(State *s, Taken *to)
+{
+    static VtLoad vts[MAX_PANES];
+    Field f;
+    int cell = 0, group = 0, own = -1, waiter = -1;
+    int64_t last = -1;
+    *to = (Taken){.old = -1};
+    while (state_next(s, &f)) {
+        const char *k = f.key;
+        Tab *t = ntabs ? &tab_list[ntabs - 1] : NULL;
+        if (!strcmp(k, "pane.new")) {
+            if (npanes == MAX_PANES)
+                return false;
+            panes[npanes++] = pane_empty();
+        } else if (!strncmp(k, "pane.", 5) || !strncmp(k, "vt.", 3)) {
+            if (!npanes || !pane_load(panes[npanes - 1], &vts[npanes - 1], &f))
+                return false;
+        } else if (term_load(&f)) {
+            ;
+        } else if (!strcmp(k, "group")) {
+            group = iclamp((int)f.num, 1, GROUPS);
+        } else if (field_member(&f, &groups[group], group_kept, LEN(group_kept))) {
+            groups[group].color = iclamp(groups[group].color, 0, GROUPS - 1);
+        } else if (!strcmp(k, "tab")) {
+            if (ntabs == MAX_PANES)
+                return false;
+            tab_list[ntabs++] = (Tab){.middle = 50, .inner = {50, 50}};
+            cell = 0;
+        } else if (t && field_member(&f, t, tab_kept, LEN(tab_kept))) {
+            ;
+        } else if (t && !strcmp(k, "tab.cell")) {
+            if (cell < TAB_PANES)
+                t->cell[cell / 2][cell % 2] = pane_or_null(f.num);
+            cell++;
+        } else if (t && !strcmp(k, "tab.last")) {
+            t->last = pane_or_null(f.num);
+        } else if (!strcmp(k, "version")) {
+            field_copy(&f, to->version, sizeof to->version);
+        } else if (!strcmp(k, "own_path")) {
+            field_copy(&f, to->path, sizeof to->path);
+        } else if (!strcmp(k, "old")) {
+            to->old = (int)f.num;
+        } else if (!strcmp(k, "listener")) {
+            listener = (int)f.num;
+        } else if (!strcmp(k, "client")) {
+            client = (int)f.num;
+        } else if (!strcmp(k, "asker")) {
+            update_asker = (int)f.num;
+        } else if (!strcmp(k, "no_session")) {
+            field_copy(&f, no_session, sizeof no_session);
+        } else if (!strcmp(k, "W")) {
+            W = iclamp((int)f.num, 0, 20000);
+        } else if (!strcmp(k, "H")) {
+            H = iclamp((int)f.num, 0, 20000);
+        } else if (!strcmp(k, "color_bits")) {
+            color_bits = (int)f.num;
+        } else if (!strcmp(k, "ascii")) {
+            ascii_only = f.num != 0;
+        } else if (!strcmp(k, "painted")) {
+            painted = f.num != 0;
+        } else if (!strcmp(k, "theme")) {
+            field_copy(&f, to->theme, sizeof to->theme);
+        } else if (!strcmp(k, "prefix_key")) {
+            prefix_key = (int)f.num;
+        } else if (!strcmp(k, "prefix_mods")) {
+            prefix_mods = (int)f.num;
+        } else if (!strcmp(k, "prefix_name")) {
+            field_copy(&f, prefix_name, sizeof prefix_name);
+        } else if (!strcmp(k, "layout_name")) {
+            field_copy(&f, layout_name, sizeof layout_name);
+        } else if (!strcmp(k, "touched")) {
+            touched = (uint64_t)f.num;
+        } else if (!strcmp(k, "dir")) {
+            field_copy(&f, to->dir, sizeof to->dir);
+        } else if (!strcmp(k, "hidden")) {
+            to->hidden = f.num != 0;
+        } else if (!strcmp(k, "sort")) {
+            to->sort = f.num >= 0 && f.num < SORTS ? (int)f.num : 0;
+        } else if (!strcmp(k, "file")) {
+            field_copy(&f, to->file, sizeof to->file);
+        } else if (!strcmp(k, "marked")) {
+            to->marked = xrealloc(to->marked, (size_t)(to->nmarked + 1) * sizeof *to->marked);
+            to->marked[to->nmarked++] = xstrdup(f.data);
+        } else if (!strcmp(k, "behind.dir")) {
+            push_place(behind, &nbehind, f.data, "");
+        } else if (!strcmp(k, "ahead.dir")) {
+            push_place(ahead, &nahead, f.data, "");
+        } else if (!strcmp(k, "behind.name") || !strcmp(k, "ahead.name")) {
+            Visit *v = *k == 'b' ? nbehind ? &behind[nbehind - 1] : NULL : nahead ? &ahead[nahead - 1] : NULL;
+            if (v) {
+                free(v->name);
+                v->name = xstrdup(f.data);
+            }
+        } else if (!strcmp(k, "cut")) {
+            cut = f.num != 0;
+        } else if (!strcmp(k, "clip")) {
+            clip = xrealloc(clip, (size_t)(nclip + 1) * sizeof *clip);
+            clip[nclip++] = xstrdup(f.data);
+        } else if (!strcmp(k, "copied")) {
+            free(copied);
+            copied = xmalloc(f.n + 1);
+            memcpy(copied, f.data, f.n + 1);
+            ncopied = f.n;
+        } else if (!strcmp(k, "undo")) {
+            if (nundo == UNDOS || f.num < J_COPY || f.num > J_RMDIR)
+                return false;
+            undos[nundo++] = (Undo){(JobKind)f.num, NULL, 0};
+        } else if (nundo && !strcmp(k, "undo.from")) {
+            Undo *u = &undos[nundo - 1];
+            u->items = xrealloc(u->items, (size_t)(u->n + 1) * sizeof *u->items);
+            u->items[u->n++] = (JobItem){xstrdup(f.data), NULL, false};
+        } else if (nundo && undos[nundo - 1].n && !strcmp(k, "undo.to")) {
+            Undo *u = &undos[nundo - 1];
+            free(u->items[u->n - 1].to);
+            u->items[u->n - 1].to = xstrdup(f.data);
+        } else if (!strcmp(k, "older_news")) {
+            older_news = (int)f.num;
+        } else if (!strcmp(k, "news.at")) {
+            if (nnews < LEN(news))
+                news[nnews++].at = (time_t)f.num;
+        } else if (nnews && !strcmp(k, "news.text")) {
+            field_copy(&f, news[nnews - 1].text, sizeof news->text);
+        } else if (!strcmp(k, "cur")) {
+            cur = (int)f.num;
+        } else if (!strcmp(k, "previous")) {
+            last = f.num;
+        } else if (!strcmp(k, "in_program")) {
+            in_program = f.num != 0;
+        } else if (!strcmp(k, "viewing")) {
+            viewing = f.num != 0;
+        } else if (!strcmp(k, "zoom")) {
+            zoom = f.num != 0;
+        } else if (!strcmp(k, "diffs")) {
+            diffs = f.num != 0;
+        } else if (!strcmp(k, "own.pid")) {
+            if (++own < LEN(behind_us)) {
+                behind_us[own].pid = (pid_t)f.num;
+                behind_us[own].fd = -1;
+            }
+        } else if (own >= 0 && own < LEN(behind_us) && !strncmp(k, "own.", 4)) {
+            if (!strcmp(k, "own.fd"))
+                behind_us[own].fd = (int)f.num;
+            else if (!strcmp(k, "own.name"))
+                field_copy(&f, behind_us[own].name, sizeof behind_us[own].name);
+            else if (!strcmp(k, "own.said"))
+                field_copy(&f, behind_us[own].said, sizeof behind_us[own].said);
+        } else if (!strcmp(k, "waiter.fd")) {
+            if (++waiter < LEN(waiters))
+                waiters[waiter].fd = (int)f.num;
+        } else if (waiter >= 0 && waiter < LEN(waiters) && !strcmp(k, "waiter.pane")) {
+            waiters[waiter].p = pane_or_null(f.num);
+        }
+    }
+    for (int i = 0; i < npanes; i++)
+        if (!pane_loaded(panes[i], &vts[i]))
+            return false;
+    if (!to->dir[0] || !tabs_are_whole())
+        return false;
+    cur = iclamp(cur, 0, imax(npanes - 1, 0));
+    cur_tab = npanes ? tab_index(panes[cur]) : 0;
+    in_program &= npanes > 0;
+    previous = pane_or_null(last);
+    return true;
+}
+
+static void inherit(int fd, bool yes)
+{
+    if (fd >= 0)
+        fcntl(fd, F_SETFD, yes ? 0 : FD_CLOEXEC);
+}
+
+/* What the program in the place of this one may use. */
+static void inherit_all(bool yes)
+{
+    inherit(listener, yes);
+    inherit(client, yes);
+    inherit(update_asker, yes);
+    term_inherit(yes);
+    for (int i = 0; i < npanes; i++)
+        inherit(panes[i]->fd, yes);
+    for (int i = 0; i < LEN(behind_us); i++)
+        if (behind_us[i].pid)
+            inherit(behind_us[i].fd, yes);
+    for (int i = 0; i < LEN(waiters); i++)
+        if (waiters[i].p)
+            inherit(waiters[i].fd, yes);
+}
+
+/* Can the new version go on from here? It tries, without touching anything. */
+static bool update_would_work(int state)
+{
+    char number[16];
+    snprintf(number, sizeof number, "%d", state);
+    pid_t pid = fork();
+    if (pid == 0) {
+        int null = open("/dev/null", O_RDWR);
+        for (int i = 0; i < 3; i++)
+            dup2(null, i);
+        inherit(state, true);
+        execl(own_path, "dcos", "--take-over-check", number, (char *)NULL);
+        _exit(127);
+    }
+    if (pid < 0)
+        return false;
+    int status = 0;
+    uint64_t end = now_ms() + CHECK_MS;
+    pid_t r;
+    while ((r = waitpid(pid, &status, WNOHANG)) == 0 && now_ms() < end)
+        usleep(3000);
+    if (r == 0) {
+        kill(pid, SIGKILL);
+        waitpid(pid, &status, 0);
+        return false;
+    }
+    return r == pid && WIFEXITED(status) && WEXITSTATUS(status) == CHECK_GOOD;
+}
+
+/* The reason why it cannot be done now, or NULL. */
+static const char *no_update(void)
+{
+    struct stat st;
+    static char t[100];
+    if (!own_path[0] || stat(own_path, &st) != 0)
+        return "The file of dcos is not found";
+    if (st.st_dev == own_stat.st_dev && st.st_ino == own_stat.st_ino) {
+        snprintf(t, sizeof t, "dcos " VERSION " is what is installed: there is nothing newer");
+        return t;
+    }
+    if (job_running())
+        return "Files are being copied or moved. Update when that is ready";
+    if (naming.pane)
+        return "Files are being renamed in the editor. Close it first";
+    return NULL;
+}
+
+/* Comes back only if nothing was changed. */
+static void update(void)
+{
+    char why[200];
+    State s = {0};
+    update_asked = false;
+    const char *no = no_update();
+    if (no) {
+        snprintf(why, sizeof why, "%s", no);
+    } else {
+        save_split();
+        close_saver();
+        if (reading.p)
+            stop_reading();
+        if (mouse_back)
+            take_mouse();
+        int old = open("/proc/self/exe", O_RDONLY | O_CLOEXEC);
+        save_session(&s, old);
+        int fd = state_file(&s);
+        state_free(&s);
+        char name[40] = "the new version", number[16];
+        if (installed[0])
+            snprintf(name, sizeof name, "dcos %s", installed);
+        snprintf(number, sizeof number, "%d", fd);
+        if (fd < 0) {
+            snprintf(why, sizeof why, "The state of dcos cannot be told: %s", strerror(errno));
+        } else if (!update_would_work(fd)) {
+            snprintf(why, sizeof why, "Not updated: %s cannot go on from here. Quit with %s q and start dcos again", name, prefix_name);
+        } else {
+            sizes_stop();
+            search_stop();
+            sound_stop();
+            git_forget();
+            inherit_all(true);
+            inherit(fd, true);
+            inherit(old, true);
+            execl(own_path, "dcos", "--take-over", number, (char *)NULL);
+            snprintf(why, sizeof why, "Not updated: %s", strerror(errno));
+            inherit_all(false);
+            ask_git();
+        }
+        if (fd >= 0)
+            close(fd);
+        if (old >= 0)
+            close(old);
+    }
+    if (update_asker >= 0) {
+        order_answer(update_asker, &(Order){0}, ORDER_FAILED, why);
+        update_asker = -1;
+    } else {
+        complain("%s", why);
+        add_card(NULL, DK_BAD, "Not updated", I_WARN, why);
+    }
+    dirty = true;
+}
+
+/* In the new version. Returns -1 to go on, or an exit code. If what it was told is not good
+ * after all, the old one goes on. */
+static int take_over(const char *number, bool check, bool back)
+{
+    static Taken t;
+    State s;
+    int fd = atoi(number);
+    bool good = state_read(&s, fd) && load_session(&s, &t);
+    state_free(&s);
+    if (!good && !check && !back && t.old >= 0) {
+        char old[40];
+        snprintf(old, sizeof old, "/proc/self/fd/%d", t.old);
+        execl(old, "dcos", "--take-over", number, "back", (char *)NULL);
+    }
+    if (!good) {
+        fputs("dcos: what the session was could not be read\n", stderr);
+        return 1;
+    }
+    scr_ascii(ascii_only);
+    files.hidden = t.hidden;
+    files.sort = (Sort)t.sort;
+    if (!files_load(&files, t.dir) && !files_load(&files, "/"))
+        return 1;
+    if (t.file[0] && strcmp(files.dir, t.dir) == 0)
+        files_select(&files, t.file);
+    for (int i = 0; i < t.nmarked; i++) {
+        for (int k = 0; k < files.n; k++)
+            if (strcmp(files.all[k].name, t.marked[i]) == 0)
+                files_mark(&files, &files.all[k], true);
+        free(t.marked[i]);
+    }
+    free(t.marked);
+    int theme = dk_choice_find(t.theme);
+    theme_pick = theme == DK_NO_THEME ? DK_SHARED : theme;
+    if (check) { /* the files are not open here */
+        for (int i = 0; i < npanes; i++)
+            panes[i]->fd = -1;
+        use_theme(theme_pick);
+        if (W)
+            draw();
+        _exit(CHECK_GOOD);
+    }
+    close(fd);
+    if (t.old >= 0)
+        close(t.old);
+    prctl(PR_SET_NAME, "dcos");
+    if (!term_init(listener >= 0)) {
+        perror("dcos");
+        return 1;
+    }
+    term_go_on();
+    inherit_all(false);
+    pid_t others[LEN(behind_us)];
+    for (int i = 0; i < LEN(behind_us); i++) {
+        others[i] = behind_us[i].pid;
+        if (behind_us[i].pid && behind_us[i].fd >= 0)
+            term_watch(behind_us[i].fd, own_said, (void *)(intptr_t)i);
+    }
+    panes_adopt(panes, npanes, others, LEN(others));
+    for (int i = 0; i < npanes; i++)
+        pane_go_on(panes[i]);
+    for (int i = 0; i < LEN(waiters); i++)
+        if (waiters[i].p)
+            term_watch(waiters[i].fd, waiter_gone, (void *)(intptr_t)i);
+    if (listener >= 0) {
+        session_go_on();
+        term_watch(listener, new_client, NULL);
+    }
+    if (client >= 0)
+        term_watch(client, client_ready, NULL);
+    know_own_file();
+    snprintf(own_path, sizeof own_path, "%s", t.path); /* that of an old one tells that it is deleted */
+    char text[160];
+    if (back)
+        snprintf(text, sizeof text, "The new version did not start, so dcos " VERSION " goes on");
+    else if (strcmp(t.version, VERSION) == 0)
+        snprintf(text, sizeof text, "dcos " VERSION " was started again, and the programs went on");
+    else
+        snprintf(text, sizeof text, "dcos %s is now " VERSION ", and the programs went on", t.version);
+    if (update_asker >= 0) {
+        order_answer(update_asker, &(Order){0}, back ? ORDER_FAILED : ORDER_DONE, back ? text : "");
+        update_asker = -1;
+    }
+    if (term_attached())
+        add_card(NULL, back ? DK_BAD : DK_GOOD, back ? "Not updated" : "Updated", back ? I_WARN : I_GOOD, text);
+    else
+        tell(NULL, NOTE_NONE, "%s", text);
+    installed_told = back;
+    return -1;
+}
+
+/* What the command line asks for. */
+typedef struct { const char *folder, *layout, *theme, *prefix; bool mouse, check, only_list, temporary; } Start;
+
+/* Goes to the session, or begins one. Returns -1 to go on in it, or an exit code. */
+static int begin(const Start *how, bool *changed)
+{
+    if (how->only_list || !isatty(STDOUT_FILENO)) {
+        apps_load();
+        list();
+        return 0;
+    }
+    if (!isatty(STDIN_FILENO)) {
+        fputs("dcos: needs an interactive terminal\n", stderr);
+        return 1;
+    }
+    char *start_dir = realpath(how->folder ? how->folder : ".", NULL);
+    static Hello hello;
+    hello_init(&hello);
+    hello.bits = color_bits;
+    hello.mouse = how->mouse;
+    hello.check = how->check;
+    hello.ascii = ascii_only;
+    if (how->layout)
+        snprintf(hello.layout, sizeof hello.layout, "%s", how->layout);
+    if (how->theme)
+        snprintf(hello.theme, sizeof hello.theme, "%s", theme_pick < 0 ? "shared" : dk_theme_get(theme_pick)->name);
+    if (how->prefix)
+        snprintf(hello.prefix, sizeof hello.prefix, "%s", how->prefix);
+    if (getenv("DCOS")) {
+        /* A session shown inside itself would draw itself for ever. */
+        snprintf(no_session, sizeof no_session, "this dcos runs inside another");
+    } else {
+        if (how->folder && !start_dir) {
+            fprintf(stderr, "dcos: %s: %s\n", how->folder, strerror(errno));
+            return 1;
+        }
+        if (how->folder)
+            fmt(hello.dir, sizeof hello.dir, "%s", start_dir);
+        if (how->temporary)
+            fmt(no_session, sizeof no_session, "this dcos is temporary (--temp)");
+        int fd;
+        for (int tries = 0; !how->temporary && (fd = session_find(&listener, no_session, sizeof no_session)) >= 0; tries++) {
+            int code = client_run(fd, &hello); /* -1: it was just ending */
+            if (code < 0 && tries < 50) {
+                usleep(20000);
+                continue;
+            }
+            if (code < 0)
+                fputs("dcos: the session does not answer\n", stderr);
+            free(start_dir);
+            return code < 0 ? 1 : code;
+        }
+    }
+    *changed = apps_load();
+    if (!start_dir || !files_load(&files, start_dir)) {
+        fprintf(stderr, "dcos: %s: %s\n", how->folder ? how->folder : ".", strerror(errno));
+        if (listener >= 0)
+            session_remove();
+        return 1;
+    }
+    free(start_dir);
+    if (listener >= 0) {
+        pid_t pid = fork();
+        if (pid > 0) {
+            close(listener);
+            int code = client_run(session_connect(), &hello);
+            if (code < 0)
+                fputs("dcos: the session did not start\n", stderr);
+            return code < 0 ? 1 : code;
+        }
+        if (pid < 0) {
+            snprintf(no_session, sizeof no_session, "%s", strerror(errno));
+            session_remove();
+            close(listener);
+            listener = -1;
+        } else {
+            struct stat st;
+            int null = open("/dev/null", O_RDWR);
+            setsid();
+            dup2(null, 0);
+            dup2(null, 1);
+            if (fstat(2, &st) != 0 || !S_ISREG(st.st_mode)) /* a log is kept */
+                dup2(null, 2);
+            if (null > 2)
+                close(null);
+            if (chdir("/") != 0) /* no disk is held in use */
+                return 1;
+        }
+    }
+    if (!term_init(listener >= 0) || (listener < 0 && !term_attach(0, 1, hello.mouse))) {
+        perror("dcos");
+        return 1;
+    }
+    if (listener >= 0)
+        term_watch(listener, new_client, NULL);
+    else if (how->layout)
+        snprintf(wanted_layout, sizeof wanted_layout, "%s", how->layout);
+    return -1;
+}
+
 int main(int argc, char **argv)
 {
     struct dk_config shared;
     const char *folder = NULL, *layout = NULL, *theme = NULL, *prefix = NULL, *settings_problem = NULL;
     bool check = false, only_list = false, temporary = false;
+    const char *take = NULL; /* from another version: see take_over */
+    bool take_check = false, take_back = false;
     int bits = -1, ascii = -1;
 
     dk_load(&shared);
@@ -8192,6 +8852,13 @@ int main(int argc, char **argv)
             if (!v || !strcmp(v, "help"))
                 fputs(do_usage, v ? stdout : stderr);
             return !v ? 2 : !strcmp(v, "help") ? 0 : order_give(argc - i - 1, argv + i + 1);
+        } else if (!strcmp(a, "--take-over") || !strcmp(a, "--take-over-check")) {
+            if (!v)
+                return bad("a value is missing", a);
+            take = v;
+            take_check = strcmp(a, "--take-over") != 0;
+            take_back = i + 2 < argc && !strcmp(argv[i + 2], "back");
+            break;
         } else if (!strcmp(a, "--check")) {
             check = true;
         } else if (!strcmp(a, "--temp")) {
@@ -8247,97 +8914,10 @@ int main(int argc, char **argv)
     painted = shared.background != 0;
     scr_ascii(ascii_only = ascii == 1 || shared.ascii == 1);
 
-    if (only_list || !isatty(STDOUT_FILENO)) {
-        apps_load();
-        list();
-        return 0;
-    }
-    if (!isatty(STDIN_FILENO)) {
-        fputs("dcos: needs an interactive terminal\n", stderr);
-        return 1;
-    }
-    char *start_dir = realpath(folder ? folder : ".", NULL);
-    static Hello hello;
-    hello_init(&hello);
-    hello.bits = color_bits;
-    hello.mouse = shared.mouse != 0;
-    hello.check = check;
-    hello.ascii = ascii_only;
-    if (layout)
-        snprintf(hello.layout, sizeof hello.layout, "%s", layout);
-    if (theme)
-        snprintf(hello.theme, sizeof hello.theme, "%s", theme_pick < 0 ? "shared" : dk_theme_get(theme_pick)->name);
-    if (prefix)
-        snprintf(hello.prefix, sizeof hello.prefix, "%s", prefix);
-    if (getenv("DCOS")) {
-        /* A session shown inside itself would draw itself for ever. */
-        snprintf(no_session, sizeof no_session, "this dcos runs inside another");
-    } else {
-        if (folder && !start_dir) {
-            fprintf(stderr, "dcos: %s: %s\n", folder, strerror(errno));
-            return 1;
-        }
-        if (folder)
-            fmt(hello.dir, sizeof hello.dir, "%s", start_dir);
-        if (temporary)
-            fmt(no_session, sizeof no_session, "this dcos is temporary (--temp)");
-        int fd;
-        for (int tries = 0; !temporary && (fd = session_find(&listener, no_session, sizeof no_session)) >= 0; tries++) {
-            int code = client_run(fd, &hello); /* -1: it was just ending */
-            if (code < 0 && tries < 50) {
-                usleep(20000);
-                continue;
-            }
-            if (code < 0)
-                fputs("dcos: the session does not answer\n", stderr);
-            free(start_dir);
-            return code < 0 ? 1 : code;
-        }
-    }
-    bool changed = apps_load();
-    if (!start_dir || !files_load(&files, start_dir)) {
-        fprintf(stderr, "dcos: %s: %s\n", folder ? folder : ".", strerror(errno));
-        if (listener >= 0)
-            session_remove();
-        return 1;
-    }
-    free(start_dir);
-    if (listener >= 0) {
-        pid_t pid = fork();
-        if (pid > 0) {
-            close(listener);
-            int code = client_run(session_connect(), &hello);
-            if (code < 0)
-                fputs("dcos: the session did not start\n", stderr);
-            return code < 0 ? 1 : code;
-        }
-        if (pid < 0) {
-            snprintf(no_session, sizeof no_session, "%s", strerror(errno));
-            session_remove();
-            close(listener);
-            listener = -1;
-        } else {
-            struct stat st;
-            int null = open("/dev/null", O_RDWR);
-            setsid();
-            dup2(null, 0);
-            dup2(null, 1);
-            if (fstat(2, &st) != 0 || !S_ISREG(st.st_mode)) /* a log is kept */
-                dup2(null, 2);
-            if (null > 2)
-                close(null);
-            if (chdir("/") != 0) /* no disk is held in use */
-                return 1;
-        }
-    }
-    if (!term_init(listener >= 0) || (listener < 0 && !term_attach(0, 1, hello.mouse))) {
-        perror("dcos");
-        return 1;
-    }
-    if (listener >= 0)
-        term_watch(listener, new_client, NULL);
-    else if (layout)
-        snprintf(wanted_layout, sizeof wanted_layout, "%s", layout);
+    bool changed = false;
+    int code = take ? take_over(take, take_check, take_back) : begin(&(Start){folder, layout, theme, prefix, shared.mouse != 0, check, only_list, temporary}, &changed);
+    if (code >= 0)
+        return code;
     notify_fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
     if (notify_fd >= 0)
         term_watch(notify_fd, notified, NULL);
@@ -8345,10 +8925,15 @@ int main(int argc, char **argv)
     ask_git();
     places_load();
     use_theme(theme_pick);
-    if (changed || check)
-        mode = M_BOOT;
-    welcome_user();
-    know_own_file();
+    if (take) {
+        apps_load();
+        focus(in_program);
+    } else {
+        if (changed || check)
+            mode = M_BOOT;
+        welcome_user();
+        know_own_file();
+    }
     load_own();
     if (apps_problem[0])
         complain("%s", apps_problem);
@@ -8358,14 +8943,21 @@ int main(int argc, char **argv)
     uint64_t drawn = 0, load_at = 0, turn_at = 0, levels_at = 0, theme_at = 0; /* when to read them next */
     uint64_t born = now_ms();
     bool begun = false;
-    touched = born;
-    if (term_attached())
+    if (take)
+        begun = true;
+    else
+        touched = born;
+    if (term_attached()) {
         term_size(&W, &H);
+        fit_panes();
+    }
     while (running) {
         look_after_panes();
         look_after_own();
         tell_waiters(NULL, false);
         look_after_saver();
+        if (update_asked)
+            update();
         look_after_update(now_ms()); /* before t: a card is not born after it */
         if (W && !begun) {
             begun = true;

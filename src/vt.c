@@ -1251,3 +1251,212 @@ char *vt_paste(const Vt *v, const char *s, size_t n, size_t *len)
     *len = (size_t)(o - out);
     return out;
 }
+
+/* ---- to another version of dcos ---------------------------------------- */
+
+#define KEPT(kind, m) MEMBER("vt.", Vt, kind, m)
+static const Member kept[] = {
+    KEPT(M_YES, had_alt), KEPT(M_INT, x), KEPT(M_INT, y), KEPT(M_YES, wrapnext),
+    KEPT(M_UINT, pen.ch), KEPT(M_UINT, pen.fg), KEPT(M_UINT, pen.bg), KEPT(M_INT, top), KEPT(M_INT, bot),
+    KEPT(M_YES, origin), KEPT(M_YES, autowrap), KEPT(M_YES, insert), KEPT(M_YES, newline_mode), KEPT(M_YES, app_cursor),
+    KEPT(M_YES, show_cursor), KEPT(M_YES, paste_mode), KEPT(M_INT, mouse), KEPT(M_YES, mouse_sgr), KEPT(M_YES, focus_events),
+    KEPT(M_INT, charset[0]), KEPT(M_INT, charset[1]), KEPT(M_INT, gl),
+    KEPT(M_INT, saved[0].x), KEPT(M_INT, saved[0].y), KEPT(M_INT, saved[0].charset[0]), KEPT(M_INT, saved[0].charset[1]),
+    KEPT(M_INT, saved[0].gl), KEPT(M_UINT, saved[0].pen.fg), KEPT(M_UINT, saved[0].pen.bg), KEPT(M_YES, saved[0].origin), KEPT(M_YES, saved[0].wrapnext),
+    KEPT(M_INT, saved[1].x), KEPT(M_INT, saved[1].y), KEPT(M_INT, saved[1].charset[0]), KEPT(M_INT, saved[1].charset[1]),
+    KEPT(M_INT, saved[1].gl), KEPT(M_UINT, saved[1].pen.fg), KEPT(M_UINT, saved[1].pen.bg), KEPT(M_YES, saved[1].origin), KEPT(M_YES, saved[1].wrapnext),
+    KEPT(M_UINT, last), KEPT(M_LONG, pushed),
+    KEPT(M_INT, state), KEPT(M_INT, np), KEPT(M_UINT, colon), KEPT(M_UINT, cp), KEPT(M_INT, need),
+    KEPT(M_CHARS, title), KEPT(M_YES, title_changed), KEPT(M_YES, bell), KEPT(M_YES, cleared), KEPT(M_YES, prompt_told),
+    KEPT(M_INT, prompt_status), KEPT(M_UINT, prompts), KEPT(M_YES, tells_prompt), KEPT(M_CHARS, cwd),
+};
+
+/* A line is n, wrapped, at, prompt and output, and then its cells as runs of the same look: how
+ * many there are, the colors, and the attributes with SAME if the letter is the same too. */
+enum { LINE_HEAD = 5, RUN_HEAD = 4, SAME_LETTER = 0x100 };
+
+static bool same_look(const VCell *a, const VCell *b) { return a->fg == b->fg && a->bg == b->bg && a->attr == b->attr; }
+
+static void save_line(State *s, const char *key, const VLine *l)
+{
+    static uint32_t *b;
+    static size_t cap;
+    size_t most = LINE_HEAD + (size_t)l->n * (RUN_HEAD + 1), n = 0;
+    if (most > cap)
+        b = xrealloc(b, (cap = most * 2) * sizeof *b);
+    b[n++] = (uint32_t)l->n;
+    b[n++] = l->wrapped;
+    b[n++] = l->at;
+    b[n++] = l->prompt;
+    b[n++] = l->output;
+    for (int i = 0, end; i < l->n; i = end) {
+        const VCell *c = &l->c[i];
+        for (end = i + 1; end < l->n && same_look(c, &l->c[end]) && l->c[end].ch == c->ch; end++)
+            ;
+        bool same = end - i > RUN_HEAD || end == l->n;
+        if (!same)
+            for (end = i + 1; end < l->n && same_look(c, &l->c[end])
+                 && !(end + 4 < l->n && l->c[end].ch == l->c[end + 1].ch && l->c[end].ch == l->c[end + 2].ch
+                      && l->c[end].ch == l->c[end + 3].ch && l->c[end].ch == l->c[end + 4].ch); end++)
+                ;
+        b[n++] = (uint32_t)(end - i);
+        b[n++] = c->fg;
+        b[n++] = c->bg;
+        b[n++] = c->attr | (same ? SAME_LETTER : 0);
+        for (int k = i; k < (same ? i + 1 : end); k++)
+            b[n++] = l->c[k].ch;
+    }
+    state_data(s, key, b, n * sizeof *b);
+}
+
+static bool load_line(const Field *f, VLine *l)
+{
+    size_t words = f->n / sizeof(uint32_t), at = LINE_HEAD;
+    if (words < LINE_HEAD)
+        return false;
+    uint32_t *b = xmalloc(f->n); /* where it is, it may begin at any byte */
+    memcpy(b, f->data, words * sizeof *b);
+    uint32_t n = b[0], have = 0;
+    bool good = n <= 100000;
+    VLine to = {.n = (int)n, .wrapped = b[1] != 0, .at = (uint16_t)b[2], .prompt = b[3], .output = b[4]};
+    to.c = xcalloc(good ? n : 1, sizeof *to.c);
+    while (good && have < n) {
+        good = words - at >= RUN_HEAD;
+        if (!good)
+            break;
+        uint32_t count = b[at], letters = b[at + 3] & SAME_LETTER ? 1 : count;
+        VCell c = {0, b[at + 1], b[at + 2], (uint8_t)b[at + 3]};
+        at += RUN_HEAD;
+        good = count && count <= n - have && letters <= words - at;
+        for (uint32_t i = 0; good && i < count; i++) {
+            c.ch = b[at + (letters == 1 ? 0 : i)];
+            to.c[have++] = c;
+        }
+        at += good ? letters : 0;
+    }
+    free(b);
+    if (!good) {
+        free(to.c);
+        return false;
+    }
+    free(l->c);
+    *l = to;
+    return true;
+}
+
+void vt_save(const Vt *v, State *s)
+{
+    state_num(s, "vt.cols", v->cols);
+    state_num(s, "vt.rows", v->rows);
+    state_num(s, "vt.new", v->hmax); /* the rest is about this */
+    state_members(s, v, kept, LEN(kept));
+    state_num(s, "vt.on_alt", v->on_alt);
+    state_num(s, "vt.pen.attr", v->pen.attr);
+    state_num(s, "vt.saved[0].pen.attr", v->saved[0].pen.attr);
+    state_num(s, "vt.saved[1].pen.attr", v->saved[1].pen.attr);
+    state_num(s, "vt.priv", v->priv);
+    state_num(s, "vt.inter", v->inter);
+    for (int i = 0; i < LEN(v->p); i++)
+        state_num(s, "vt.p", v->p[i]);
+    state_data(s, "vt.str", v->str, v->slen);
+    state_data(s, "vt.tabs", v->tabs, (size_t)v->cols);
+    for (int i = 0; i < v->rows; i++) {
+        save_line(s, "vt.main", &v->main[i]);
+        save_line(s, "vt.alt", &v->alt[i]);
+    }
+    for (int i = 0; i < v->hn; i++)
+        save_line(s, "vt.hist", hist_at(v, i));
+    for (int i = 0; i < VT_COMMANDS; i++) {
+        const VCommand *c = &v->commands[i];
+        state_num(s, "vt.command", i);
+        state_num(s, "vt.command.began", (int64_t)c->began);
+        state_num(s, "vt.command.took", (int64_t)c->took);
+        state_num(s, "vt.command.status", c->status);
+        state_num(s, "vt.command.state", c->state);
+    }
+}
+
+bool vt_load(VtLoad *to, const Field *f)
+{
+    Vt *v = to->vt;
+    if (field_is(f, "vt.cols")) {
+        to->cols = (int)f->num;
+    } else if (field_is(f, "vt.rows")) {
+        to->rows = (int)f->num;
+    } else if (field_is(f, "vt.new")) {
+        if (v || to->cols < 2 || to->cols > 20000 || to->rows < 1 || to->rows > 20000 || f->num < 0 || f->num > 1000000)
+            return false;
+        to->vt = vt_new(to->cols, to->rows, (int)f->num);
+    } else if (!v) {
+        return false;
+    } else if (field_member(f, v, kept, LEN(kept))) {
+        ;
+    } else if (field_is(f, "vt.on_alt")) {
+        v->on_alt = f->num != 0;
+        v->lines = v->on_alt ? v->alt : v->main;
+    } else if (field_is(f, "vt.pen.attr")) {
+        v->pen.attr = (uint8_t)f->num;
+    } else if (field_is(f, "vt.saved[0].pen.attr")) {
+        v->saved[0].pen.attr = (uint8_t)f->num;
+    } else if (field_is(f, "vt.saved[1].pen.attr")) {
+        v->saved[1].pen.attr = (uint8_t)f->num;
+    } else if (field_is(f, "vt.priv")) {
+        v->priv = (char)f->num;
+    } else if (field_is(f, "vt.inter")) {
+        v->inter = (char)f->num;
+    } else if (field_is(f, "vt.p")) {
+        if (to->p < LEN(v->p))
+            v->p[to->p++] = (int)f->num;
+    } else if (field_is(f, "vt.str")) {
+        if (f->n > OSC_MAX)
+            return false;
+        v->str = xrealloc(v->str, v->scap = f->n + 256);
+        memcpy(v->str, f->data, v->slen = f->n);
+    } else if (field_is(f, "vt.tabs")) {
+        if (f->n == (size_t)v->cols)
+            memcpy(v->tabs, f->data, f->n);
+    } else if (field_is(f, "vt.main") || field_is(f, "vt.alt")) {
+        bool alt = field_is(f, "vt.alt");
+        int *at = alt ? &to->alt : &to->main;
+        if (*at >= v->rows)
+            return false;
+        VLine *l = &(alt ? v->alt : v->main)[(*at)++];
+        if (!load_line(f, l))
+            return false;
+        line_size(l, v->cols, (VCell){' ', VC_DEFAULT, VC_DEFAULT, 0});
+    } else if (field_is(f, "vt.hist")) {
+        if (v->hn >= v->hmax || !load_line(f, &v->hist[v->hn]))
+            return false;
+        v->hn++;
+    } else if (field_is(f, "vt.command")) {
+        to->command = iclamp((int)f->num, 0, VT_COMMANDS - 1);
+    } else if (field_is(f, "vt.command.began")) {
+        v->commands[to->command].began = (uint64_t)f->num;
+    } else if (field_is(f, "vt.command.took")) {
+        v->commands[to->command].took = (uint64_t)f->num;
+    } else if (field_is(f, "vt.command.status")) {
+        v->commands[to->command].status = (int)f->num;
+    } else if (field_is(f, "vt.command.state")) {
+        v->commands[to->command].state = f->num == VT_RUNS ? VT_RUNS : f->num == VT_DONE ? VT_DONE : VT_ASKED;
+    }
+    return true;
+}
+
+bool vt_loaded(VtLoad *to)
+{
+    Vt *v = to->vt;
+    if (!v || to->main != v->rows || to->alt != v->rows)
+        return false;
+    v->x = iclamp(v->x, 0, v->cols - 1);
+    v->y = iclamp(v->y, 0, v->rows - 1);
+    v->bot = iclamp(v->bot, 0, v->rows - 1);
+    v->top = iclamp(v->top, 0, v->bot);
+    v->gl = v->gl == 1;
+    v->saved[0].gl = v->saved[0].gl == 1;
+    v->saved[1].gl = v->saved[1].gl == 1;
+    if (v->state < S_GROUND || v->state > S_STR_ESC || v->np < 0 || v->np > LEN(v->p) || v->need < 0 || v->need > 3) {
+        v->state = S_GROUND; /* the rest of the sequence is seen as text */
+        v->np = v->need = 0;
+    }
+    return true;
+}

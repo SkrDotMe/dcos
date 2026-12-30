@@ -337,6 +337,7 @@ it, a panel shows what can follow, and a click on it does the same. The keys are
 | `y` | copy what the chosen command wrote, or else the last one |
 | `x`, `q` | close the program, quit |
 | `d` | detach: leave everything running |
+| `U` | take a new version of dcos into use, and [the programs go on](#leaving-and-coming-back) |
 | `,` | the settings |
 | `Ctrl+Space` | send `Ctrl+Space` to the program (dc96 opens its Start menu with it) |
 
@@ -736,9 +737,17 @@ one moves it there. `dcos --temp` starts a temporary dcos beside it instead, whi
 cannot be detached and ends with its terminal. A dcos inside dcos cannot be either.
 
 A session goes on with the version of dcos it was started with, also when you update dcos
-and come back. A card then tells it, and `dcos 0.34.0 (0.35.0 is installed)` stays on the last
-line. To use the new one, quit with `Ctrl+Space` `q` and start dcos again. A
-[layout](#layouts) saved before that opens the same programs.
+and come back. A card then tells it, and `dcos 0.45.0 (0.46.0 is installed)` stays on the last
+line. `Ctrl+Space` `U`, a click on that line, or `dcos --do update` from a script takes the
+new version into use, and **the programs go on**: the music plays, a command runs to its
+end and an SSH connection stays. Tabs, what has scrolled away, undo and what was copied stay
+too. dcos never does it by itself.
+
+First the new version tries, beside the old one, whether it can go on from there. If not, nothing
+is changed and a card tells so. Then quit with `Ctrl+Space` `q` and start dcos again; a
+[layout](#layouts) saved before that opens the same programs. It is the same for a session that is
+older than 0.45.0, as that does not know how to do this. While files are being copied or moved,
+an update has to wait. The other dc programs that run in tabs are not updated: start them again.
 
 Programs that run already do not hear of a new SSH agent or display; the ones that are
 started after coming back do.
@@ -1022,6 +1031,7 @@ dcos --do beside "tail -f server.log"
 | `close TAB` | closes a tab, without asking |
 | `list` | the programs: number, name, state (`idle`, `busy` or `ended`), folder and `*` for the chosen one, with tabs between them |
 | `chosen` | the marked files, or else the one under the cursor, one on a line |
+| `update` | takes a new version of dcos into use when one is installed; the programs go on |
 
 `TAB` is the number or the name of a tab, or `.` for the chosen one. If there are many programs on a
 tab, `2.1` is the first one of tab 2, and `2` the one that had the keys. `name` can give each of them a

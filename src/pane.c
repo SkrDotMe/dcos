@@ -410,3 +410,89 @@ void panes_reap(void)
         if (waitpid(closed[i], NULL, WNOHANG) != 0)
             closed[i--] = closed[--nclosed];
 }
+
+/* ---- to another version of dcos ---------------------------------------- */
+
+#define KEPT(kind, m) MEMBER("pane.", Pane, kind, m)
+static const Member kept[] = {
+    KEPT(M_CHARS, name), KEPT(M_CHARS, label), KEPT(M_STRING, later), KEPT(M_STRING, file), KEPT(M_STRING, dir), KEPT(M_YES, plain),
+    KEPT(M_YES, once), KEPT(M_YES, told), KEPT(M_INT, fd), KEPT(M_INT, pid), KEPT(M_INT, status), KEPT(M_INT, view), KEPT(M_LONG, seen),
+    KEPT(M_UINT, block), KEPT(M_STRING, was_in), KEPT(M_LONG, wrote), KEPT(M_LONG, writing_since), KEPT(M_LONG, look_at),
+    KEPT(M_YES, entered), KEPT(M_INT, home), KEPT(M_INT, job), KEPT(M_LONG, job_since), KEPT(M_CHARS, job_name), KEPT(M_YES, takes_keys),
+    KEPT(M_YES, tells), KEPT(M_INT, job_status), KEPT(M_LONG, job_took), KEPT(M_REAL, used), KEPT(M_INT, cpu), KEPT(M_YES, used_known),
+};
+
+void pane_save(const Pane *p, State *s)
+{
+    state_num(s, "pane.new", 1);
+    state_members(s, p, kept, LEN(kept));
+    state_num(s, "pane.note", p->note);
+    state_data(s, "pane.out", p->out, p->on);
+    vt_save(p->vt, s);
+}
+
+Pane *pane_empty(void)
+{
+    Pane *p = xcalloc(1, sizeof *p);
+    p->fd = p->cpu = p->job_status = -1;
+    return p;
+}
+
+bool pane_load(Pane *p, VtLoad *vt, const Field *f)
+{
+    if (strncmp(f->key, "vt.", 3) == 0)
+        return vt_load(vt, f);
+    if (field_member(f, p, kept, LEN(kept)))
+        return true;
+    if (field_is(f, "pane.note"))
+        p->note = f->num >= NOTE_NONE && f->num <= NOTE_ENDED ? (Note)f->num : NOTE_NONE;
+    if (field_is(f, "pane.out") && f->n) {
+        p->out = xrealloc(p->out, f->n);
+        memcpy(p->out, f->data, p->on = f->n);
+    }
+    return true;
+}
+
+bool pane_loaded(Pane *p, VtLoad *vt)
+{
+    if (!vt_loaded(vt) || !p->name[0])
+        return false;
+    p->vt = vt->vt;
+    p->vt->reply = to_program;
+    p->vt->clipboard = to_clipboard;
+    p->vt->ctx = p;
+    if (!p->dir)
+        p->dir = xstrdup("/");
+    p->view = iclamp(p->view, 0, vt_history(p->vt));
+    p->changed = true;
+    return true;
+}
+
+bool pane_go_on(Pane *p) { return p->fd < 0 || term_watch(p->fd, readable, p); }
+
+void panes_adopt(Pane *const *known, int n, const pid_t *others, int nothers)
+{
+    char path[64], b[4096];
+    snprintf(path, sizeof path, "/proc/self/task/%d/children", (int)getpid());
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    ssize_t got = fd >= 0 ? read(fd, b, sizeof b - 1) : -1;
+    if (fd >= 0)
+        close(fd);
+    if (got <= 0)
+        return;
+    b[got] = 0;
+    for (char *s = b, *end; ; s = end) {
+        long pid = strtol(s, &end, 10);
+        if (end == s)
+            break;
+        bool mine = pid <= 0;
+        for (int i = 0; i < n; i++)
+            mine |= known[i]->pid == pid;
+        for (int i = 0; i < nothers; i++)
+            mine |= others[i] == pid;
+        if (mine)
+            continue;
+        closed = xrealloc(closed, (size_t)(nclosed + 1) * sizeof *closed);
+        closed[nclosed++] = (pid_t)pid;
+    }
+}

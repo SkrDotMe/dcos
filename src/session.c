@@ -95,6 +95,13 @@ int session_find(int *listener, char *why, size_t size)
 
 void session_remove(void) { unlink(address.sun_path); }
 
+bool session_go_on(void)
+{
+    char dir[90], why[300];
+    address.sun_family = AF_UNIX;
+    return find_dir(dir, sizeof dir, why, sizeof why) && fmt(address.sun_path, sizeof address.sun_path, "%s/session", dir);
+}
+
 void hello_init(Hello *h)
 {
     static const char *const kept[ENV_KEPT] = {"SSH_AUTH_SOCK", "SSH_CONNECTION", "SSH_TTY", "DISPLAY",

@@ -1,4 +1,4 @@
-.TH DCOS 1 "December 2026" "dcos 0.44.0"
+.TH DCOS 1 "December 2026" "dcos 0.45.0"
 .SH NAME
 dcos \- the dc programs and your files in one terminal
 .SH SYNOPSIS
@@ -51,7 +51,10 @@ A tab tells when a program that is not seen rings the bell, is ready with a comm
 is quiet or has ended. What happened while detached is shown when coming back.
 .PP
 A session goes on with the version it was started with, also after an update. The last line
-and a card then tell which version is installed. Quit and start dcos again to use it.
+and a card then tell which version is installed.
+.B Ctrl+Space U
+takes it into use, and the programs go on. If the new version cannot go on from there, nothing is
+changed: quit and start dcos again to use it.
 .SH OPTIONS
 .TP
 .BR \-t ", " \-\-theme " \fINAME\fR"
@@ -213,6 +216,9 @@ Print the tabs: number, name, state (idle, busy or ended), folder, and * for the
 .TP
 .B chosen
 Print the marked files, or else the one under the cursor.
+.TP
+.B update
+Take a new version of dcos into use when one is installed. The programs go on.
 .PP
 .I TAB
 is the number or the name of a tab, or . for the chosen one.

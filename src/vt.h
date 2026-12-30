@@ -4,6 +4,7 @@
 #ifndef DCOS_VT_H
 #define DCOS_VT_H
 
+#include "state.h"
 #include "util.h"
 
 /* Colours: VC_DEFAULT, VC_INDEX | 0..255, or 0xRRGGBB. */
@@ -108,6 +109,13 @@ int vt_key(const Vt *v, int key, int mods, char out[32]);
 int vt_mouse(const Vt *v, int act, int btn, int wheel, int mods, int x, int y, char out[32]);
 /* Text pasted into the program, in brackets if it asked for them. */
 char *vt_paste(const Vt *v, const char *s, size_t n, size_t *len);
+
+/* All of it for another version of dcos, and back again: each field that begins with "vt." is
+ * given to vt_load, and in the end vt_loaded tells whether it is a whole one. */
+void vt_save(const Vt *v, State *s);
+typedef struct { Vt *vt; int cols, rows, main, alt, p, command; } VtLoad; /* all 0 in the beginning */
+bool vt_load(VtLoad *to, const Field *f);
+bool vt_loaded(VtLoad *to);
 
 /* Columns a code point takes in the terminal: 0, 1 or 2. */
 int vt_width(uint32_t cp);

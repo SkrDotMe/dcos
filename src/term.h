@@ -2,6 +2,7 @@
 #ifndef DCOS_TERM_H
 #define DCOS_TERM_H
 
+#include "state.h"
 #include "util.h"
 
 enum { MOD_SHIFT = 1, MOD_ALT = 2, MOD_CTRL = 4 };
@@ -50,5 +51,11 @@ void term_set_clipboard(const char *s, size_t n); /* OSC 52 */
  * closed) and then returns true with an EV_NONE event. */
 bool term_watch(int fd, void (*ready)(void *ctx), void *ctx);
 void term_unwatch(int fd);
+
+/* The terminal to another version of dcos, as it is. */
+void term_save(State *s);
+bool term_load(const Field *f);  /* false if the field is not about the terminal */
+void term_inherit(bool yes);     /* may the program that comes in the place of this one use it? */
+void term_go_on(void);           /* after term_init */
 
 #endif

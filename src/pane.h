@@ -73,4 +73,14 @@ void pane_dir(const Pane *p, char *out, size_t size);
 void panes_reap(void); /* waits for the programs of closed panes */
 const char *login_shell(void);
 
+/* For another version of dcos, which goes on with the same programs. Its fields begin with
+ * "pane." or "vt.", and "pane.new" is the first one. */
+void pane_save(const Pane *p, State *s);
+Pane *pane_empty(void);
+bool pane_load(Pane *p, VtLoad *vt, const Field *f);
+bool pane_loaded(Pane *p, VtLoad *vt);
+bool pane_go_on(Pane *p); /* reads the program again */
+/* Waits also for the other child processes that this one had before it was another version. */
+void panes_adopt(Pane *const *known, int n, const pid_t *others, int nothers);
+
 #endif

@@ -617,3 +617,56 @@ bool term_poll(Event *ev, int timeout)
             return true;
     }
 }
+
+/* ---- to another version of dcos ---------------------------------------- */
+
+void term_save(State *s)
+{
+    if (out_fd < 0)
+        return;
+    state_num(s, "term.in", in_fd);
+    state_num(s, "term.out", out_fd);
+    state_num(s, "term.mouse", has_mouse);
+    state_num(s, "term.paste_open", paste_open);
+    state_data(s, "term.was", &saved_tio, sizeof saved_tio);
+    state_data(s, "term.input", in, in_len);
+    state_data(s, "term.queue", queue, queued);
+}
+
+bool term_load(const Field *f)
+{
+    if (strncmp(f->key, "term.", 5) != 0)
+        return false;
+    if (field_is(f, "term.in"))
+        in_fd = (int)f->num;
+    else if (field_is(f, "term.out"))
+        out_fd = (int)f->num;
+    else if (field_is(f, "term.mouse"))
+        has_mouse = f->num != 0;
+    else if (field_is(f, "term.paste_open"))
+        paste_open = f->num != 0;
+    else if (field_is(f, "term.was") && f->n == sizeof saved_tio)
+        memcpy(&saved_tio, f->data, sizeof saved_tio);
+    else if (field_is(f, "term.input") && f->n)
+        memcpy(in = xrealloc(in, in_cap = f->n + 4096), f->data, in_len = f->n);
+    else if (field_is(f, "term.queue") && f->n)
+        memcpy(queue = xrealloc(queue, queue_cap = f->n * 2), f->data, queued = f->n);
+    return true;
+}
+
+void term_inherit(bool yes)
+{
+    if (out_fd < 0)
+        return;
+    fcntl(in_fd, F_SETFD, yes ? 0 : FD_CLOEXEC);
+    fcntl(out_fd, F_SETFD, yes ? 0 : FD_CLOEXEC);
+}
+
+void term_go_on(void)
+{
+    if (out_fd < 0)
+        return;
+    active = 1;
+    terminal_no++;
+    in_at = now_ms();
+}
