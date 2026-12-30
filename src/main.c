@@ -48,7 +48,7 @@
 #include "term.h"
 #include "text.h"
 
-#define VERSION "0.50.0"
+#define VERSION "0.51.0"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -1392,6 +1392,15 @@ static void follow_cd(Pane *p)
 static bool naming_in(const Pane *p);
 
 static bool load_own(void);
+static bool know_apps(void);
+
+static const char *apps_path(void)
+{
+    static char path[PATH_SIZE];
+    if (!path[0])
+        apps_file(path, sizeof path);
+    return path;
+}
 
 static void look_after_panes(void)
 {
@@ -1409,6 +1418,8 @@ static void look_after_panes(void)
             unknown_setting();
         if (p->file && strcmp(p->file, own_file) == 0)
             load_own();
+        if (p->file && mode == M_MAIN && strcmp(p->file, apps_path()) == 0)
+            know_apps();
         if (looked) {
             p->note = NOTE_NONE;
             drop_cards_of(p);
@@ -2998,12 +3009,16 @@ static void box_bar(int y, int total, int first, int n)
 
 static int listed[128], nlisted;
 static char with_file[PATH_SIZE]; /* "open with" */
+static bool own_apps;             /* the user's own programs are listed, not the dc programs */
 
+/* A search finds from both lists, and so does the check at the start. */
 static void list_apps(void)
 {
     nlisted = 0;
     for (int i = 0; i < napps && nlisted < LEN(listed); i++)
-        if (!typed[0] || strcasestr(apps[i].name, typed) || strcasestr(apps[i].about, typed))
+        if (mode != M_BOOT && !searching ? apps[i].family != own_apps
+                                         : !typed[0] || strcasestr(apps[i].name, typed) || strcasestr(apps[i].about, typed)
+                                               || (!apps[i].family && strcasestr(apps[i].command, typed)))
             listed[nlisted++] = i;
     pick = iclamp(pick, 0, imax(nlisted - 1, 0));
 }
@@ -3028,8 +3043,8 @@ static void draw_app(int x, int y, int w, const App *a, bool selected)
         x += 2; /* the rest has the same room as without them */
         w -= 2;
     }
-    scr_text(x + 1, y, 13, s, a->name);
-    if (mode == M_APPS && !searching && have && app_letter(a)) {
+    scr_text(x + 1, y, a->family ? 13 : 23, s, a->name); /* the version of others is not known */
+    if (mode == M_APPS && !searching && a->family && have && app_letter(a)) {
         Style k = selected ? s : scr_style(DK_ACCENT, DK_PANEL, 0);
         k.attr |= VA_BOLD | VA_UNDERLINE;
         scr_text(x + 3, y, 1, k, a->name + 2);
@@ -3038,27 +3053,49 @@ static void draw_app(int x, int y, int w, const App *a, bool selected)
     scr_text(x + 25, y, 3, selected ? s : scr_style(have ? DK_GOOD : DK_FAINT, DK_PANEL, VA_BOLD), have ? icon_or(I_CHECK, "OK") : "-");
     const char *n = mode == M_BOOT ? changes[a->change] : "";
     int nw = *n ? (int)strlen(n) + 1 : 0;
-    scr_text(x + 29, y, w - 30 - nw, s, a->about);
+    scr_text(x + 29, y, w - 30 - nw, s, a->about[0] || a->family ? a->about : a->command);
     if (nw)
         scr_text(x + w - nw, y, nw, selected ? s : scr_style(DK_WARN, DK_PANEL, VA_BOLD), n);
+}
+
+/* The names of the two lists, as tabs. Where they are, for the mouse. */
+static int apps_tabs[3];
+
+static void draw_apps_tabs(int x, int y, int w)
+{
+    static const char *const names[] = {" dc programs ", " Your own "};
+    int at = x;
+    for (int i = 0; i < 2; i++) {
+        apps_tabs[i] = at;
+        at += scr_text(at, y, x + w - at, i == own_apps ? scr_selected() : scr_style(DK_DIM, DK_PANEL, 0), names[i]);
+    }
+    apps_tabs[2] = at;
+    at += 1 + scr_text(at + 1, y, x + w - at - 1, scr_style(DK_ACCENT, DK_PANEL, VA_BOLD), "Tab");
+    const char *t = own_apps ? "" : index_of(replaced) >= 0 ? "letter after dc: starts it" : !npanes ? "letter after dc: starts it" : "letter: a new tab, CAPITAL: this tab";
+    int n = scr_width(t);
+    if (at + 2 + n <= x + w)
+        scr_text(x + w - n, y, n, scr_style(DK_DIM, DK_PANEL, 0), t);
 }
 
 static void draw_apps(bool boot)
 {
     char t[200];
+    int most[2] = {0};
     list_apps();
-    open_box(72 + (icons_on() ? 2 : 0), nlisted + (boot ? 7 : 5), titled(I_START, boot ? "dcos " VERSION : with_file[0] ? "Open with" : index_of(replaced) >= 0 ? "Replace the program" : "Programs"));
+    for (int i = 0; i < napps; i++)
+        most[apps[i].family]++;
+    /* It stays the same size when the list is changed or searched. */
+    open_box(72 + (icons_on() ? 2 : 0), boot ? nlisted + 7 : imin(imax(most[0], most[1]), LEN(listed)) + 6, titled(I_START, boot ? "dcos " VERSION : with_file[0] ? "Open with" : index_of(replaced) >= 0 ? "Replace the program" : "Programs"));
     int x = box.x + 1, w = box.w - 2, y = box.y + 1;
     if (boot)
         snprintf(t, sizeof t, "Looking for the dc programs in $PATH");
-    else if (searching)
-        snprintf(t, sizeof t, "/%s", typed);
-    else if (index_of(replaced) >= 0)
-        snprintf(t, sizeof t, "The letter after dc or Enter: in place of %s, / searches", called(replaced));
     else
-        snprintf(t, sizeof t, npanes ? "dc letter or Enter: a new tab, capital or Tab: this tab, / searches" : "The letter after dc or Enter starts, / searches");
-    scr_text(x + 1, y, w - 2, scr_style(!boot && searching ? DK_WARN : DK_DIM, DK_PANEL, 0), t);
-    box.n = imax(box.h - (boot ? 7 : 5), 1);
+        snprintf(t, sizeof t, "/%s", typed);
+    if (boot || searching)
+        scr_text(x + 1, y, w - 2, scr_style(boot ? DK_DIM : DK_WARN, DK_PANEL, 0), t);
+    else
+        draw_apps_tabs(x + 1, y, w - 2);
+    box.n = imax(box.h - (boot ? 7 : 6), 1);
     box.top = boot ? 0 : iclamp(box.top, pick - box.n + 1, pick);
     box.top = iclamp(box.top, 0, imax(nlisted - box.n, 0));
     for (int i = 0; i < box.n && box.top + i < nlisted; i++)
@@ -3068,7 +3105,30 @@ static void draw_apps(bool boot)
         snprintf(t, sizeof t, "%d of %d programs ready", apps_found(), apps_family());
         scr_text(x + 1, box.y + box.h - 3, w - 2, scr_style(DK_BRIGHT, DK_PANEL, VA_BOLD), t);
         scr_text(x + 1, box.y + box.h - 2, w - 2, scr_style(DK_ACCENT, DK_PANEL, 0), "Press any key");
+        return;
     }
+    if (!nlisted)
+        scr_text(x + 1, y + 2, w - 2, scr_style(DK_DIM, DK_PANEL, 0), searching ? "Nothing in either list" : "None yet. n adds one, such as top");
+    Hint h[8];
+    int n = 0;
+    bool in_place = index_of(replaced) >= 0;
+    if (!own_apps || searching)
+        h[n++] = (Hint){"Up Down", "choose"};
+    if (nlisted) {
+        h[n++] = (Hint){"Enter", in_place ? "in its place" : npanes ? "new tab" : "start"};
+        if (npanes && !in_place)
+            h[n++] = (Hint){"Space", "this tab"};
+    }
+    if (own_apps && !searching) {
+        h[n++] = (Hint){"n", "add"};
+        if (nlisted)
+            h[n++] = (Hint){"Del", "remove"};
+        h[n++] = (Hint){"e", "edit"};
+    }
+    if (!searching)
+        h[n++] = (Hint){"/", "search"};
+    h[n++] = (Hint){"Esc", "back"};
+    draw_hints(x + 1, box.y + box.h - 2, w - 2, h, n);
 }
 
 static void draw_news(void)
@@ -3281,7 +3341,7 @@ static void draw_help(void)
 typedef enum { P_TAB, P_LAYOUT, P_FOLDER, P_OWN, P_ACTION, P_APP, P_FILE } PickKind;
 typedef struct { PickKind kind; int ref, score; } Pick;
 
-enum { OWN_LOAD = 1, OWN_SAVE, OWN_SAVER, OWN_IDLE, OWN_SHELL, OWN_RUN, OWN_ICONS, OWN_WINDOW, OWN_ACTIONS, OWN_SETTINGS, OWN_PLAY, OWN_NEXT, OWN_PREVIOUS, OWN_GROUP_NAME, OWN_GROUP_COLOR, OWN_FOLD /* and FOLDS of them */ };
+enum { OWN_LOAD = 1, OWN_SAVE, OWN_SAVER, OWN_IDLE, OWN_SHELL, OWN_RUN, OWN_ICONS, OWN_WINDOW, OWN_ACTIONS, OWN_PROGRAMS, OWN_SETTINGS, OWN_PLAY, OWN_NEXT, OWN_PREVIOUS, OWN_GROUP_NAME, OWN_GROUP_COLOR, OWN_FOLD /* and FOLDS of them */ };
 
 static const struct {
     const char *name, *key;
@@ -3324,6 +3384,7 @@ static const struct {
     {"Settings", ",", IN_FILES, ',', I_SETTINGS},
     {"Settings: edit the file as text", "", OWN, OWN_SETTINGS, I_SETTINGS},
     {"Your own actions: edit the file", "", OWN, OWN_ACTIONS, I_SETTINGS},
+    {"Your own programs: start, add, remove", "", OWN, OWN_PROGRAMS, I_START},
     {"Bookmark this folder, or not", "b", IN_FILES, 'b', I_BOOKMARK},
     {"Save the layout: this folder and its programs", "", OWN, OWN_SAVE, I_SAVE},
     {"Show or hide the load", "", OWN, OWN_LOAD, I_LOAD},
@@ -4316,7 +4377,7 @@ static void ask(const char *label, const char *text, void (*done)(const char *),
     prompt.done = done;
     prompt.changed = changed;
     message[0] = 0;
-    asked_in = mode == M_GLANCE ? M_GLANCE : M_MAIN;
+    asked_in = mode == M_GLANCE || mode == M_APPS ? mode : M_MAIN;
     mode = M_PROMPT;
 }
 
@@ -4333,7 +4394,7 @@ static void confirm(void (*yes)(void), const char *f, ...)
     answers[0] = (Hint){"y", "yes"};
     answers[1] = (Hint){"n", "no"};
     nanswers = 2;
-    asked_in = mode == M_GLANCE ? M_GLANCE : M_MAIN;
+    asked_in = mode == M_GLANCE || mode == M_APPS ? mode : M_MAIN;
     mode = M_CONFIRM;
 }
 
@@ -4695,8 +4756,21 @@ static void open_themes(void)
     mode = M_THEMES;
 }
 
+/* The user's list may have been changed by hand. */
+static bool know_apps(void)
+{
+    if (!apps_again())
+        return false;
+    if (apps_problem[0])
+        complain("%s", apps_problem);
+    dirty = true;
+    return true;
+}
+
 static void open_apps(const char *file)
 {
+    know_apps();
+    own_apps = false;
     replaced = NULL;
     snprintf(with_file, sizeof with_file, "%s", file ? file : "");
     typed[0] = 0;
@@ -6180,9 +6254,10 @@ static void start_app(const App *a, bool there)
 static void start_picked(bool there)
 {
     list_apps();
+    if (!nlisted)
+        return;
     mode = M_MAIN;
-    if (nlisted)
-        start_app(&apps[listed[pick]], there);
+    start_app(&apps[listed[pick]], there);
 }
 
 /* A capital letter starts it on this tab. */
@@ -6196,9 +6271,113 @@ static void start_letter(int key)
         }
 }
 
+/* ---- the user's own programs ------------------------------------------- */
+
+static char new_command[512], old_app[32];
+
+static void show_own_app(const char *name)
+{
+    know_apps();
+    mode = M_APPS;
+    own_apps = true;
+    searching = false;
+    typed[0] = 0;
+    list_apps();
+    for (int i = 0; i < nlisted; i++)
+        if (strcmp(apps[listed[i]].name, name) == 0)
+            pick = i;
+}
+
+static void new_app_named(const char *text)
+{
+    char b[256];
+    snprintf(b, sizeof b, "%s", text);
+    const char *name = trim(b);
+    if (!*name)
+        return;
+    know_apps();
+    const App *a = app_named(name);
+    if (strlen(name) > 30 || strpbrk(name, "[]"))
+        complain("The name can have 30 letters, and not [ or ]");
+    else if (a)
+        complain("%s is already in the list%s", name, a->family ? " of the dc programs" : "");
+    else if (!app_add(name, new_command))
+        complain("Not saved: %s", strerror(errno));
+    else
+        say("%s is in the list", name);
+    show_own_app(name);
+}
+
+/* The name that is offered: "sudo htop -d 5" gives htop. */
+static void new_app(const char *text)
+{
+    char b[sizeof new_command], word[31] = "", *next = b;
+    snprintf(b, sizeof b, "%s", text);
+    char *s = trim(b);
+    if (!*s)
+        return;
+    snprintf(new_command, sizeof new_command, "%s", s);
+    if (!app_there(new_command)) {
+        new_command[strcspn(new_command, " \t")] = 0;
+        complain("There is no program %s", new_command);
+        return;
+    }
+    next = s;
+    for (char *w; (w = strsep(&next, " \t"));)
+        if (*w && !strchr(w, '=') && strcmp(w, "sudo") && strcmp(w, "doas") && strcmp(w, "env")) {
+            snprintf(word, sizeof word, "%.30s", path_base(w));
+            break;
+        }
+    ask("Its name in the list:", word, new_app_named, NULL);
+}
+
+static void remove_app(void)
+{
+    if (app_remove(old_app))
+        say("%s is not in the list any more", old_app);
+    else
+        complain("Not saved: %s", strerror(errno));
+    show_own_app("");
+}
+
+/* True if the key was for the list of the user's own programs. */
+static bool own_apps_key(const Event *ev)
+{
+    if (!own_apps || searching || ev->mods & ~MOD_SHIFT)
+        return false;
+    list_apps();
+    switch (ev->key) {
+    case 'n': case '+': ask("Command of the program, such as top:", "", new_app, NULL); return true;
+    case K_DEL:
+        if (nlisted) {
+            snprintf(old_app, sizeof old_app, "%s", apps[listed[pick]].name);
+            confirm(remove_app, "Take %s out of the list? The program itself stays", old_app);
+        }
+        return true;
+    case 'e':
+        mode = M_MAIN;
+        open_settings_file(apps_path(), apps_document);
+        return true;
+    case 'q': mode = M_MAIN; return true;
+    case 'k': pick = imax(pick - 1, 0); return true;
+    case 'j': pick = imin(pick + 1, imax(nlisted - 1, 0)); return true;
+    }
+    return ev->key > ' ' && ev->key < 127 && ev->key != '/'; /* the letters start nothing here */
+}
+
+static void other_apps(bool own)
+{
+    own_apps = own;
+    searching = false;
+    typed[0] = 0;
+    pick = box.top = 0;
+}
+
 static void apps_key(const Event *ev)
 {
     size_t n = strlen(typed);
+    if (own_apps_key(ev))
+        return;
     switch (ev->key) {
     case K_ESC:
         if (!searching)
@@ -6213,7 +6392,8 @@ static void apps_key(const Event *ev)
     case K_HOME: pick = 0; break;
     case K_END: pick = napps; break;
     case K_ENTER: start_picked(false); break;
-    case K_TAB: start_picked(true); break;
+    case ' ': start_picked(true); break;
+    case K_TAB: other_apps(!own_apps); break;
     case K_BACKSPACE:
         searching = n > 0;
         if (n)
@@ -6223,7 +6403,7 @@ static void apps_key(const Event *ev)
         if (ev->mods & MOD_CTRL && ev->key == 'c')
             mode = M_MAIN;
         else if (!searching && ev->key == '/')
-            searching = true;
+            searching = true, pick = 0;
         else if (!searching && !(ev->mods & ~MOD_SHIFT))
             start_letter(ev->key);
         else if (ev->key > ' ' && ev->key < 127 && !ev->mods && n + 1 < sizeof typed) {
@@ -6232,7 +6412,8 @@ static void apps_key(const Event *ev)
             pick = 0;
         }
     }
-    pick = iclamp(pick, 0, imax(napps - 1, 0));
+    if (mode == M_APPS)
+        list_apps(); /* the choice stays in it */
 }
 
 static void keep_theme(bool for_all)
@@ -6711,6 +6892,7 @@ static void do_own(int what)
     case OWN_ICONS: toggle_icons(); break;
     case OWN_WINDOW: next_files_place(); break;
     case OWN_ACTIONS: edit_own(); break;
+    case OWN_PROGRAMS: open_apps(NULL); own_apps = true; break;
     case OWN_SETTINGS: edit_settings(); break;
     case OWN_PLAY: tell_dcamp("toggle"); break;
     case OWN_NEXT: tell_dcamp("next"); break;
@@ -7010,6 +7192,9 @@ static void box_mouse(const Event *ev)
             close_news();
         } else if (mode == M_BOOT || mode == M_HELP || (!in && mode == M_APPS)) {
             mode = M_MAIN;
+        } else if (mode == M_APPS && row == -2) {
+            if (!searching && ev->x >= apps_tabs[0] && ev->x < apps_tabs[2])
+                other_apps(ev->x >= apps_tabs[1]);
         } else if (!in) {
             use_theme(theme_before);
             mode = M_MAIN;

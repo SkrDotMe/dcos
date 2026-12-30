@@ -198,15 +198,22 @@ bool in_path(const char *program, char *out, size_t size)
     return ok;
 }
 
-static void locate(App *a)
+static bool find_command(const char *command, char *out, size_t size)
 {
     char cmd[512];
-    snprintf(cmd, sizeof cmd, "%s", a->command);
+    snprintf(cmd, sizeof cmd, "%s", command);
     cmd[strcspn(cmd, " \t")] = 0;
     if (strpbrk(cmd, "='\"$`(){};&|<>~\\")) /* more than a name: let the shell see to it */
-        snprintf(a->path, sizeof a->path, "%s", cmd);
-    else
-        in_path(cmd, a->path, sizeof a->path);
+        return fmt(out, size, "%s", cmd);
+    return in_path(cmd, out, size);
+}
+
+static void locate(App *a) { find_command(a->command, a->path, sizeof a->path); }
+
+bool app_there(const char *command)
+{
+    char where[PATH_SIZE];
+    return find_command(command, where, sizeof where);
 }
 
 typedef struct {
@@ -402,15 +409,28 @@ static bool remember(void)
     return changed || first;
 }
 
-bool apps_load(void)
+static struct stat read_at; /* the user's list when it was read */
+
+static struct stat list_now(void)
 {
+    char path[PATH_SIZE];
+    struct stat st;
+    apps_file(path, sizeof path);
+    if (!path[0] || stat(path, &st) != 0)
+        memset(&st, 0, sizeof st);
+    return st;
+}
+
+static void read_all(void)
+{
+    read_at = list_now();
     free(apps);
     apps = NULL;
     napps = 0;
     apps_problem[0] = 0;
     for (int i = 0; i < LEN(family); i++) {
         App *a = add_app(family[i].name);
-        a->dc = true;
+        a->family = a->dc = true;
         snprintf(a->files, sizeof a->files, "%s", family[i].files);
         snprintf(a->about, sizeof a->about, "%s", family[i].about);
     }
@@ -427,7 +447,188 @@ bool apps_load(void)
             apps[i].dc = false;
     }
     close_dirs();
+}
+
+bool apps_load(void)
+{
+    read_all();
     return remember();
+}
+
+bool apps_again(void)
+{
+    struct stat st = list_now();
+    if (st.st_ino == read_at.st_ino && st.st_size == read_at.st_size && st.st_mtim.tv_sec == read_at.st_mtim.tv_sec
+        && st.st_mtim.tv_nsec == read_at.st_mtim.tv_nsec)
+        return false;
+    App *old = apps;
+    int n = napps;
+    apps = NULL;
+    read_all();
+    /* The programs are the same: their versions are known. */
+    for (int i = 0; i < n; i++) {
+        App *a = app_named(old[i].name);
+        if (a && a->dc && strcmp(a->path, old[i].path) == 0)
+            snprintf(a->version, sizeof a->version, "%s", old[i].version);
+    }
+    free(old);
+    return true;
+}
+
+/* ---- changing the user's list ------------------------------------------ */
+
+static const char explained[] =
+    "# Your own programs for dcos: Ctrl+Space a and then Tab lists them. There n adds\n"
+    "# one and Del removes one, or write them here:\n"
+    "#\n"
+    "# [vim]                   the name in the list\n"
+    "# command = vim -p        how it is started, by the shell\n"
+    "# files = c h py text     the files that it opens: extensions, and text for any\n"
+    "#                         text file. It can be left out\n"
+    "# about = Text editor     what is told of it. It can be left out\n"
+    "#\n"
+    "# With the name of a dc program, such as [dcjson], these lines change that one.\n";
+
+bool apps_document(const char *path)
+{
+    char dir[PATH_SIZE];
+    struct stat st;
+    if (stat(path, &st) == 0)
+        return true;
+    snprintf(dir, sizeof dir, "%.*s", (int)(strrchr(path, '/') - path), path);
+    if (!make_dirs(dir))
+        return false;
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+    if (fd < 0)
+        return false;
+    bool ok = write(fd, explained, sizeof explained - 1) == (ssize_t)sizeof explained - 1;
+    return close(fd) == 0 && ok;
+}
+
+/* The whole list as text, or NULL and errno. */
+static char *list_text(const char *path, size_t *n, mode_t *rights)
+{
+    struct stat st;
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return NULL;
+    char *s = NULL;
+    *n = 0;
+    if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size < 1 << 20) {
+        s = xrealloc(NULL, (size_t)st.st_size + 1);
+        *rights = st.st_mode & 0777;
+        ssize_t k;
+        while (*n < (size_t)st.st_size && (k = read(fd, s + *n, (size_t)st.st_size - *n)) > 0)
+            *n += (size_t)k;
+        s[*n] = 0;
+        if (*n != (size_t)st.st_size || strlen(s) != *n) { /* not all of it, or not text */
+            free(s);
+            s = NULL;
+        }
+    }
+    close(fd);
+    if (!s)
+        errno = EINVAL;
+    return s;
+}
+
+/* In the place of the old one, or not at all. A link stays one. */
+static bool write_list(const char *path, const char *a, size_t an, const char *b, size_t bn, mode_t rights)
+{
+    char part[PATH_SIZE], *real = realpath(path, NULL);
+    bool fits = real && fmt(part, sizeof part, "%s.part", real);
+    FILE *f = fits ? fopen(part, "w") : NULL;
+    bool ok = f != NULL;
+    if (f) {
+        ok = fwrite(a, 1, an, f) == an && fwrite(b, 1, bn, f) == bn && fchmod(fileno(f), rights) == 0;
+        ok = fclose(f) == 0 && ok && rename(part, real) == 0;
+        if (!ok) {
+            int e = errno;
+            unlink(part);
+            errno = e;
+        }
+    }
+    free(real);
+    return ok;
+}
+
+bool app_add(const char *name, const char *command)
+{
+    char path[PATH_SIZE], add[700];
+    size_t n;
+    mode_t rights;
+    apps_file(path, sizeof path);
+    if (!path[0]) {
+        errno = ENOENT;
+        return false;
+    }
+    char *s = apps_document(path) ? list_text(path, &n, &rights) : NULL;
+    if (!s)
+        return false;
+    bool ok = fmt(add, sizeof add, "%s\n[%s]\ncommand = %s\n", n && s[n - 1] != '\n' ? "\n" : "", name, command);
+    if (ok)
+        ok = write_list(path, s, n, add, strlen(add), rights);
+    else
+        errno = ENAMETOOLONG;
+    free(s);
+    return ok;
+}
+
+/* Is the line, which ends at a newline, the beginning of a section, and of this one? */
+static bool begins(const char *line, const char *name, bool *its)
+{
+    line += strspn(line, " \t");
+    size_t n = strcspn(line, "]\n");
+    if (*line != '[' || line[n] != ']')
+        return false;
+    *its = n - 1 == strlen(name) && memcmp(line + 1, name, n - 1) == 0;
+    return true;
+}
+
+bool app_remove(const char *name)
+{
+    char path[PATH_SIZE];
+    size_t n, kept = 0;
+    mode_t rights;
+    bool its = false;
+    apps_file(path, sizeof path);
+    char *s = list_text(path, &n, &rights);
+    if (!s)
+        return false;
+    char *out = xrealloc(NULL, n + 1);
+    const char *held = NULL; /* empty lines and comments, which may belong to the next one */
+    for (const char *p = s; *p;) {
+        size_t k = strcspn(p, "\n");
+        k += p[k] == '\n';
+        const char *first = p + strspn(p, " \t\r");
+        bool was = its;
+        if (begins(p, name, &its)) {
+            if (was && held && !its) {
+                memcpy(out + kept, held, (size_t)(p - held));
+                kept += (size_t)(p - held);
+            }
+            held = NULL;
+        } else if (its) {
+            if (*first != '#' && *first != '\n' && *first)
+                held = NULL;
+            else if (!held)
+                held = p;
+        }
+        if (!its) {
+            memcpy(out + kept, p, k);
+            kept += k;
+        }
+        p += k;
+    }
+    if (its && held) { /* comments at the end of the file stay */
+        size_t k = strlen(held);
+        memcpy(out + kept, held, k);
+        kept += k;
+    }
+    bool ok = write_list(path, out, kept, "", 0, rights);
+    free(out);
+    free(s);
+    return ok;
 }
 
 int apps_found(void)

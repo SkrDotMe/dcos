@@ -400,14 +400,17 @@ name is kept in a layout, and `dcos --do` finds the tab by it.
 
 `Ctrl+Space` `a`, or `a` in the files, opens the list of programs. The letter after `dc`
 starts one at once: `a` is dcamp, `t` is dctop and `e` is dcedit. It is underlined in each name.
-A program that runs already is shown instead. `/` searches by the name and by what the
-program does, and the arrows and `Enter` choose one, which is the way to your own programs
-whose names do not begin with `dc`. The same letters work in *Open with* (`o` in the files).
+The arrows and `Enter` start one, too. A program that runs already is shown instead. The same
+letters work in *Open with* (`o` in the files).
 
-That gives the program a tab of its own. A capital letter, `Tab` in place of `Enter` or the middle button
+`Tab` changes to [your own programs](#your-own-programs), such as `top`, and back. There `n` adds one,
+`Del` removes one, and the arrows and `Enter` start one. `/` searches both lists, by the name and by
+what the program does.
+
+That gives the program a tab of its own. A capital letter, `Space` in place of `Enter` or the middle button
 starts it on the tab where you are, beside or below the others: `Ctrl+Space` `a` `T` brings dctop
-there. It is always a new one, so the same program can be on many tabs. `Tab` does this
-for a program that `:` has found, too.
+there. It is always a new one, so the same program can be on many tabs. In the
+search `:` it is `Tab` that does this for a program.
 
 `Ctrl+Space` `A` opens the same list to replace the program that has the keys: the new one comes to
 its place, and the others on the tab stay as they are. A shell that waits for a command is closed at
@@ -751,7 +754,7 @@ cannot be detached and ends with its terminal. A dcos inside dcos cannot be eith
 
 ```
 $ dcos --status
-dcos 0.50.0, detached
+dcos 0.51.0, detached
 
 TAB  PROGRAM     CPU   MEMORY
 1    shell      0.0%    5.1 M
@@ -770,7 +773,7 @@ of its numbers, and `tab` is what [`--do`](#orders-from-scripts) understands:
 
 ```json
 {
-  "version": "0.50.0",
+  "version": "0.51.0",
   "session": "default",
   "detached": true,
   "seconds": 3.0,
@@ -1056,7 +1059,10 @@ Font face.
 
 ### Your own programs
 
-`~/.config/dcos/apps`:
+`Ctrl+Space` `a` `Tab` lists them. `n` asks for a command, such as `top` or `ssh server`, and
+then for its name in the list. `Del` takes one out of the list, and the program itself stays.
+`e` opens the file where they are, and what you save there is in use at once.
+It is `~/.config/dcos/apps`:
 
 ```ini
 [vim]

@@ -12,6 +12,7 @@ typedef struct {
     char command[512];  /* for the shell; the file comes last */
     char files[768];    /* extensions, and "text" for any text file */
     char about[96];
+    bool family;        /* in the list of the dc programs, whatever its command is */
     bool dc;            /* of the dc family, not one of the user's own */
     bool ours;          /* a dc program, also when the user has given it options */
     char path[PATH_SIZE]; /* "" if it is not installed */
@@ -43,5 +44,14 @@ bool is_text(const char *path);
 bool can_run(const char *path);
 bool in_path(const char *program, char *out, size_t size);
 void apps_file(char *out, size_t size); /* where the user's list is */
+/* Reads the user's list if it is not the same as the last time: true then. */
+bool apps_again(void);
+/* Can the command be started: is its first word a program that is there? */
+bool app_there(const char *command);
+/* To the user's list, and out of it. False and errno. */
+bool app_add(const char *name, const char *command);
+bool app_remove(const char *name);
+/* Makes the file of the list, with an explanation in it, if it is not there. */
+bool apps_document(const char *path);
 
 #endif

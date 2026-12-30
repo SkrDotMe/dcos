@@ -1,4 +1,4 @@
-.TH DCOS 1 "December 2026" "dcos 0.50.0"
+.TH DCOS 1 "December 2026" "dcos 0.51.0"
 .SH NAME
 dcos \- the dc programs and your files in one terminal
 .SH SYNOPSIS
@@ -154,7 +154,7 @@ renames, also many marked files in the editor, and
 go back and forward. In a program every key goes to the program, except
 .BR Ctrl+Space ,
 which is followed by a command:
-.BR f " or " Tab " to the files, " i " for the place of the panel, " w " for all programs at a glance, " z " for the whole window, " a " for another program (its letter starts it on a new tab, the capital letter or Tab on this one), " A " to replace the program with another one, " s " for a shell below the program on the same tab, " v " for one at its right side, " o " and the arrows to the other programs of the tab, " b " to move the program to a tab of its own or to the tab before, " m " to turn the tab from side by side to one above the other and back, " M " to move programs and tabs, " g " to put the tab into a group, " G " to fold the group, " B " for frames, lines or bars around the programs, " x " to close, " [ " and " ] " for the commands of a shell, " y " to copy what one wrote, " / " to find in what the program has written, " c " to choose text in it, " P " to paste what was copied, " r " to name the tab, " , " for the settings (e there opens the file), " d " to detach, " q " to quit."
+.BR f " or " Tab " to the files, " i " for the place of the panel, " w " for all programs at a glance, " z " for the whole window, " a " for another program (its letter starts it on a new tab, the capital letter on this one; Tab lists your own programs), " A " to replace the program with another one, " s " for a shell below the program on the same tab, " v " for one at its right side, " o " and the arrows to the other programs of the tab, " b " to move the program to a tab of its own or to the tab before, " m " to turn the tab from side by side to one above the other and back, " M " to move programs and tabs, " g " to put the tab into a group, " G " to fold the group, " B " for frames, lines or bars around the programs, " x " to close, " [ " and " ] " for the commands of a shell, " y " to copy what one wrote, " / " to find in what the program has written, " c " to choose text in it, " P " to paste what was copied, " r " to name the tab, " , " for the settings (e there opens the file), " d " to detach, " q " to quit."
 .PP
 After
 .B M
@@ -259,7 +259,7 @@ and others, as
 explains every one.
 .TP
 .I ~/.config/dcos/apps
-Programs of your own. A section
+Programs of your own, which Ctrl+Space a and then Tab lists, adds and removes. A section
 .RI [ name ]
 has the lines
 .BR command ", " files " (extensions, and " text " for any text file) and " about .
