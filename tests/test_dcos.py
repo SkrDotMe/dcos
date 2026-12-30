@@ -267,20 +267,31 @@ def test_moves_to_another_terminal(t):
     assert len(t.sessions()) == 1
 
 
-def test_new_beside_a_session(t):
+def test_temporary_beside_a_session(t):
     with_top(t)
-    t.tmux("new-window", "-t", "t:9", f"cd {t.dir}; {DCOS} --new 2>>{t.home}/err; echo code $?; exec sleep 60")
+    t.tmux("new-window", "-t", "t:9", f"cd {t.dir}; {DCOS} --temp 2>>{t.home}/err; echo code $?; exec sleep 60")
     t.see("programs ready")
     assert "1 dctop" not in t.screen()
     t.type(":")
     t.see(" Find ")
     t.type("detach")
     t.keys("Enter")
-    t.see("another session is running")
+    t.see("this dcos is temporary")
     t.keys("q")
     t.see("code 0")
     t.tmux("select-window", "-t", "t:9")
     assert len(t.sessions()) == 1
+
+
+def test_temporary_without_a_session(t):
+    t.start("--temp")
+    assert not t.sessions()
+    t.keys("C-p")
+    t.type("detach")
+    t.keys("Enter")
+    t.see("this dcos is temporary")
+    t.keys("q")
+    t.see("code 0 done")
 
 
 def test_no_session_inside_itself(t):
@@ -997,7 +1008,7 @@ def test_groups_in_a_layout(t):
 def test_groups_without_room_and_colors(t):
     for args in ("--ascii", "--colors 0", "--colors 16"):
         t.window("borders = bar\n")
-        t.start(args + " --new", w=70, h=20, boot="ascii" in args)   # only the first time
+        t.start(args + " --temp", w=70, h=20, boot="ascii" in args)   # only the first time
         t.see("1 shell")
         t.keys("C-Space", "v")
         both = "1 shell,shell" if "ascii" in args else "1 shell\u00b7shell"
@@ -1107,7 +1118,7 @@ def test_old_layout_with_two_programs(t):
     for line, at_side in (("upper = 30\n", False), ("upper = 60\nleft = 30\n", True)):
         t.file(".config/dcos/layouts/old", f"folder = {t.dir}\nsplit = 40\n{line}\nprogram = dctop\n\nprogram = shell\n"
                "\nprogram = dcedit\n\nshow = 1 3\nkeys = lower\n", t.home)
-        t.start("--new @old", w=140, h=36, boot=not at_side)
+        t.start("--temp @old", w=140, h=36, boot=not at_side)
         t.see("Layout old")
         t.see("1 dctop\u00b7dcedit")
         t.see("2 shell")
@@ -1300,7 +1311,7 @@ def test_borders(t):
     assert t.screen().split("\n")[27].count("\u2534") + t.screen().split("\n")[27].count("\u253c") == 1, t.screen()
     t.tmux("kill-server")
     settings(t, "borders = bar\npanel = none\n")   # they need colors
-    t.start("--new --colors 16", w=100, h=30, boot=False)
+    t.start("--temp --colors 16", w=100, h=30, boot=False)
     t.see("$")
     t.keys("C-Space", "v")
     t.wait(lambda: corners() == [1, 0, 0, 0], "not lines")
@@ -1310,7 +1321,7 @@ def test_panel_columns_setting(t):
     for n, (text, seen) in enumerate((("panel = none\n", "none"), ("panel = low\n", "low"), ("panel_columns = side\n", "side"),
                        ("panel = none\npanel_columns = low\n", "low"), ("panel_columns = nonsense\n", "low"))):
         t.window(text)
-        t.start("--new", h=40, boot=not n)
+        t.start("--temp", h=40, boot=not n)
         t.see("1 shell")
         t.keys("C-Space", "v")
         t.see("1 shell\u00b7shell")
@@ -2234,7 +2245,7 @@ def test_glance(t):
 
 def test_glance_with_few_colors(t):
     for args in ("--ascii", "--colors 0", "--colors 16", "--colors 256"):
-        t.start(args + " --new", boot=False)
+        t.start(args + " --temp", boot=False)
         t.see("Press")
         if "Press any key" in t.screen():
             t.keys("Escape")
@@ -3683,7 +3694,7 @@ def test_parts_of_the_panel_fold(t):
     assert "PROGRAMS" in rows[2] and rows[2].endswith(" 1 \u2500\u2524"), rows
     assert "DCDOCKER" in rows[36] and "DCBOARD" in rows[37], rows                # at the bottom
     t.tmux("kill-server")
-    t.start("--new", boot=False, h=40)               # it is remembered
+    t.start("--temp", boot=False, h=40)               # it is remembered
     t.see("\u25b8 DCDOCKER")
     t.see("\u25b8 SYSTEM")
     assert " MEM " not in t.screen() and "SPARK-42" not in t.screen()
@@ -3725,7 +3736,7 @@ exit 1
     assert not os.path.exists(t.home + "/asked") and "DCFOLIO" not in t.screen()      # nothing is owned: it is not run
     t.tmux("kill-server")
     t.file(".config/dcfolio/config", "coin = btc hold=0.05\ncoin = night hold=5000\n", t.home)
-    t.start("--new", boot=False, h=40)
+    t.start("--temp", boot=False, h=40)
     head(t, "DCFOLIO", "\u25be-3.68%")
     k = at(t, "DCFOLIO")[1]
     assert [r.split() for r in side(t)[k + 1:]][:2] == [["$BTC", "43339.61", "\u25be-4.30%"], ["$NIGHT", "0.04013", "\u25b4+3.61%"]], t.screen()
@@ -3738,18 +3749,18 @@ exit 1
     assert open(t.home + "/asked").read() == "asked\n"                                # not at each drawing
     t.tmux("kill-server")
     t.window("panel_width = 34\nfolio_top = 1\n")
-    t.start("--new", boot=False, h=40)                                              # wider: with the pair
+    t.start("--temp", boot=False, h=40)                                              # wider: with the pair
     t.see("+1 more")
     assert re.search(r"\$BTC/USDT +43339\.61 \u25be-4\.30%", t.screen()) and "$NIGHT" not in t.screen(), t.screen()
     t.tmux("kill-server")
     t.window("panel = low\n")
-    t.start("--new --ascii", boot=False, w=170, h=30)
+    t.start("--temp --ascii", boot=False, w=170, h=30)
     t.see("DCFOLIO")
     t.wait(lambda: re.search(r"\$BTC(/USDT)? +43339\.61 v-4\.30%", t.screen()), "not low")
     t.tmux("kill-server")
     t.file("answer", "dcfolio: it is broken", t.home)
     t.window("panel = side\n")
-    t.start("--new", boot=False, h=40)
+    t.start("--temp", boot=False, h=40)
     t.see("PROGRAMS")
     time.sleep(1)
     assert "DCFOLIO" not in t.screen()
@@ -3791,7 +3802,7 @@ cat "$HOME/{name}.says"
     t.tmux("kill-server")
     t.file(".cache/dcwar/personnel.json", "{}", t.home)
     t.file(".config/dcrss/feeds", "https://example.com\n", t.home)
-    t.start("--new", boot=False, h=40)
+    t.start("--temp", boot=False, h=40)
     head(t, "DCWAR", short(day))
     head(t, "DCRSS", "4 unread")
     k, j = at(t, "DCWAR")[1], at(t, "DCRSS")[1]
@@ -3812,20 +3823,20 @@ cat "$HOME/{name}.says"
     t.tmux("kill-server")
     war("null", day - 5 * 86400)
     t.window("panel_width = 34\nrss_top = 1\npanel_folded = none\n")
-    t.start("--new", boot=False, h=40)                                              # wider: everything has room
+    t.start("--temp", boot=False, h=40)                                              # wider: everything has room
     t.wait(lambda: re.search("Air alert +no new data", t.screen()) and re.search(r"Personnel +\+1,614 avg 1,918", t.screen())
            and re.search("Occupied +117,008 km\u00b2 19.4%", t.screen()) and "Kernel released" in t.screen(), "not wide")
     assert short(day - 5 * 86400) in t.screen() and "Storm" not in t.screen(), t.screen()
     t.tmux("kill-server")
     war(1)
     t.window("panel = low\npanel_parts = cpu war rss\n")
-    t.start("--new --ascii", boot=False, w=120, h=30)
+    t.start("--temp --ascii", boot=False, w=120, h=30)
     t.wait(lambda: re.search("Air alert +1 region ", t.screen()) and "LWN Kernel released" in t.screen(), "not low")
     t.tmux("kill-server")
     war(0)
     t.file("dcrss.says", "", t.home)
     t.window("panel = side\n")
-    t.start("--new", boot=False, h=40)
+    t.start("--temp", boot=False, h=40)
     t.wait(lambda: re.search("Air alert +none", t.screen()), "no peace")
     assert "DCRSS" not in t.screen()                                                 # all is read
     for h in (24, 18, 14, 10):
@@ -3834,7 +3845,7 @@ cat "$HOME/{name}.says"
     t.tmux("kill-server")
     t.window("panel_parts = cpu programs docker task folio song\n")                  # they were left out
     t.file("asked", "", t.home)
-    t.start("--new", boot=False, h=40)
+    t.start("--temp", boot=False, h=40)
     t.see("PROGRAMS")
     time.sleep(1)
     assert "DCWAR" not in t.screen() and open(t.home + "/asked").read() == ""
@@ -3859,7 +3870,7 @@ def test_order_of_the_panel(t):
     t.wait(lambda: names()[-3:] == ours[1:] and "9 shell" not in "\n".join(side(t)), "no room for the others")
     t.file(".config/dcos/config", "panel_parts = cpu docker task programs\n", t.home)
     t.tmux("kill-server")
-    t.start("--new", boot=False, h=40)
+    t.start("--temp", boot=False, h=40)
     t.wait(lambda: names() == ["SYSTEM", "DCDOCKER", "DCBOARD", "PROGRAMS"], "not the order of the settings", 9)
     t.wait(lambda: "1 shell" in side(t)[37], "the programs are not at the bottom")
     d.s.close()

@@ -197,9 +197,9 @@ int client_run(int fd, const Hello *h)
     case SAY_ENDED: return 0;
     case SAY_DETACHED: puts("[detached: dcos comes back to it]"); return 0;
     case SAY_MOVED: puts("[dcos was opened in another terminal]"); return 0;
-    case SAY_REFUSED: fputs("dcos: the session cannot use this terminal. Try dcos --new\n", stderr); return 1;
+    case SAY_REFUSED: fputs("dcos: the session cannot use this terminal. Try dcos --temp\n", stderr); return 1;
     case SAY_OTHER_VERSION:
-        fputs("dcos: the session is of another version of dcos. End it, or use dcos --new\n", stderr);
+        fputs("dcos: the session is of another version of dcos. End it, or use dcos --temp\n", stderr);
         return 1;
     }
     term_reset_screen(STDOUT_FILENO); /* nobody else did */

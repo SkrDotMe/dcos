@@ -46,7 +46,7 @@
 #include "term.h"
 #include "text.h"
 
-#define VERSION "0.43.0"
+#define VERSION "0.44.0"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -54,7 +54,7 @@ static const char usage[] =
     "  -t, --theme NAME     color theme; --theme list shows them\n"
     "      --prefix KEY     the key that calls dcos from a program, such as ctrl-space,\n"
     "                       ctrl-a or f12 (default ctrl-space)\n"
-    "      --new            do not go back to the session that is running\n"
+    "      --temp           a temporary dcos beside the session; it ends with its terminal\n"
     "      --do COMMAND     tell the session to do something, such as say, open, run or\n"
     "                       split; --do help tells more\n"
     "      --check          show the start-up check even if nothing has changed\n"
@@ -64,7 +64,7 @@ static const char usage[] =
     "      --ascii          draw lines with ASCII characters\n"
     "  -h, --help           show this help\n"
     "  -V, --version        show the version\n\n"
-    "Without --new, dcos goes back to the session that was left with Ctrl+Space d,\n"
+    "Without --temp, dcos goes back to the session that was left with Ctrl+Space d,\n"
     "and to the folder if one is given. @layout opens a folder and programs that were\n"
     "saved with that name, and @ alone lists the names.\n\n"
     "Settings are in ~/.config/dcos/config and the shared ones in ~/.config/dc/config.\n"
@@ -8175,7 +8175,7 @@ int main(int argc, char **argv)
 {
     struct dk_config shared;
     const char *folder = NULL, *layout = NULL, *theme = NULL, *prefix = NULL, *settings_problem = NULL;
-    bool check = false, only_list = false, fresh = false;
+    bool check = false, only_list = false, temporary = false;
     int bits = -1, ascii = -1;
 
     dk_load(&shared);
@@ -8194,8 +8194,8 @@ int main(int argc, char **argv)
             return !v ? 2 : !strcmp(v, "help") ? 0 : order_give(argc - i - 1, argv + i + 1);
         } else if (!strcmp(a, "--check")) {
             check = true;
-        } else if (!strcmp(a, "--new")) {
-            fresh = true;
+        } else if (!strcmp(a, "--temp")) {
+            temporary = true;
         } else if (!strcmp(a, "--list")) {
             only_list = true;
         } else if (!strcmp(a, "--config")) {
@@ -8279,8 +8279,10 @@ int main(int argc, char **argv)
         }
         if (folder)
             fmt(hello.dir, sizeof hello.dir, "%s", start_dir);
+        if (temporary)
+            fmt(no_session, sizeof no_session, "this dcos is temporary (--temp)");
         int fd;
-        for (int tries = 0; (fd = session_find(&listener, no_session, sizeof no_session)) >= 0 && !fresh; tries++) {
+        for (int tries = 0; !temporary && (fd = session_find(&listener, no_session, sizeof no_session)) >= 0; tries++) {
             int code = client_run(fd, &hello); /* -1: it was just ending */
             if (code < 0 && tries < 50) {
                 usleep(20000);
@@ -8290,10 +8292,6 @@ int main(int argc, char **argv)
                 fputs("dcos: the session does not answer\n", stderr);
             free(start_dir);
             return code < 0 ? 1 : code;
-        }
-        if (fd >= 0) {
-            close(fd);
-            snprintf(no_session, sizeof no_session, "another session is running, and there can be one");
         }
     }
     bool changed = apps_load();

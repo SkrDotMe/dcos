@@ -158,7 +158,7 @@ architecture. The other dc programs are looked for in `$PATH`.
 dcos              # this folder
 dcos ~/projects   # another one
 dcos @work        # a layout: a folder and its programs; @ alone lists them
-dcos --new        # not the session that is running already
+dcos --temp       # a temporary one that ends with its terminal
 dcos --list       # which programs there are
 dcos --do say Hi  # tells the session to do something
 ```
@@ -732,8 +732,8 @@ The same happens when the window is closed or the connection is lost. If no prog
 was running then, dcos just ends.
 
 There is one session for a user, shown in one terminal at a time: opening it in another
-one moves it there. `dcos --new` starts a separate dcos instead, which cannot be
-detached. A dcos inside dcos cannot be either.
+one moves it there. `dcos --temp` starts a temporary dcos beside it instead, which
+cannot be detached and ends with its terminal. A dcos inside dcos cannot be either.
 
 A session goes on with the version of dcos it was started with, also when you update dcos
 and come back. A card then tells it, and `dcos 0.34.0 (0.35.0 is installed)` stays on the last
@@ -1044,7 +1044,7 @@ not be and 2 when the order was not understood. While a question or a list is op
 `say`, `warn`, `list`, `chosen`, `send`, `keys`, `read`, `wait` and `name` are done.
 
 Only programs of the same user can give orders, through the socket that also brings you back to the
-session. A `dcos --new` has no session, so it does not get any.
+session. A `dcos --temp` has no session, so it does not get any.
 
 ### Files that dcos keeps
 

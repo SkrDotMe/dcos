@@ -1,4 +1,4 @@
-.TH DCOS 1 "December 2026" "dcos 0.43.0"
+.TH DCOS 1 "December 2026" "dcos 0.44.0"
 .SH NAME
 dcos \- the dc programs and your files in one terminal
 .SH SYNOPSIS
@@ -67,8 +67,9 @@ The key that calls dcos from a program:
 and so on, or
 .BR f1 " to " f12 .
 .TP
-.B \-\-new
-Start a separate dcos even if a session is running. It cannot be detached.
+.B \-\-temp
+Start a temporary dcos beside the session, if there is one. It cannot be detached, and it ends with
+its terminal.
 .TP
 .BR \-\-do " \fICOMMAND\fR"
 Tell the session that is running to do something. See
