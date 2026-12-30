@@ -49,6 +49,52 @@ bool panel_choose(const char *names)
     return true;
 }
 
+static void put_name(char *out, size_t size, Part p)
+{
+    size_t n = strlen(out);
+    snprintf(out + n, size - n, "%s%s", n ? " " : "", part_name[p]);
+}
+
+static bool among(const char *names, const char *name)
+{
+    size_t n = strlen(name);
+    for (const char *s = names; *(s += strspn(s, " \n"));) {
+        size_t len = strcspn(s, " \n");
+        if (len == n && memcmp(s, name, n) == 0)
+            return true;
+        s += len;
+    }
+    return false;
+}
+
+void panel_add_new(const char *known, char *fresh, size_t nfresh, char *added, size_t nadded)
+{
+    fresh[0] = added[0] = 0;
+    for (int i = 0; i < PARTS; i++) {
+        Part p = usual_parts[i];
+        if (among(known, part_name[p]))
+            continue;
+        put_name(fresh, nfresh, p);
+        if (panel_has(p))
+            continue;
+        int at = 0;
+        for (int k = i; k-- > 0 && !at;)
+            for (int j = 0; j < nparts; j++)
+                if (parts[j] == usual_parts[k])
+                    at = j + 1;
+        memmove(parts + at + 1, parts + at, (size_t)(nparts++ - at) * sizeof *parts);
+        parts[at] = p;
+        put_name(added, nadded, p);
+    }
+}
+
+void panel_names(char *out, size_t size)
+{
+    out[0] = 0;
+    for (int i = 0; i < nparts; i++)
+        put_name(out, size, parts[i]);
+}
+
 bool panel_has(Part p)
 {
     for (int i = 0; i < nparts; i++)

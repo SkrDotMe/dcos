@@ -500,7 +500,10 @@ The task comes from the file that dcboard keeps of its clock, so dcboard need no
 a clock the part is not there. A click opens dcboard, or goes to it. The time turns yellow and
 gets `?` when the machine has slept or been off with the clock running: dcboard asks then
 what to do with that time. On the low panel the task takes the place of the last meter if there
-is no room for both. If your settings have a `panel_parts` of an older version, add `task`, `zen`, `folio`, `war` and `rss` to it.
+is no room for both. If your settings have a
+`panel_parts`, a part that comes with a new version is added to it once, and a card tells it. Take
+it out if you do not want it, and it stays out. This began with `zen`: add `task`, `folio`, `war`
+and `rss` yourself if your line is older than they are.
 
 What is left in dczen comes in the same way from the file that it keeps of its clock, so dczen need not
 be open. The minutes are rounded up, and the last one is told in seconds. When a period has ended and the
@@ -778,7 +781,7 @@ cannot be detached and ends with its terminal. A dcos inside dcos cannot be eith
 
 ```
 $ dcos --status
-dcos 0.56.0, detached
+dcos 0.57.0, detached
 
 TAB  PROGRAM     CPU   MEMORY
 1    shell      0.0%    5.1 M
@@ -797,7 +800,7 @@ of its numbers, and `tab` is what [`--do`](#orders-from-scripts) understands:
 
 ```json
 {
-  "version": "0.56.0",
+  "version": "0.57.0",
   "session": "default",
   "detached": true,
   "seconds": 3.0,
@@ -1185,6 +1188,7 @@ session. A `dcos --temp` has no session, so it does not get any.
 | `~/.config/dcos/bookmarks` | one folder on a line |
 | `~/.config/dcos/run` | the files that are run without asking, one on a line |
 | `~/.local/state/dcos/folders` | the folders used last |
+| `~/.local/state/dcos/parts` | the parts of the panel that you have been given |
 | `~/.cache/dcos/programs` | the programs that were found |
 
 ## Good to know

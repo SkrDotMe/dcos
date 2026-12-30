@@ -81,6 +81,31 @@ static bool write_list(const char *path, char **list, int n)
     return finish(f, part, path);
 }
 
+static void parts_file(char *out, size_t size) { user_file(out, size, "XDG_STATE_HOME", ".local/state", "parts"); }
+
+void parts_known(char *out, size_t size)
+{
+    char path[PATH_SIZE];
+    parts_file(path, sizeof path);
+    FILE *f = path[0] ? fopen(path, "r") : NULL;
+    if (!f || !fgets(out, (int)size, f))
+        out[0] = 0;
+    out[strcspn(out, "\n")] = 0;
+    if (f)
+        fclose(f);
+}
+
+bool parts_keep(const char *names)
+{
+    char path[PATH_SIZE], part[PATH_SIZE];
+    parts_file(path, sizeof path);
+    FILE *f = begin(path, part, sizeof part);
+    if (!f)
+        return false;
+    fprintf(f, "%s\n", names);
+    return finish(f, part, path);
+}
+
 void places_load(void)
 {
     char path[PATH_SIZE];

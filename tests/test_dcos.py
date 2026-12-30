@@ -40,6 +40,7 @@ while True:
 
 # Most tests are about what is the same in both arrangements, and look at the files at
 # the left side. t.window() before the start takes the default one.
+PARTS = "cpu memory disk network battery programs docker task zen folio war rss song"
 SIDE = "files = side\npanel = none\nborders = line\n"
 
 
@@ -58,6 +59,7 @@ class T:
                     "SHELL": "/bin/sh", "PS1": "$ ", "LANG": "C.UTF-8", "ASAN_OPTIONS": "detect_leaks=0",
                     "DCOS_TMPDIR": self.home, "TMPDIR": self.home + "/tmp",
                     "DOCKER_HOST": f"unix://{self.home}/docker.sock"}   # not the real one
+        self.file(".local/state/dcos/parts", PARTS + "\n", self.home)     # none of them is new
         for p in ("dcedit", "dcjson", "dctop"):
             self.program(p)
         for p in ("wpctl", "pactl"):     # not the real volume of this computer
@@ -5274,6 +5276,55 @@ def test_zen_low_folded_and_left_out(t):
     t.see("PROGRAMS")
     time.sleep(1.2)
     assert "DCZEN" not in t.screen()
+
+
+def test_new_part_is_added_once(t):
+    kept = t.home + "/.local/state/dcos/parts"
+    line = lambda: re.findall("^panel_parts = (.*)$", raw_config(t), re.M)
+    os.remove(kept)                                   # as after 0.56
+    zen_file(t, 595)
+    t.window("# mine\npanel_parts = rss programs task cpu\nsplit = 30\n")
+    t.start(h=40)
+    t.see("New on the panel: zen")
+    t.see("DCZEN")
+    assert raw_config(t) == "# mine\npanel_parts = rss programs task zen cpu\nsplit = 30\n", raw_config(t)
+    with open(kept) as f:
+        assert sorted(f.read().split()) == sorted(PARTS.split())
+    t.tmux("kill-server")
+    t.window("panel_parts = cpu programs\n")          # it was taken out, and stays out
+    t.start("--temp", boot=False, h=40)
+    t.see("PROGRAMS")
+    time.sleep(1)
+    assert "New on" not in t.screen() and "DCZEN" not in t.screen() and line() == ["cpu programs"], t.screen()
+    t.tmux("kill-server")
+    os.remove(kept)                                   # all is there without a line, or with it
+    for conf, after in (("split = 30\n", []), (f"panel_parts = {PARTS}\n", [PARTS])):
+        t.window(conf)
+        t.start("--temp", boot=False, h=40)
+        t.see("DCZEN")
+        time.sleep(.5)
+        assert "New on" not in t.screen() and line() == after, t.screen()
+        t.tmux("kill-server")
+        os.remove(kept)
+    os.makedirs(kept)                                 # it cannot be kept: nothing is added
+    t.window("panel_parts = cpu programs\n")
+    t.start("--temp", boot=False, h=40)
+    t.see("PROGRAMS")
+    time.sleep(1)
+    assert "DCZEN" not in t.screen() and line() == ["cpu programs"], t.screen()
+
+
+def test_new_part_after_an_update(t):
+    zen_file(t, 595)
+    t.window("panel_parts = cpu programs\n")
+    t.start(program=own_dcos(t), w=140, h=40)
+    t.see("PROGRAMS")
+    os.remove(t.home + "/.local/state/dcos/parts")
+    another(t)
+    t.keys("C-Space", "U")
+    t.see("New on the panel: zen")
+    t.see("DCZEN")
+    assert "panel_parts = cpu programs zen\n" in raw_config(t), raw_config(t)
 
 
 def test_visualizer_on_the_low_panel(t):

@@ -49,7 +49,7 @@
 #include "text.h"
 #include "zen.h"
 
-#define VERSION "0.56.0"
+#define VERSION "0.57.0"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -8855,6 +8855,43 @@ static bool check_settings(void)
     return true;
 }
 
+static char parts_added[96]; /* to be told when somebody can see it */
+
+/* A panel_parts in the settings would hide what a new version has on the panel. So a new part
+ * is added to it, but only once: the user may take it out. */
+static void add_new_parts(void)
+{
+    char known[256], fresh[96], names[96];
+    parts_known(known, sizeof known);
+    if (!known[0]) /* 0.56 and older did not keep them */
+        snprintf(known, sizeof known, "cpu memory disk network battery programs docker task folio war rss song");
+    panel_add_new(known, fresh, sizeof fresh, parts_added, sizeof parts_added);
+    if (!fresh[0])
+        return;
+    size_t n = strlen(known);
+    snprintf(known + n, sizeof known - n, " %s", fresh);
+    if (!parts_keep(known)) /* it would be added again and again */
+        parts_added[0] = 0;
+    if (!parts_added[0]) {
+        panel_choose(settings[5].was);
+        return;
+    }
+    panel_names(names, sizeof names);
+    if (dk_set(own_config, "panel_parts", names) != 0)
+        complain("%s is not in panel_parts: %s", parts_added, strerror(errno));
+    else if (check_settings() && !message_bad)
+        message[0] = 0; /* the card tells it */
+}
+
+static void tell_new_parts(void)
+{
+    if (!parts_added[0] || mode == M_BOOT)
+        return;
+    if (panel != NOWHERE)
+        notice(false, "New on the panel: %s. %s , and Parts takes it off", strcmp(parts_added, "zen") == 0 ? "zen, the clock of dczen when it runs" : parts_added, prefix_name);
+    parts_added[0] = 0;
+}
+
 /* ---- settings to choose from -------------------------------------------- */
 
 /* As they are in the list. What can be chosen is all that the file may have, so
@@ -10282,6 +10319,7 @@ int main(int argc, char **argv)
         welcome_user();
         know_own_file();
     }
+    add_new_parts();
     load_own();
     if (apps_problem[0])
         complain("%s", apps_problem);
@@ -10304,6 +10342,7 @@ int main(int argc, char **argv)
         look_after_own();
         tell_waiters(NULL, false);
         look_after_saver();
+        tell_new_parts();
         if (update_asked)
             update();
         look_after_update(now_ms()); /* before t: a card is not born after it */

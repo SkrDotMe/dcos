@@ -8,7 +8,11 @@
 extern char **bookmarks, **recent; /* the last one used first */
 extern int nbookmarks, nrecent;
 
-void places_load(void); /* another dcos may have changed them */
+void places_load(void);
+/* The parts of the panel that the user has been given already, so that a new one is added to
+ * the settings only once. */
+void parts_known(char *out, size_t size); /* "" if there is no file */
+bool parts_keep(const char *names); /* another dcos may have changed them */
 /* Adds a bookmark or takes it away. 1 added, 0 taken away, -1 and errno. */
 int bookmark_toggle(const char *dir);
 /* The files that are run without asking, by their whole paths. */

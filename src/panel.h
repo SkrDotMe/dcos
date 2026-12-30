@@ -10,6 +10,11 @@
 typedef enum { PART_CPU, PART_MEMORY, PART_DISK, PART_NETWORK, PART_BATTERY, PART_DOCKER, PART_TASK, PART_ZEN, PART_FOLIO, PART_WAR, PART_RSS, PART_SONG, PART_PROGRAMS, PARTS } Part;
 /* Names between spaces, "" for all. False, and nothing changes, if one is not known. */
 bool panel_choose(const char *names);
+/* Adds the parts that are not among the known ones, each after the one that is before it in
+ * the usual order. The names of all that are not known go to fresh, and of those that were
+ * added to added. */
+void panel_add_new(const char *known, char *fresh, size_t nfresh, char *added, size_t nadded);
+void panel_names(char *out, size_t size); /* as panel_choose takes them */
 bool panel_has(Part p);
 /* The parts at the side fold to a line. Names as in the settings, or none. */
 typedef enum { FOLD_SYSTEM, FOLD_DOCKER, FOLD_TASK, FOLD_ZEN, FOLD_FOLIO, FOLD_WAR, FOLD_RSS, FOLD_SONG, FOLD_PROGRAMS, FOLDS } Fold;
