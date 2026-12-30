@@ -263,12 +263,6 @@ Pane *tab_next_to(const Tab *t, const Pane *p, Area in, int dx, int dy)
         if (there && (!found || (dx ? y >= b.y && y < b.y + b.h : x >= b.x && x < b.x + b.w)))
             found = all[i];
     }
-    return found;
-}
-
-Pane *tab_swap_with(const Tab *t, const Pane *p, Area in, int dx, int dy)
-{
-    Pane *with = tab_next_to(t, p, in, dx, dy);
     int half = tab_half_of(t, p);
-    return with && !t->cell[half][1] ? t->cell[!half][0] : with;
+    return found && !t->cell[half][1] ? t->cell[!half][0] : found;
 }

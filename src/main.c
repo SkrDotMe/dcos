@@ -48,7 +48,7 @@
 #include "term.h"
 #include "text.h"
 
-#define VERSION "0.55.0"
+#define VERSION "0.55.1"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -5286,7 +5286,7 @@ static void swap_to(int dx, int dy)
         complain("It is alone on its tab. < and > move the tab, and a number takes it to another one");
         return;
     }
-    const Pane *with = tab_swap_with(t, moving, !move_there && both() ? field() : (Area){0, 0, 200, 60}, dx, dy);
+    const Pane *with = tab_next_to(t, moving, !move_there && both() ? field() : (Area){0, 0, 200, 60}, dx, dy);
     if (!with) {
         complain("Nothing is there. M turns the tab: columns, rows");
         return;

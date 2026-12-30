@@ -970,8 +970,57 @@ def test_move_keeps_the_places(t):
         t.keys("Escape")                 # all is as it was
         t.gone("MOVE")
         t.wait(lambda: [n[2] for n in names_seen(t)] == ["p1", "p2", "p3"], "not undone")
-        t.keys("C-Space", "Down")        # the line between the lower ones is moved from there
-        time.sleep(.2)
+        # The arrows go from one to another by the same rule.
+        for key, to in (("Down", "p2"), ("Right", "p3"), ("Up", "p1"), ("Down", "p2"), ("Up", "p1"), ("Down", "p2")):
+            t.keys("C-Space", key)
+            t.see(f"{to} \u00d7 \u2500")
+    t.keys("C-Space", "M")               # a long one at the left of two
+    t.wait(lambda: len({x for y, x, n in names_seen(t)}) == 2 and names_seen(t)[0][0] == names_seen(t)[1][0], "not turned")
+    for key, to in (("Left", "p1"), ("Right", "p2"), ("Down", "p3"), ("Left", "p1"), ("Right", "p2")):
+        t.keys("C-Space", key)
+        t.see(f"{to} \u00d7 \u2500")
+
+
+def test_from_a_wide_one_below_two(t):
+    t.window()
+    t.start(w=150, h=40)
+    t.see("1 shell")
+    programs(t, 3)
+    t.keys("C-Space", "2")
+    t.see("2 p1 \u00d7")
+    assert do(t, "split", "p3")[0] == 0   # below p1
+    t.wait(lambda: len(names_seen(t)) == 2, "not two")
+    t.keys("C-Space", "Up")
+    t.see("p1 \u00d7 \u2500")
+    assert do(t, "beside", "p2")[0] == 0  # and beside p1
+    seen = lambda: [n[2] for n in names_seen(t)]
+    t.wait(lambda: seen() == ["p1", "p2", "p3"], "not three")
+    def go(*steps):
+        for key, to in steps:
+            t.keys("C-Space", key)
+            t.see(f"{to} \u00d7 \u2500")
+    even = names_seen(t)[1][1]
+    for line in ("", "<", ">"):          # the line above is in the middle, at the left and at the right
+        go(("Left", "p1"))
+        if line:
+            t.keys("C-Space", *[line] * (6 if line == "<" else 12), "Escape")
+            t.wait(lambda: (even - names_seen(t)[1][1]) * (1 if line == "<" else -1) > 5, "the line did not move")
+            time.sleep(.3)
+        go(("Down", "p3"), ("Up", "p1"), ("Right", "p2"), ("Down", "p3"), ("Up", "p1"), ("Down", "p3"))
+        was = [n[:2] for n in names_seen(t)]
+        t.keys("C-Space", "m")
+        t.see("MOVE")
+        for key, want in (("Up", ["p3", "p2", "p1"]), ("Down", ["p1", "p2", "p3"]), ("Up", ["p3", "p2", "p1"]), ("Right", ["p2", "p3", "p1"])):
+            t.keys(key)
+            t.wait(lambda: seen() == want, f"{key}: not {want}")
+            assert [n[:2] for n in names_seen(t)] == was, t.screen()
+        t.keys("Escape")
+        t.gone("MOVE")
+        t.wait(lambda: seen() == ["p1", "p2", "p3"], "not undone")
+        go(("Up", "p1"))
+    t.keys("C-Space", "M")               # a high one at the right of two
+    t.wait(lambda: len({x for y, x, n in names_seen(t)}) == 2, "not turned")
+    go(("Right", "p3"), ("Left", "p1"), ("Down", "p2"), ("Right", "p3"), ("Left", "p1"))
 
 
 def test_move_among_four(t):

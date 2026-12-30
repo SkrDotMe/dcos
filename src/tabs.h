@@ -69,8 +69,7 @@ void tab_close(bool yes);
 Area tab_half(const Tab *t, int half, Area in);
 Area tab_block(const Tab *t, const Pane *p, Area in);
 int tab_lines(Tab *t, Area in, Line out[3]);
-Pane *tab_next_to(const Tab *t, const Pane *p, Area in, int dx, int dy); /* or NULL */
-/* The one to change places with. Of two beside a long one it is always the first, wherever the lines are. */
-Pane *tab_swap_with(const Tab *t, const Pane *p, Area in, int dx, int dy);
+/* The one in that direction, or NULL. Of two beside a long one it is always the first, wherever the lines are. */
+Pane *tab_next_to(const Tab *t, const Pane *p, Area in, int dx, int dy);
 
 #endif

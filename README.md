@@ -114,7 +114,7 @@ An editor and a shell.
 
 ![dcedit above a shell that has compiled and run the file](screenshots/two.png)
 
-The same side by side.
+The same side by side. The tab has the [name](#names-of-tabs) lantern, which is above its programs in the panel.
 
 ![dcedit at the left of a shell, and the panel beside them](screenshots/beside.png)
 
@@ -608,7 +608,8 @@ the one that was divided. A tab has at most two columns and two rows, so these c
 ```
 
 The arrows after `Ctrl+Space` go to the program in that direction and `o` to the next one, and so
-does a click. The one that has the keys has a border in the accent color, and the cross that closes it. `z` gives it the
+does a click. From a wide one above or below two others the arrow goes to the left one, and from a high one
+beside two others to the upper one. The one that has the keys has a border in the accent color, and the cross that closes it. `z` gives it the
 whole window for a while. Drag the lines, or move them with `Ctrl+Space` `+` `-` (height) and `<` `>`
 (width). When a program is closed, the one next to it gets its room.
 
@@ -636,7 +637,8 @@ line tells the keys:
 
 With the arrows the places and their sizes stay as they are, and only the programs change places. A wide
 program above two others goes with `↓` to the place of the left one, and that one comes to the wide
-place; `→` then takes it to the right one. Of two that are one above the other, the upper one is the first.
+place; `→` then takes it to the right one. In the same way one below two others goes with `↑` to the left
+one, and one beside two others to the upper one.
 
 With the mouse, drag a tab along the first line. Drag a program by its name: onto another program they
 change places, onto a tab it goes there, and beside the tabs it gets one of its own. Before you let go,
@@ -769,7 +771,7 @@ cannot be detached and ends with its terminal. A dcos inside dcos cannot be eith
 
 ```
 $ dcos --status
-dcos 0.55.0, detached
+dcos 0.55.1, detached
 
 TAB  PROGRAM     CPU   MEMORY
 1    shell      0.0%    5.1 M
@@ -788,7 +790,7 @@ of its numbers, and `tab` is what [`--do`](#orders-from-scripts) understands:
 
 ```json
 {
-  "version": "0.55.0",
+  "version": "0.55.1",
   "session": "default",
   "detached": true,
   "seconds": 3.0,
