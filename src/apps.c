@@ -478,7 +478,7 @@ bool apps_again(void)
 /* ---- changing the user's list ------------------------------------------ */
 
 static const char explained[] =
-    "# Your own programs for dcos: Ctrl+Space a and then Tab lists them. There n adds\n"
+    "# Custom programs in dcos: Ctrl+Space a and then Tab lists them. There n adds\n"
     "# one and Del removes one, or write them here:\n"
     "#\n"
     "# [vim]                   the name in the list\n"
@@ -552,9 +552,9 @@ static bool write_list(const char *path, const char *a, size_t an, const char *b
     return ok;
 }
 
-bool app_add(const char *name, const char *command)
+bool app_add(const char *name, const char *command, const char *about)
 {
-    char path[PATH_SIZE], add[700];
+    char path[PATH_SIZE], add[800];
     size_t n;
     mode_t rights;
     apps_file(path, sizeof path);
@@ -565,7 +565,8 @@ bool app_add(const char *name, const char *command)
     char *s = apps_document(path) ? list_text(path, &n, &rights) : NULL;
     if (!s)
         return false;
-    bool ok = fmt(add, sizeof add, "%s\n[%s]\ncommand = %s\n", n && s[n - 1] != '\n' ? "\n" : "", name, command);
+    bool ok = fmt(add, sizeof add, "%s\n[%s]\ncommand = %s\n%s%s%s", n && s[n - 1] != '\n' ? "\n" : "", name, command,
+                  *about ? "about = " : "", about, *about ? "\n" : "");
     if (ok)
         ok = write_list(path, s, n, add, strlen(add), rights);
     else

@@ -49,7 +49,7 @@ bool apps_again(void);
 /* Can the command be started: is its first word a program that is there? */
 bool app_there(const char *command);
 /* To the user's list, and out of it. False and errno. */
-bool app_add(const char *name, const char *command);
+bool app_add(const char *name, const char *command, const char *about);
 bool app_remove(const char *name);
 /* Makes the file of the list, with an explanation in it, if it is not there. */
 bool apps_document(const char *path);

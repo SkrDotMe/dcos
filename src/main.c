@@ -48,7 +48,7 @@
 #include "term.h"
 #include "text.h"
 
-#define VERSION "0.51.0"
+#define VERSION "0.52.0"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -3063,7 +3063,7 @@ static int apps_tabs[3];
 
 static void draw_apps_tabs(int x, int y, int w)
 {
-    static const char *const names[] = {" dc programs ", " Your own "};
+    static const char *const names[] = {" dc programs ", " custom "};
     int at = x;
     for (int i = 0; i < 2; i++) {
         apps_tabs[i] = at;
@@ -3384,7 +3384,7 @@ static const struct {
     {"Settings", ",", IN_FILES, ',', I_SETTINGS},
     {"Settings: edit the file as text", "", OWN, OWN_SETTINGS, I_SETTINGS},
     {"Your own actions: edit the file", "", OWN, OWN_ACTIONS, I_SETTINGS},
-    {"Your own programs: start, add, remove", "", OWN, OWN_PROGRAMS, I_START},
+    {"Custom programs: start, add, remove", "", OWN, OWN_PROGRAMS, I_START},
     {"Bookmark this folder, or not", "b", IN_FILES, 'b', I_BOOKMARK},
     {"Save the layout: this folder and its programs", "", OWN, OWN_SAVE, I_SAVE},
     {"Show or hide the load", "", OWN, OWN_LOAD, I_LOAD},
@@ -6288,47 +6288,65 @@ static void show_own_app(const char *name)
             pick = i;
 }
 
-static void new_app_named(const char *text)
+/* The name of a new one: the program, or the whole command if that is in the list
+ * already, as with a second ssh. */
+static bool name_app(char *out, size_t size)
 {
-    char b[256];
+    char b[sizeof new_command], *next = b;
+    snprintf(b, sizeof b, "%s", new_command);
+    out[0] = 0;
+    for (char *w; !out[0] && (w = strsep(&next, " \t"));) /* "sudo htop -d 5" is htop */
+        if (*w && !strchr(w, '=') && strcmp(w, "sudo") && strcmp(w, "doas") && strcmp(w, "env"))
+            snprintf(out, size, "%s", path_base(w));
+    for (int i = 0; i < 100; i++) {
+        if (i)
+            snprintf(out, size, i == 1 ? "%.*s" : "%.*s %d", (int)size - (i == 1 ? 1 : 4), new_command, i);
+        for (char *c = out; *c; c++)
+            if (*c == '[' || *c == ']')
+                *c = ' ';
+        for (size_t n = strlen(out); n && ((unsigned char)out[n - 1] >= 0x80 || out[n - 1] == ' ') && n + 1 >= size;)
+            out[--n] = 0; /* no half of a letter at the end */
+        const char *t = trim(out);
+        memmove(out, t, strlen(t) + 1);
+        if (out[0] && !app_named(out))
+            return true;
+    }
+    return false;
+}
+
+static void new_app_told(const char *text)
+{
+    char b[96], name[31] = "";
     snprintf(b, sizeof b, "%s", text);
-    const char *name = trim(b);
-    if (!*name)
-        return;
     know_apps();
-    const App *a = app_named(name);
-    if (strlen(name) > 30 || strpbrk(name, "[]"))
-        complain("The name can have 30 letters, and not [ or ]");
-    else if (a)
-        complain("%s is already in the list%s", name, a->family ? " of the dc programs" : "");
-    else if (!app_add(name, new_command))
+    if (!name_app(name, sizeof name))
+        complain("There are too many of them");
+    else if (!app_add(name, new_command, trim(b)))
         complain("Not saved: %s", strerror(errno));
     else
         say("%s is in the list", name);
     show_own_app(name);
 }
 
-/* The name that is offered: "sudo htop -d 5" gives htop. */
 static void new_app(const char *text)
 {
-    char b[sizeof new_command], word[31] = "", *next = b;
+    char b[sizeof new_command];
     snprintf(b, sizeof b, "%s", text);
-    char *s = trim(b);
+    const char *s = trim(b);
     if (!*s)
         return;
     snprintf(new_command, sizeof new_command, "%s", s);
+    for (int i = 0; i < napps; i++)
+        if (strcmp(apps[i].command, new_command) == 0) {
+            complain("%s is already in the list%s", new_command, apps[i].family ? " of the dc programs" : "");
+            return;
+        }
     if (!app_there(new_command)) {
         new_command[strcspn(new_command, " \t")] = 0;
         complain("There is no program %s", new_command);
         return;
     }
-    next = s;
-    for (char *w; (w = strsep(&next, " \t"));)
-        if (*w && !strchr(w, '=') && strcmp(w, "sudo") && strcmp(w, "doas") && strcmp(w, "env")) {
-            snprintf(word, sizeof word, "%.30s", path_base(w));
-            break;
-        }
-    ask("Its name in the list:", word, new_app_named, NULL);
+    ask("What it does, in a few words:", "", new_app_told, NULL);
 }
 
 static void remove_app(void)

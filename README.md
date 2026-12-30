@@ -130,6 +130,10 @@ Finding something by a part of its name.
 
 ![Actions, programs and files that match the letters la](screenshots/find.png)
 
+Your own programs, which are beside the dc programs in the list of `Ctrl+Space` `a`.
+
+![A list with top, ssh, vim, journalctl and python3, and what each is for](screenshots/programs.png)
+
 Choosing a theme. dcedit and a shell are open as tabs.
 
 ![The list of themes over dcedit, in the gruvbox theme](screenshots/themes.png)
@@ -403,7 +407,7 @@ starts one at once: `a` is dcamp, `t` is dctop and `e` is dcedit. It is underlin
 The arrows and `Enter` start one, too. A program that runs already is shown instead. The same
 letters work in *Open with* (`o` in the files).
 
-`Tab` changes to [your own programs](#your-own-programs), such as `top`, and back. There `n` adds one,
+`Tab` changes to *custom*, [your own ones](#your-own-programs) such as `top`, and back. There `n` adds one,
 `Del` removes one, and the arrows and `Enter` start one. `/` searches both lists, by the name and by
 what the program does.
 
@@ -754,7 +758,7 @@ cannot be detached and ends with its terminal. A dcos inside dcos cannot be eith
 
 ```
 $ dcos --status
-dcos 0.51.0, detached
+dcos 0.52.0, detached
 
 TAB  PROGRAM     CPU   MEMORY
 1    shell      0.0%    5.1 M
@@ -773,7 +777,7 @@ of its numbers, and `tab` is what [`--do`](#orders-from-scripts) understands:
 
 ```json
 {
-  "version": "0.51.0",
+  "version": "0.52.0",
   "session": "default",
   "detached": true,
   "seconds": 3.0,
@@ -1059,8 +1063,8 @@ Font face.
 
 ### Your own programs
 
-`Ctrl+Space` `a` `Tab` lists them. `n` asks for a command, such as `top` or `ssh server`, and
-then for its name in the list. `Del` takes one out of the list, and the program itself stays.
+`Ctrl+Space` `a` `Tab` lists them under *custom*. `n` asks for a command, such as `top` or `ssh server`, and
+then what it does, in a few words. The program is at the left and what you told at the right. `Del` takes one out of the list, and the program itself stays.
 `e` opens the file where they are, and what you save there is in use at once.
 It is `~/.config/dcos/apps`:
 
