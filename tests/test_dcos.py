@@ -6983,6 +6983,19 @@ def test_narrow_and_small(t):
     t.see("size 22 59")
 
 
+def test_colors_of_a_program_in_the_theme_of_the_terminal(t):
+    t.window("theme = terminal\n")
+    for bits, kept in (("24bit", "38;2;12;200;99"), ("256", "38;5;41"), ("16", None)):
+        t.start(f"--temp --colors {bits}", boot=bits == "24bit")   # only the first time
+        t.see("$")
+        t.type("printf '\\033[38;2;12;200;99mgre''en \\033[31mre''d\\033[0m\\n'\n")
+        t.see("green red")
+        row = next(l for l in t.screen("-e").split("\n") if "green" in l)
+        assert (kept in row) if kept else ("8;2;" not in row and "8;5;" not in row), row
+        assert re.search(r"\x1b\[(\d+;)*31(;\d+)*mred", row), row       # that of the terminal
+        t.tmux("kill-server")
+
+
 def test_theme(t):
     t.file(".config/dc/config", "theme = nord\n", t.home)
     t.start("--colors 24bit")

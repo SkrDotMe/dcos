@@ -8,6 +8,7 @@
 
 static const struct dk_theme *theme;
 static int depth;
+static int most; /* what the terminal can show, also when the theme uses only its 16 colours */
 static bool painted, ascii;
 
 static VCell *now, *old;
@@ -25,6 +26,7 @@ void scr_theme(const struct dk_theme *t, int bits, bool paint)
 {
     theme = t;
     depth = t->kind == DK_TERMINAL && bits ? 4 : bits;
+    most = bits;
     painted = paint && depth >= 8;
     vt_defaults(painted, t->c[DK_TEXT], t->c[DK_BG]);
     all = true;
@@ -386,7 +388,7 @@ static void add_color(uint32_t c, bool bg)
         return;
     }
     int n = c & VC_INDEX ? (int)(c & 0xFF) : -1;
-    if (depth == 4) {
+    if (depth == 4 && (most == 4 || (n >= 0 && n < 16))) { /* others are those of a program */
         if (n < 0 || n > 15)
             n = nearest16(n < 0 ? c : vt_palette(n));
         snprintf(b, sizeof b, ";%d", (n < 8 ? 30 + n : 82 + n) + (bg ? 10 : 0));
@@ -395,13 +397,13 @@ static void add_color(uint32_t c, bool bg)
     } else {
         /* The search for the nearest of 256 colours is slow: remember the results. */
         static struct { uint32_t c; int n; } memo[512];
-        if (depth == 8) {
+        if (most == 8) {
             uint32_t k = (c * 2654435761u) >> 23;
             if (memo[k].c != c || !memo[k].n)
                 memo[k].c = c, memo[k].n = dk_256(c);
             snprintf(b, sizeof b, ";%d;5;%d", bg ? 48 : 38, memo[k].n);
         } else {
-            snprintf(b, sizeof b, ";%s", dk_sgr(v, sizeof v, c, bg, depth));
+            snprintf(b, sizeof b, ";%s", dk_sgr(v, sizeof v, c, bg, most));
         }
     }
     adds(b);
