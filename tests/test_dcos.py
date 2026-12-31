@@ -7063,6 +7063,62 @@ def test_colors_of_a_program_in_the_theme_of_the_terminal(t):
         t.tmux("kill-server")
 
 
+ASKS = r"""#!/usr/bin/python3
+import os, select, sys, tty
+tty.setraw(0)
+os.write(1, b"\x1b[0;38;2;1;2;3;48;5;9m\x1bP$qm\x1b\\\x1b[0m\x1bPno question\x1b\\\x1b[c")
+b = b""
+while not b.endswith(b"c") and select.select([0], [], [], 3)[0]:
+    b += os.read(0, 200)
+with open(os.environ["HOME"] + "/" + sys.argv[1], "wb") as f:
+    f.write(b)
+"""
+
+
+def test_all_colors_over_ssh(t):
+    """Nothing in the environment tells of them, so the terminal is asked. A program in dcos can ask dcos."""
+    t.program("asks", ASKS)
+    t.window("theme = nord\n")
+    last = b"\x1b[?62;22c"
+    kinds = {"wt": (b"\x1bP1$r0;38;2;1;2;3m\x1b\\" + last, True), "xterm": (b"\x1bP1$r0;38:2::1:2:3m\x1b\\" + last, True),
+             "few": (b"\x1bP1$r0;38;5;16m\x1b\\" + last, False), "old": (last, False), "told": (None, False)}
+
+    def one(name):
+        answer, full = kinds[name]
+        pid, fd = pty.fork()
+        if not pid:
+            os.chdir(t.dir)
+            os.execve(DCOS, [DCOS, "--temp", "--check"] + ([] if answer else ["--colors", "256"]), t.env)
+        fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
+        out, asked, step, end = b"", False, 0, time.time() + 12
+        try:
+            while time.time() < end and not os.path.exists(f"{t.home}/{name}"):
+                if select.select([fd], [], [], .05)[0]:
+                    out += os.read(fd, 65536)
+                if not asked and b"\x1bP$qm\x1b\\" in out:
+                    asked = True
+                    os.write(fd, answer or b"")
+                if not step and b"any key" in out:
+                    step, out = 1, b""
+                    os.write(fd, b"\x1b")
+                    time.sleep(.5)
+                    os.write(fd, f"asks {name}\r".encode())
+            time.sleep(.1)
+        finally:
+            os.kill(pid, signal.SIGKILL)
+            os.waitpid(pid, 0)
+            os.close(fd)
+        assert os.path.exists(f"{t.home}/{name}"), (name, out[-900:])
+        with open(f"{t.home}/{name}", "rb") as f:
+            told = f.read()
+        assert asked == (answer is not None), name
+        assert (b"8;2;" in out) == full and (b"8;5;" in out) != full, (name, out[-900:])
+        assert told == b"\x1bP1$r0;38;" + (b"2;1;2;3" if full else b"5;16") + b";48;5;9m\x1b\\\x1b[?62;22c", (name, told)
+
+    for name in kinds:
+        one(name)
+
+
 def test_theme(t):
     t.file(".config/dc/config", "theme = nord\n", t.home)
     t.start("--colors 24bit")

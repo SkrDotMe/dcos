@@ -786,7 +786,7 @@ cannot be detached and ends with its terminal. A dcos inside dcos cannot be eith
 
 ```
 $ dcos --status
-dcos 0.58.0, detached
+dcos 0.58.1, detached
 
 TAB  PROGRAM     CPU   MEMORY
 1    shell      0.0%    5.1 M
@@ -805,7 +805,7 @@ of its numbers, and `tab` is what [`--do`](#orders-from-scripts) understands:
 
 ```json
 {
-  "version": "0.58.0",
+  "version": "0.58.1",
   "session": "default",
   "detached": true,
   "seconds": 3.0,
@@ -976,6 +976,8 @@ saver = 0             # minutes without a key before dcsaver starts, 0 never
 `~/.config/dc/config` are followed. In the choice of themes (`t`) the first one, `shared`, is that
 theme, and what dcos uses if you choose nothing. `Enter` keeps another one for dcos only,
 and `s` makes it the shared theme of all dc programs, writing that file if needed.
+dcos asks the terminal whether it has 24 bit colors, as nothing else tells it over ssh. If yours has
+them and dcos still uses 256, write `color = true` in the shared file.
 A new shared theme is taken at once: when it is saved in dcos, a dcamp that is running changes
 too, and when it is saved in dcamp, so does dcos. The other dc programs do the same in their
 versions since dckit 0.4, except dcsaver. One that has a theme of its own keeps that.

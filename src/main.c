@@ -49,7 +49,7 @@
 #include "text.h"
 #include "zen.h"
 
-#define VERSION "0.58.0"
+#define VERSION "0.58.1"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -10210,7 +10210,7 @@ static int take_over(const char *number, bool check, bool back)
 }
 
 /* What the command line asks for. */
-typedef struct { const char *folder, *layout, *theme, *prefix; bool mouse, check, only_list, temporary, named; } Start;
+typedef struct { const char *folder, *layout, *theme, *prefix; bool mouse, check, only_list, temporary, named, guessed; } Start;
 
 /* Goes to the session, or begins one. Returns -1 to go on in it, or an exit code. */
 /* The programs know where they are, so that dcos --do in them finds this session. */
@@ -10257,6 +10257,8 @@ static int begin(const Start *how, bool *changed)
         fprintf(stderr, "dcos: this is inside dcos. %s S or dcos --do session %s goes there\n", prefix_name, session_called());
         return 1;
     }
+    if (color_bits == 8 && how->guessed && term_all_colors())
+        color_bits = 24;
     know_own_file();
     char *start_dir = realpath(how->folder ? how->folder : ".", NULL);
     static Hello hello;
@@ -10470,7 +10472,7 @@ int main(int argc, char **argv)
     scr_ascii(ascii_only = ascii == 1 || shared.ascii == 1);
 
     bool changed = false;
-    int code = take ? take_over(take, take_check, take_back) : begin(&(Start){folder, layout, theme, prefix, shared.mouse != 0, check, only_list, temporary, named}, &changed);
+    int code = take ? take_over(take, take_check, take_back) : begin(&(Start){folder, layout, theme, prefix, shared.mouse != 0, check, only_list, temporary, named, bits < 0 && shared.color < 0}, &changed);
     if (code >= 0)
         return code;
     notify_fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);

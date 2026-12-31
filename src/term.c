@@ -177,6 +177,44 @@ static int open_again(int fd)
     return fcntl(fd, F_DUPFD_CLOEXEC, 3);
 }
 
+/*
+ * Over ssh nothing in the environment tells of the 24 bit colors. So a color is set and the
+ * terminal is asked which one it has now. Not all of them know that question, but they do
+ * know the one after it, so its answer tells that there is nothing more to wait for.
+ */
+bool term_all_colors(void)
+{
+    static const char ask[] = "\x1b[0;38;2;1;2;3m\x1bP$qm\x1b\\\x1b[0m\x1b[c";
+    struct termios was, t;
+    char b[256];
+    size_t n = 0;
+    uint64_t end = now_ms() + 1000;
+    if (!isatty(0) || !isatty(1) || tcgetattr(0, &was) != 0)
+        return false;
+    t = was;
+    t.c_lflag &= ~(tcflag_t)(ECHO | ICANON);
+    t.c_cc[VMIN] = 0;
+    t.c_cc[VTIME] = 0;
+    tcsetattr(0, TCSADRAIN, &t);
+    if (write(1, ask, sizeof ask - 1) == (ssize_t)sizeof ask - 1)
+        while (n < sizeof b - 1 && now_ms() < end) {
+            struct pollfd p = {0, POLLIN, 0};
+            if (poll(&p, 1, (int)(end - now_ms())) <= 0)
+                break;
+            ssize_t r = read(0, b + n, sizeof b - 1 - n);
+            if (r <= 0)
+                break;
+            n += (size_t)r;
+            b[n] = 0;
+            const char *last = strstr(b, "\x1b[?");
+            if (last && strchr(last, 'c'))
+                break;
+        }
+    b[n] = 0;
+    tcsetattr(0, TCSADRAIN, &was);
+    return strstr(b, "8;2;1;2;3") || strstr(b, "8:2::1:2:3") || strstr(b, "8:2:1:2:3");
+}
+
 bool term_attach(int from, int to, bool mouse)
 {
     if (!isatty(from) || !isatty(to) || tcgetattr(from, &saved_tio) != 0)

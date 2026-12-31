@@ -66,6 +66,7 @@ typedef struct Vt {
     uint32_t colon;            /* bit i: parameter i came after ':' */
     char priv, inter;
     char *str;                 /* OSC text */
+    bool asks;                 /* a DCS is coming, which may be a question */
     size_t slen, scap;
     uint32_t cp;
     int need;                  /* UTF-8 bytes still to come */
@@ -124,5 +125,6 @@ uint32_t vt_palette(int i);
 /* What programs are told when they ask for the default colours (OSC 10, 11).
  * Without known colours the question is left unanswered. */
 void vt_defaults(bool known, uint32_t fg, uint32_t bg);
+void vt_colors(int bits); /* what can be shown really: told to a program that asks */
 
 #endif

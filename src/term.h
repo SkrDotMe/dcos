@@ -30,6 +30,8 @@ typedef struct Event {
 
 /* Signals. A background process does not end when a terminal does. */
 bool term_init(bool background);
+/* Asks the terminal whether it has all the colors, before it is taken into use. */
+bool term_all_colors(void);
 /* Takes a terminal into use, and gives it back as it was. In between there may be
  * none: then nothing is read and what is written is thrown away. */
 bool term_attach(int from, int to, bool mouse);

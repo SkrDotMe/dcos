@@ -28,6 +28,7 @@ void scr_theme(const struct dk_theme *t, int bits, bool paint)
     depth = t->kind == DK_TERMINAL && bits ? 4 : bits;
     most = bits;
     painted = paint && depth >= 8;
+    vt_colors(bits);
     vt_defaults(painted, t->c[DK_TEXT], t->c[DK_BG]);
     all = true;
 }

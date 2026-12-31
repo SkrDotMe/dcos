@@ -3,6 +3,7 @@
  * Enough of xterm for shells, editors, pagers and full-screen programs such
  * as vim, less, htop, mc and nano. The program is told TERM=xterm-256color. */
 #include "vt.h"
+#include "dckit.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -80,6 +81,10 @@ void vt_defaults(bool known, uint32_t fg, uint32_t bg)
     default_fg = fg;
     default_bg = bg;
 }
+
+static int color_bits = 24;
+
+void vt_colors(int bits) { color_bits = bits; }
 
 uint32_t vt_palette(int i)
 {
@@ -876,6 +881,27 @@ static void osc(Vt *v)
     }
 }
 
+/* DECRQSS with "m": which colors are in use now. A program sets one and asks, and knows then
+ * whether it was taken as such. The variable COLORTERM says "truecolor" in any terminal. */
+static void question(Vt *v)
+{
+    char b[64];
+    int n = 0;
+    if (v->slen != 3 || memcmp(v->str, "$qm", 3) != 0)
+        return;
+    b[0] = 0;
+    for (int bg = 0; bg < 2; bg++) {
+        uint32_t c = bg ? v->pen.bg : v->pen.fg;
+        if (c == VC_DEFAULT || !color_bits)
+            continue;
+        if (!(c & VC_INDEX) && color_bits == 24)
+            n += snprintf(b + n, sizeof b - (size_t)n, ";%d;2;%u;%u;%u", bg ? 48 : 38, c >> 16 & 255, c >> 8 & 255, c & 255);
+        else
+            n += snprintf(b + n, sizeof b - (size_t)n, ";%d;5;%d", bg ? 48 : 38, c & VC_INDEX ? (int)(c & 255) : dk_256(c));
+    }
+    reply(v, "\x1bP1$r0%sm\x1b\\", b);
+}
+
 static void str_add(Vt *v, char c)
 {
     if (v->slen + 2 > v->scap) {
@@ -906,13 +932,15 @@ static void byte(Vt *v, unsigned char c)
             if (v->state == S_OSC && c == 7)
                 osc(v);
             v->state = S_GROUND;
-        } else if (v->state == S_OSC) {
+        } else if (v->state == S_OSC || (v->asks && v->slen < 8)) {
             str_add(v, (char)c);
         }
         return;
     case S_OSC_ESC: case S_STR_ESC:
         if (v->state == S_OSC_ESC)
             osc(v);
+        else if (v->asks && c == '\\')
+            question(v);
         v->state = S_GROUND;
         if (c != '\\')
             byte(v, c);
@@ -961,6 +989,8 @@ static void byte(Vt *v, unsigned char c)
             v->slen = 0;
         } else if (c == 'P' || c == 'X' || c == '^' || c == '_') {
             v->state = S_STR;
+            v->asks = c == 'P';
+            v->slen = 0;
         } else if (c >= 0x20 && c <= 0x2F) {
             v->inter = (char)c;
             v->state = S_ESC_INT;
