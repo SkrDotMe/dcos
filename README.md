@@ -104,7 +104,7 @@ Three tabs as [workspaces](#tabs-as-workspaces), with one, two and three program
 
 The keys after `Ctrl+Space`, for one who stops to think.
 
-![A panel with the keys at the bottom of the window](screenshots/keys.png)
+![A panel with the keys in five groups at the bottom of the window; those that would do nothing now are dim](screenshots/keys.png)
 
 A JSON file open in dcjson. The theme is nord.
 
@@ -323,7 +323,8 @@ cursor, or starts one if there is none. What was typed there and not entered is 
 ### In a program
 
 Every key goes to the program, except `Ctrl+Space`. If you wait for half a second after
-it, a panel shows what can follow, and a click on it does the same. The keys are:
+it, a panel shows what can follow, in groups, and a click on it does the same. What would do nothing
+just now is dim, such as the next tab when there is only one. The keys are:
 
 | Key | Action |
 |---|---|
@@ -332,7 +333,8 @@ it, a panel shows what can follow, and a click on it does the same. The keys are
 | `w` | all programs at a glance |
 | `z` | the program in the whole window, with the panel where it is, and back |
 | `:` | find an action, a program or a file |
-| `a`, `$` | [the list of programs](#starting-a-program), a shell |
+| `a`, `$` | [the list of programs](#starting-a-program), a shell on a new tab |
+| `Enter` | a new shell: [on this tab](#many-programs-on-a-tab), or on a new one if this has no room |
 | `A` | [another program in the place of this one](#starting-a-program) |
 | `1`-`9`, `n`, `p` | choose a tab, the next, the previous |
 | `s`, `v` | [divide the tab](#many-programs-on-a-tab): a shell below, or at the right side |
@@ -608,7 +610,8 @@ mouse, drag a tab to the place of another one; it comes to the same group too.
 
 Each tab has one to four programs. `Ctrl+Space` `s` divides the program you are in and starts a
 shell below it, and `Ctrl+Space` `v` starts one at its right side. The shell opens in the folder of
-the one that was divided. A tab has at most two columns and two rows, so these can be made:
+the one that was divided. `Ctrl+Space` `Enter` finds the place itself, and starts the shell on a new
+tab when there are four already. A tab has at most two columns and two rows, so these can be made:
 
 ```
 ┌───┬───┐  ┌───────┐  ┌───┬───┐  ┌───┬───┐  ┌───────┐  ┌───┬───┐  ┌───┬───┐
@@ -783,7 +786,7 @@ cannot be detached and ends with its terminal. A dcos inside dcos cannot be eith
 
 ```
 $ dcos --status
-dcos 0.57.3, detached
+dcos 0.58.0, detached
 
 TAB  PROGRAM     CPU   MEMORY
 1    shell      0.0%    5.1 M
@@ -802,7 +805,7 @@ of its numbers, and `tab` is what [`--do`](#orders-from-scripts) understands:
 
 ```json
 {
-  "version": "0.57.3",
+  "version": "0.58.0",
   "session": "default",
   "detached": true,
   "seconds": 3.0,
@@ -862,6 +865,11 @@ letters `a`-`z`, numbers, `-` and `_`. To work with many projects by turns, [lay
 `:` opens a list of everything that can be done, and typing makes it shorter. Every
 word has to match, in any order: `plan docs` finds `docs/plan.md`. Some of the letters
 are enough too, so `lntrn` finds `lantern.c`, but better matches go first.
+
+Before you type, the five actions and programs that you chose last are at the top, so `:` `Enter`
+does the last one again. Those that you use often are also higher when you type. What ends or removes
+something, such as closing a program or moving a file to the trash, is not remembered. When a program
+has the keys, the actions for programs are before those for files.
 
 Bookmarks, layouts and the folders used last are in the same list. A folder counts as
 used when a program was started or files were changed there, or you stayed for 10 seconds.
@@ -1190,6 +1198,7 @@ session. A `dcos --temp` has no session, so it does not get any.
 | `~/.config/dcos/bookmarks` | one folder on a line |
 | `~/.config/dcos/run` | the files that are run without asking, one on a line |
 | `~/.local/state/dcos/folders` | the folders used last |
+| `~/.local/state/dcos/used` | the actions and programs that you have chosen in the search |
 | `~/.local/state/dcos/parts` | the parts of the panel that you have been given |
 | `~/.cache/dcos/programs` | the programs that were found |
 

@@ -32,7 +32,7 @@ static void push(char ***list, int *n, const char *s)
 static void bookmarks_file(char *out, size_t size) { user_file(out, size, "XDG_CONFIG_HOME", ".config", "bookmarks"); }
 static void recent_file(char *out, size_t size) { user_file(out, size, "XDG_STATE_HOME", ".local/state", "folders"); }
 
-static void read_list(const char *path, char ***list, int *n, int max)
+static void read_lines(const char *path, char ***list, int *n, int max, bool paths)
 {
     char line[PATH_SIZE];
     clear(list, n);
@@ -41,11 +41,13 @@ static void read_list(const char *path, char ***list, int *n, int max)
         return;
     while (*n < max && fgets(line, sizeof line, f)) {
         line[strcspn(line, "\n")] = 0;
-        if (line[0] == '/')
+        if (paths ? line[0] == '/' : line[0] != 0)
             push(list, n, line);
     }
     fclose(f);
 }
+
+static void read_list(const char *path, char ***list, int *n, int max) { read_lines(path, list, n, max, true); }
 
 /* Opens a file that replaces another when it is complete. */
 static FILE *begin(const char *path, char *part, size_t size)
@@ -191,6 +193,55 @@ void place_used(const char *dir)
     while (nrecent > RECENT)
         take(recent, &nrecent, nrecent - 1);
     write_list(path, recent, nrecent); /* no harm if it fails */
+}
+
+/* ---- what is used in the search ---------------------------------------- */
+
+enum { USED = 60, LATELY = 5 };
+static char **used; /* the last one first, and each as many times as it has been used */
+static int nused;
+static void used_file(char *out, size_t size) { user_file(out, size, "XDG_STATE_HOME", ".local/state", "used"); }
+
+void used_load(void)
+{
+    char path[PATH_SIZE];
+    used_file(path, sizeof path);
+    read_lines(path, &used, &nused, USED, false);
+}
+
+void used_add(const char *name)
+{
+    char path[PATH_SIZE];
+    if (!*name || strchr(name, '\n'))
+        return;
+    used_load(); /* another dcos may have written it */
+    push(&used, &nused, name);
+    char *s = used[nused - 1];
+    memmove(used + 1, used, (size_t)(nused - 1) * sizeof *used);
+    used[0] = s;
+    while (nused > USED)
+        take(used, &nused, nused - 1);
+    used_file(path, sizeof path);
+    write_list(path, used, nused); /* no harm if it fails */
+}
+
+int used_times(const char *name)
+{
+    int n = 0;
+    for (int i = 0; i < nused; i++)
+        n += strcmp(used[i], name) == 0;
+    return n;
+}
+
+int used_place(const char *name)
+{
+    int place = 0;
+    for (int i = 0; i < nused && place < LATELY; i++) {
+        if (strcmp(used[i], name) == 0)
+            return place;
+        place += find(used, i, used[i]) < 0; /* the same one again is not another */
+    }
+    return -1;
 }
 
 /* ---- layouts ----------------------------------------------------------- */

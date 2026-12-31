@@ -49,7 +49,7 @@
 #include "text.h"
 #include "zen.h"
 
-#define VERSION "0.57.3"
+#define VERSION "0.58.0"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -193,6 +193,7 @@ static void complain(const char *f, ...) { FORMAT_MESSAGE(true); }
 /* What is told at the start goes away by itself. Where the files are a window it is in the
  * middle of the last line, in the place of the name, and elsewhere it is a message. */
 #define WELCOME_MS 5000
+#define ANSWER_MS 2 /* for a program to write all of its answer to a key */
 static char welcome[80];     /* empty when it has been seen */
 static uint64_t welcome_end; /* 0 until somebody sees it */
 
@@ -931,8 +932,8 @@ static bool run_once(const char *name, const char *command, char *const *args, c
 
 static void run(const char *name, const char *command, const char *file) { run_in(name, command, file, files.dir); }
 
-/* Where one more program would come on a tab: beside or below old. Tells why if there is no room. */
-static bool room_on(int tab, Pane **old, bool *side)
+/* Where one more program would come on a tab: beside or below old. */
+static bool has_room(int tab, Pane **old, bool *side)
 {
     Pane *all[TAB_PANES];
     const Tab *t = &tab_list[tab];
@@ -944,7 +945,16 @@ static bool room_on(int tab, Pane **old, bool *side)
         if (tab_can_divide(t, *old, *side) && (*side ? program_span().w >= COLUMNS_MIN : rows() >= ROWS_MIN))
             return true;
     }
-    complain(n == TAB_PANES ? "There are %d programs on %s already" : "The window has no room for more than %d programs on %s", n, tab_name(t));
+    return false;
+}
+
+/* Tells why if there is no room. */
+static bool room_on(int tab, Pane **old, bool *side)
+{
+    if (has_room(tab, old, side))
+        return true;
+    int n = tab_panes(&tab_list[tab], NULL);
+    complain(n == TAB_PANES ? "There are %d programs on %s already" : "The window has no room for more than %d programs on %s", n, tab_name(&tab_list[tab]));
     return false;
 }
 
@@ -3303,6 +3313,7 @@ static const Hint help[] = {
     {":", "find an action, a program or a file"},
     {"a  $", "start another program, a shell; in the list a capital"},
     {" ", "letter or Tab starts it on this tab"},
+    {"Enter", "a new shell: on this tab, or on a new one if it is full"},
     {"A", "another program in the place of this one, which is closed"},
     {"1-9 n p", "choose a tab, the next, the previous"},
     {"0", "the preview of the file under the cursor"},
@@ -3408,6 +3419,7 @@ static const struct {
     {"Screensaver now", "", OWN, OWN_SAVER, I_QUIET},
     {"Screensaver after 10 minutes, or never", "", OWN, OWN_IDLE, I_QUIET},
     {"Help", "?", IN_FILES, '?', I_ASK},
+    {"Shell on this tab, or on a new one if this is full", "Enter", IN_DCOS, K_ENTER, I_SHELL},
     {"Detach: leave everything running", "d", IN_DCOS, 'd', I_DETACH},
     {"Layouts: list them", "L", IN_DCOS, 'L', I_LAYOUT},
     {"Sessions: go to another one, or make a new one", "S", IN_DCOS, 'S', I_WINDOW},
@@ -3885,51 +3897,155 @@ static void draw_status(void)
 }
 
 /* What can follow the prefix, for one who stops to think. */
-static const struct { const char *key, *text; int press; bool program; const char *icon; } after_keys[] = {
-    {"Tab", "files or program", K_TAB, true, I_SWAP}, {"f", "files", 'f', false, I_FILES}, {"w", "all at a glance", 'w', true, I_LAYOUT},
-    {"1-9", "choose a tab", 0, true, I_WINDOW}, {"n", "the next one", 'n', true, I_RIGHT}, {"p", "the previous one", 'p', true, I_LEFT},
-    {"z", "whole window", 'z', true, I_ZOOM}, {"i", "move the panel", 'i', false, I_LOAD}, {"s", "divide: one below", 's', true, I_HEIGHT}, {"v", "divide: side by side", 'v', true, I_SPLIT}, {"o", "the next on the tab", 'o', true, I_SWAP}, {"b", "to another tab", 'b', true, I_DETACH}, {"m", "move programs, tabs", 'm', true, I_MOVE}, {"M", "turn: columns, rows", 'M', true, I_SWAP}, {"B", "borders", 'B', false, I_WINDOW},
-    {"< >", "width", 0, true, I_WIDTH}, {"+ -", "height", 0, true, I_MOVE}, {"PgUp", "read back", K_PGUP, true, I_UP},
-    {"a", "start a program", 'a', false, I_START}, {"A", "replace this one", 'A', true, I_SWAP}, {"$", "shell", '$', false, I_SHELL}, {":", "find anything", ':', false, I_SEARCH},
-    {"[ ]", "commands of a shell", '[', true, I_HISTORY}, {"y", "copy its output", 'y', true, I_COPY},
-    {"/", "find in its text", '/', true, I_SEARCH}, {"c", "choose text to copy", 'c', true, I_CHECK}, {"P", "paste the copy", 'P', true, I_PASTE}, {"r", "name the tab", 'r', true, I_EDIT}, {"g", "group of the tab", 'g', true, I_FOLDER}, {"G", "fold the group", 'G', true, I_FOLDER},
-    {"x", "close", 'x', true, I_CLOSE}, {"d", "detach", 'd', false, I_DETACH}, {"L", "layouts", 'L', false, I_LAYOUT}, {"S", "sessions", 'S', false, I_WINDOW}, {"U", "update dcos", 'U', false, I_AGAIN}, {"t", "theme", 't', false, I_THEME}, {",", "settings", ',', false, I_SETTINGS}, {"?", "help", '?', false, I_ASK},
-    {"q", "quit", 'q', false, I_ENDED},
+enum { GO_TO, ARRANGE, PROGRAMS, TEXT, DCOS, KEY_GROUPS };
+static const char *const key_group[KEY_GROUPS] = {"Go to", "Arrange", "Programs", "Text", "dcos"};
+static const struct { int group; const char *key, *text; int press; bool program; const char *icon; } after_keys[] = {
+    {GO_TO, "Tab", "files or program", K_TAB, true, I_SWAP},
+    {GO_TO, "f", "files", 'f', false, I_FILES},
+    {GO_TO, "w", "all at a glance", 'w', true, I_LAYOUT},
+    {GO_TO, "1-9", "choose a tab", 0, true, I_WINDOW},
+    {GO_TO, "n", "the next one", 'n', true, I_RIGHT},
+    {GO_TO, "p", "the previous one", 'p', true, I_LEFT},
+    {GO_TO, "o", "the next on the tab", 'o', true, I_SWAP},
+    {GO_TO, ":", "find anything", ':', false, I_SEARCH},
+    {ARRANGE, "s", "divide: one below", 's', true, I_HEIGHT},
+    {ARRANGE, "v", "divide: side by side", 'v', true, I_SPLIT},
+    {ARRANGE, "z", "whole window", 'z', true, I_ZOOM},
+    {ARRANGE, "m", "move programs, tabs", 'm', true, I_MOVE},
+    {ARRANGE, "M", "turn: columns, rows", 'M', true, I_SWAP},
+    {ARRANGE, "b", "to another tab", 'b', true, I_DETACH},
+    {ARRANGE, "< >", "width", 0, true, I_WIDTH},
+    {ARRANGE, "+ -", "height", 0, true, I_MOVE},
+    {ARRANGE, "r", "name the tab", 'r', true, I_EDIT},
+    {ARRANGE, "g", "group of the tab", 'g', true, I_FOLDER},
+    {ARRANGE, "G", "fold the group", 'G', true, I_FOLDER},
+    {PROGRAMS, "Enter", "new shell", K_ENTER, false, I_SHELL},
+    {PROGRAMS, "$", "shell on a new tab", '$', false, I_SHELL},
+    {PROGRAMS, "a", "start a program", 'a', false, I_START},
+    {PROGRAMS, "A", "replace this one", 'A', true, I_SWAP},
+    {PROGRAMS, "x", "close", 'x', true, I_CLOSE},
+    {TEXT, "[ ]", "commands of a shell", '[', true, I_HISTORY},
+    {TEXT, "y", "copy its output", 'y', true, I_COPY},
+    {TEXT, "/", "find in its text", '/', true, I_SEARCH},
+    {TEXT, "c", "choose text to copy", 'c', true, I_CHECK},
+    {TEXT, "P", "paste the copy", 'P', true, I_PASTE},
+    {DCOS, "i", "move the panel", 'i', false, I_LOAD},
+    {DCOS, "B", "borders", 'B', false, I_WINDOW},
+    {DCOS, "t", "theme", 't', false, I_THEME},
+    {DCOS, ",", "settings", ',', false, I_SETTINGS},
+    {DCOS, "L", "layouts", 'L', false, I_LAYOUT},
+    {DCOS, "S", "sessions", 'S', false, I_WINDOW},
+    {DCOS, "U", "update dcos", 'U', false, I_AGAIN},
+    {DCOS, "d", "detach", 'd', false, I_DETACH},
+    {DCOS, "q", "quit", 'q', false, I_ENDED},
+    {DCOS, "?", "help", '?', false, I_ASK},
 };
-static struct { int x, y, cols, rows, n, of[LEN(after_keys)]; } keys_box;
+enum { KEY_COLUMNS = 5, KEY_ROWS = LEN(after_keys) + KEY_GROUPS, KEY_NONE = -1, KEY_TITLE = -2 /* and less: of a group */ };
+static struct { int x, y, cols, rows, n, of[KEY_COLUMNS][KEY_ROWS]; } keys_box; /* n is 0 when it is not shown */
 static int key_width(void) { return icons_on() ? 29 : 27; } /* of a column in it */
-/* keys_box.n is 0 when it is not shown. */
+static int *line_near(bool column);
 
 static bool thinking(void) { return prefixed && mode == M_MAIN && hint_at && now_ms() >= hint_at; }
 
+/* Would it do something now? The others are dim, but they can be pressed: they tell why not. */
+static bool key_works(int i)
+{
+    const Pane *p = pane();
+    if (!p)
+        return true;
+    const Tab *t = &tab_list[cur_tab];
+    int n = tab_panes(t, NULL);
+    bool shell = strcmp(p->name, "shell") == 0 && !p->vt->on_alt;
+    switch (after_keys[i].key[0]) {
+    case 'n': case 'p': return ntabs > 1;
+    case 'o': case 'M': return n > 1;
+    case 'm': case 'b': return n > 1 || ntabs > 1;
+    case 's': return rows() >= ROWS_MIN && tab_can_divide(t, p, false);
+    case 'v': return program_span().w >= COLUMNS_MIN && tab_can_divide(t, p, true);
+    case '<': return !windowed || !in_program || side_panel() || line_near(true);
+    case '+': return line_near(false) != NULL;
+    case 'G': return t->group;
+    case '[': case 'y': return shell && (p->block || p->vt->prompts > 1);
+    case 'P': return ncopied;
+    case 'U': return installed[0];
+    }
+    return true;
+}
+
+/* Puts the groups into columns that have so many rows, one below another. Returns how many
+ * columns there would be. */
+static int key_columns(int high, bool put)
+{
+    int col = 0, row = 0;
+    for (int g = 0; g < KEY_GROUPS; g++) {
+        int n = 0;
+        for (int i = 0; i < LEN(after_keys); i++)
+            n += after_keys[i].group == g && (npanes || !after_keys[i].program);
+        if (!n)
+            continue;
+        if (n + 1 > high)
+            return KEY_COLUMNS + 1;
+        if (row && row + 1 + n > high)
+            col++, row = 0;
+        if (put)
+            keys_box.of[col][row] = KEY_TITLE - g;
+        row++;
+        for (int i = 0; i < LEN(after_keys); i++)
+            if (after_keys[i].group == g && (npanes || !after_keys[i].program)) {
+                if (put)
+                    keys_box.of[col][row] = i;
+                row++;
+            }
+    }
+    return col + 1;
+}
+
 static void draw_after_keys(void)
 {
-    int n = 0;
+    int n = 0, most = iclamp((W - 2) / key_width(), 1, KEY_COLUMNS), high = 1;
     keys_box.n = 0;
     if (!thinking())
         return;
     for (int i = 0; i < LEN(after_keys); i++)
-        if (npanes || !after_keys[i].program)
-            keys_box.of[n++] = i;
-    int cols = iclamp((W - 2) / key_width(), 1, 5), high = (n + cols - 1) / cols;
-    if (high + 3 > H)
-        return; /* the last line has to do */
-    cols = (n + high - 1) / high;
-    keys_box.n = n;
-    keys_box.cols = cols;
-    keys_box.rows = high;
-    keys_box.x = (W - cols * key_width()) / 2;
-    keys_box.y = H - 2 - high;
-    scr_box(keys_box.x - 1, keys_box.y - 1, cols * key_width() + 2, high + 2, titled(I_KEYS, prefix_name));
-    for (int i = 0; i < n; i++) {
-        int x = keys_box.x + i / high * key_width(), y = keys_box.y + i % high;
-        const char *key = after_keys[keys_box.of[i]].key;
-        scr_text(x + 5 - (int)strlen(key), y, 5, scr_style(DK_ACCENT, DK_PANEL, VA_BOLD), key);
-        int in = icons_on() ? 8 : 6;
-        if (icons_on())
-            scr_text(x + 6, y, 1, scr_style(DK_DIM, DK_PANEL, 0), after_keys[keys_box.of[i]].icon);
-        scr_text(x + in, y, key_width() - in - 1, scr_style(DK_TEXT, DK_PANEL, 0), after_keys[keys_box.of[i]].text);
+        n += npanes || !after_keys[i].program;
+    for (int c = 0; c < KEY_COLUMNS; c++)
+        for (int r = 0; r < KEY_ROWS; r++)
+            keys_box.of[c][r] = KEY_NONE;
+    while (high < KEY_ROWS && key_columns(high, false) > imin(most, 4))
+        high++;
+    if (high + 3 <= H) {
+        most = key_columns(high, true);
+    } else { /* without the groups they need less room */
+        high = (n + most - 1) / most;
+        if (high + 3 > H)
+            return; /* the last line has to do */
+        for (int i = 0, k = 0; i < LEN(after_keys); i++)
+            if (npanes || !after_keys[i].program) {
+                keys_box.of[k / high][k % high] = i;
+                k++;
+            }
+        most = (n + high - 1) / high;
     }
+    keys_box.n = n;
+    keys_box.cols = most;
+    keys_box.rows = high;
+    keys_box.x = (W - most * key_width()) / 2;
+    keys_box.y = H - 2 - high;
+    scr_box(keys_box.x - 1, keys_box.y - 1, most * key_width() + 2, high + 2, titled(I_KEYS, prefix_name));
+    for (int c = 0; c < most; c++)
+        for (int r = 0; r < high; r++) {
+            int x = keys_box.x + c * key_width(), y = keys_box.y + r, i = keys_box.of[c][r], in = icons_on() ? 8 : 6;
+            if (i <= KEY_TITLE)
+                scr_text(x + in, y, key_width() - in - 1, scr_style(DK_ACCENT2, DK_PANEL, VA_BOLD), key_group[KEY_TITLE - i]);
+            if (i < 0)
+                continue;
+            bool works = key_works(i);
+            const char *key = after_keys[i].key;
+            scr_text(x + 5 - (int)strlen(key), y, 5, scr_style(works ? DK_ACCENT : DK_DIM, DK_PANEL, works ? VA_BOLD : 0), key);
+            if (icons_on())
+                scr_text(x + 6, y, 1, scr_style(DK_DIM, DK_PANEL, 0), after_keys[i].icon);
+            scr_text(x + in, y, key_width() - in - 1, scr_style(works ? DK_TEXT : DK_DIM, DK_PANEL, 0), after_keys[i].text);
+        }
 }
 
 /* ---- all programs at a glance ------------------------------------------ */
@@ -4068,6 +4184,15 @@ static void draw_listed_tab(int i, int x, int y, int w)
     scr_text(at, y, x + w - 1 - at, scr_style(chosen ? DK_BRIGHT : DK_TEXT, DK_BG, chosen ? VA_BOLD : 0), t->label);
 }
 
+/* A text with a sign at its end if there is no room for all of it. */
+static int text_or_part(int x, int y, int w, Style s, const char *t)
+{
+    if (scr_width(t) <= w || w < 2)
+        return scr_text(x, y, w, s, t);
+    int n = scr_text(x, y, w - 1, s, t);
+    return n + scr_text(x + n, y, 1, s, ascii_only ? "~" : "\u2026");
+}
+
 /* The number, name and what it does, for a list of all. numbered: the first one of a tab has its number. */
 static void draw_listed(int i, bool numbered, int x, int y, int w)
 {
@@ -4086,7 +4211,13 @@ static void draw_listed(int i, bool numbered, int x, int y, int w)
     int at = x + 1 + scr_text(x + 1, y, 2, scr_style(chosen ? DK_ACCENT : DK_DIM, bg, VA_BOLD), number) + 1;
     if (icons_on())
         at += scr_text(at, y, 1, scr_style(hue, bg, 0), pane_icon(p, &hue)) + 1;
-    if (p->cpu >= 0 && p->pid) {
+    /* The tab tells the name alone. */
+    const char *what = keys || working(p) ? p->job_name : p->file ? path_base(p->file) : "";
+    if (!*what && strcmp(p->name, "shell") == 0)
+        what = subject(p, dir, sizeof dir);
+    /* The names go before a load that is next to nothing. */
+    int names = scr_width(called(p)) + (*what ? 1 + scr_width(what) : 0);
+    if (p->cpu >= 0 && p->pid && (p->cpu >= 10 || at + names + 5 + scr_width(state) <= end)) {
         int n = p->cpu && p->cpu < 100 ? snprintf(cpu, sizeof cpu, " %d.%d%%", p->cpu / 10, p->cpu % 10)
                                        : snprintf(cpu, sizeof cpu, " %3d%%", (p->cpu + 5) / 10);
         end -= n;
@@ -4095,14 +4226,9 @@ static void draw_listed(int i, bool numbered, int x, int y, int w)
     int room = end;
     end -= imin(scr_width(state), w / 2);
     scr_text(end, y, room - end, scr_style(role, bg, 0), state);
-    at += scr_text(at, y, end - at, st, called(p)) + 1;
-    /* The tab tells the name alone. */
-    const char *what = keys || working(p) ? p->job_name : p->file ? path_base(p->file) : "";
-    if (!*what && strcmp(p->name, "shell") == 0) {
-        what = subject(p, dir, sizeof dir);
-    }
+    at += text_or_part(at, y, end - at, st, called(p)) + 1;
     if (end - at >= 3)
-        scr_text(at, y, end - at, scr_style(DK_DIM, bg, 0), what);
+        text_or_part(at, y, end - at, scr_style(DK_DIM, bg, 0), what);
 }
 
 /* A line of the list. A tab is told as MAX_PANES and more. */
@@ -5155,6 +5281,22 @@ static void divide(bool side)
         put_next_to(pane(), old, side); /* the keys go to the new one */
 }
 
+/* A shell on the tab that is seen, if there is room for one more, or else on a new tab. */
+static void one_more_shell(void)
+{
+    char dir[PATH_SIZE];
+    Pane *old = pane(), *next = NULL;
+    bool side = false, here = old && !window_open() && has_room(cur_tab, &next, &side);
+    snprintf(dir, sizeof dir, "%s", files.dir);
+    if (old && !window_open() && strcmp(old->name, "shell") == 0 && !old->told)
+        pane_dir(old, dir, sizeof dir);
+    many_tabs = here;
+    bool well = start_pane("shell", login_shell(), NULL, NULL, dir);
+    many_tabs = false;
+    if (well && here)
+        put_next_to(pane(), next, side);
+}
+
 /* Gives a program a tab of its own, after the one where it is. */
 static bool own_tab(Pane *p)
 {
@@ -5747,6 +5889,7 @@ static void prefix_command(const Event *ev)
         break;
     case ':': open_palette(); break;
     case '$': open_shell(); break;
+    case K_ENTER: one_more_shell(); break;
     case 'n': next_tab(1); break;
     case 'p': next_tab(-1); break;
     case 'x': ask_close(); break;
@@ -6606,6 +6749,21 @@ static bool runs_plain(const char *name)
     return false;
 }
 
+/* The name that an action or a program is remembered by, or NULL. What ends or removes something
+ * is not: it would be the first one in the list the next time, under Enter. */
+static const char *used_name(const Pick *p)
+{
+    if (p->kind == P_APP)
+        return apps[p->ref].name;
+    if (p->kind == P_OWN)
+        return own_actions[p->ref].name;
+    if (p->kind != P_ACTION)
+        return NULL;
+    int key = actions[p->ref].press;
+    bool ends = actions[p->ref].where == IN_DCOS ? key == 'q' || key == 'd' : actions[p->ref].where == IN_PROGRAM ? key == 'x' : actions[p->ref].where == IN_FILES && key == 'd';
+    return ends ? NULL : actions[p->ref].name;
+}
+
 static void add_pick(PickKind kind, int ref, int extra)
 {
     char b[PATH_SIZE];
@@ -6613,7 +6771,16 @@ static void add_pick(PickKind kind, int ref, int extra)
     int s = match(prompt.text, pick_name(&p, b, sizeof b));
     if (s < 0)
         return;
-    p.score = prompt.text[0] ? s + extra : 0; /* without a text the order is that of the kinds */
+    const char *name = used_name(&p);
+    if (prompt.text[0]) {
+        p.score = s + extra + (name ? imin(used_times(name), 4) * 15 : 0);
+    } else { /* what was used last, and then in the order of the kinds */
+        int last = name ? used_place(name) : -1;
+        p.score = last >= 0 ? 100 - last : -10 * (int)kind;
+        if (last < 0 && in_program && kind == P_ACTION) /* what is done to programs first, and to files last */
+            p.score -= actions[ref].where == IN_PROGRAM ? 0 : actions[ref].where == IN_DCOS ? 1
+                       : actions[ref].where == OWN || actions[ref].press == '$' || actions[ref].press == 't' || actions[ref].press == ',' || actions[ref].press == '?' ? 2 : 3;
+    }
     picks[npicks++] = p;
 }
 
@@ -6669,6 +6836,7 @@ static void open_palette(void)
     find_start(files.dir, files.hidden);
     finding = find_step(15);
     places_load();
+    used_load();
     layouts_load();
     load_own();
     npicks = 0;
@@ -7105,6 +7273,8 @@ static void do_pick(bool show)
     bool ok = p.kind == P_FILE ? path_join(path, sizeof path, files.dir, found[p.ref])
               : p.kind == P_FOLDER ? fmt(path, sizeof path, "%s", pick_folder(p.ref))
               : p.kind == P_LAYOUT ? fmt(path, sizeof path, "%s", layouts[p.ref]) : true;
+    if (used_name(&p))
+        used_add(used_name(&p));
     close_palette();
     if (!ok) {
         complain("The path is too long");
@@ -7705,9 +7875,9 @@ static void mouse(const Event *ev)
     }
     if (ev->act == MA_DOWN && prefixed && keys_box.n) {
         int x = ev->x - keys_box.x, y = ev->y - keys_box.y;
-        int i = x >= 0 && x < keys_box.cols * key_width() && y >= 0 && y < keys_box.rows ? x / key_width() * keys_box.rows + y : -1;
-        if (i >= 0 && i < keys_box.n) {
-            Event k = {.type = EV_KEY, .key = after_keys[keys_box.of[i]].press};
+        int i = x >= 0 && x < keys_box.cols * key_width() && y >= 0 && y < keys_box.rows ? keys_box.of[x / key_width()][y] : KEY_NONE;
+        if (i >= 0) {
+            Event k = {.type = EV_KEY, .key = after_keys[i].press};
             if (k.key)
                 prefix_command(&k);
             return;
@@ -10327,8 +10497,8 @@ int main(int argc, char **argv)
         complain("~/.config/dcos/config: %s has a value that is not understood", settings_problem);
 
     uint64_t drawn = 0, load_at = 0, turn_at = 0, levels_at = 0, theme_at = 0; /* when to read them next */
-    uint64_t born = now_ms();
-    bool begun = false;
+    uint64_t born = now_ms(), answer_at = 0; /* when a program began to answer a key, or 0 */
+    bool begun = false, asked = false;      /* a key has gone, and its answer has not been drawn */
     if (take)
         begun = true;
     else
@@ -10360,12 +10530,15 @@ int main(int argc, char **argv)
         uint64_t t = now_ms();
         if (stale && t - loaded_at >= 200)
             reload();
+        bool wrote = false;
         int soon = -1; /* pictures of all programs are drawn 10 times a second */
         for (int i = 0; i < npanes; i++)
             if (glancing() && panes[i]->changed && t - drawn < 100)
                 soon = (int)(100 - (t - drawn));
-            else
-                dirty |= panes[i]->changed && (glancing() || shown(panes[i]));
+            else if (panes[i]->changed && (glancing() || shown(panes[i])))
+                dirty = wrote = true;
+        if (asked && wrote && !answer_at)
+            answer_at = t;
         if (turn_at && t >= turn_at) {
             dirty = true;
             turn_at = 0;
@@ -10466,15 +10639,21 @@ int main(int argc, char **argv)
             dirty = true;
         }
         int wait = -1;
-        /* Programs that write much are drawn 60 times a second, keys at once. */
+        /* Programs that write much are drawn 60 times a second. A key is drawn at once, and so is
+         * the first answer to it, when the program has had a moment to write all of it. */
+        int left = t - drawn >= 16 ? 0 : (int)(16 - (t - drawn));
+        if (answer_at)
+            left = t - answer_at >= ANSWER_MS ? 0 : imin(left, (int)(ANSWER_MS - (t - answer_at)));
         if (!term_attached() || term_pending()) {
             /* The picture is drawn when there is somebody to take it. */
-        } else if (dirty && t - drawn >= 16) {
+        } else if (dirty && !left) {
             draw();
             dirty = false;
             drawn = t;
+            if (answer_at)
+                asked = false, answer_at = 0;
         } else if (dirty) {
-            wait = (int)(16 - (t - drawn));
+            wait = left;
         }
         if (stale && (wait < 0 || wait > 200))
             wait = 200;
@@ -10545,12 +10724,12 @@ int main(int argc, char **argv)
         if (ev.type == EV_KEY || ev.type == EV_PASTE)
             take_mouse();
         switch (ev.type) {
-        case EV_KEY: key(&ev); dirty = true; break;
+        case EV_KEY: key(&ev); dirty = asked = true; break;
         case EV_MOUSE:
             mouse(&ev);
             dirty |= ev.act != MA_MOVE || ev.btn;
             break;
-        case EV_PASTE: pasted(&ev); dirty = true; break;
+        case EV_PASTE: pasted(&ev); dirty = asked = true; break;
         case EV_RESIZE:
             term_size(&W, &H);
             fit_panes();

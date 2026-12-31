@@ -4,7 +4,7 @@
 Usage: test_dcos.py PROGRAM [part of a test's name ...]
 Every test has its own home, tmux and folder, so they run at the same time.
 """
-import json, os, re, shutil, signal, subprocess, sys, tempfile, time, traceback
+import fcntl, json, os, pty, re, select, shutil, signal, struct, subprocess, sys, tempfile, termios, time, traceback
 from concurrent.futures import ThreadPoolExecutor
 
 DCOS = os.path.abspath(sys.argv[1])
@@ -2436,6 +2436,73 @@ def test_settings_view_in_a_small_window(t):
     time.sleep(0.2)
     t.tmux("resize-window", "-t", "t", "-x", "100", "-y", "30")
     t.see("Usually shared")
+
+
+def test_one_more_shell(t):
+    os.mkdir(t.dir + "/deep")
+    t.window()
+    t.start(w=130, h=40)
+    t.see("1 shell")
+    t.type("cd deep\n")
+    t.see("work/deep")
+    row = lambda: t.screen().split("\n")[0]
+    for name in ("1 shell\u00b7shell \u00d7", "1 shell\u00b7shell\u00b7shell \u00d7", "1 shell\u00b7shell\u00b7shell\u00b7shell \u00d7"):
+        t.keys("C-Space", "Enter")
+        t.wait(lambda: name in row(), f"not {name}")
+    t.type("pwd\n")
+    t.see(t.dir + "/deep")                # as the one before it
+    t.keys("C-Space", "Enter")           # four is the most
+    t.wait(lambda: "2 shell \u00d7" in row(), "no new tab")
+    t.type("pwd\n")
+    t.see(t.dir + "/deep")
+    t.keys("C-Space", "f")               # the files have the window: there is no tab to divide
+    t.see("Enter open")
+    t.keys("C-Space", "Enter")
+    t.wait(lambda: "3 shell \u00d7" in row(), "not to a tab of its own")
+    t.tmux("resize-window", "-t", "t", "-x", "40", "-y", "10")
+    time.sleep(0.5)
+    t.keys("C-Space", "Enter")           # a small window has no room for two
+    listed = lambda: [r.split("\t")[0] for r in subprocess.run([DCOS, "--do", "list"], env=t.env, text=True, capture_output=True).stdout.split("\n") if r]
+    t.wait(lambda: listed() == ["1.1", "1.2", "1.3", "1.4", "2", "3", "4"], "not on a new tab")
+
+
+def test_groups_of_keys(t):
+    t.window()
+    t.start("--colors 24bit", w=130, h=36)
+    t.see("$")
+    def dim():
+        """The names in the panel, and those of them that are dim."""
+        t.keys("C-Space")
+        t.see(" Go to ")
+        time.sleep(0.2)
+        text = t.screen("-e")
+        t.keys("Escape")
+        t.gone(" Go to ")
+        color = lambda name: re.findall(r"38;(?:2;\d+;\d+;\d+|5;\d+)", text[:text.index(name)])[-1]
+        usual = color("whole window")
+        return {n for n in ("the next one", "the next on the tab", "divide: side by side", "move programs", "turn: columns", "height", "fold the group", "paste the copy", "update dcos", "find anything") if color(n) != usual}
+    alone = {"the next one", "the next on the tab", "move programs", "turn: columns", "height", "fold the group", "paste the copy", "update dcos"}
+    assert dim() == alone, dim()
+    t.keys("C-Space")
+    t.see(" Go to ")
+    s = t.screen()
+    assert all(f" {g} " in s for g in ("Go to", "Arrange", "Programs", "Text", "dcos")) and "read back" not in s, s
+    assert "paste the copy" in s.split("\n")[33] and "fold the group" in s.split("\n")[33], s       # no empty lines
+    click(t, *at(t, "Arrange"))          # only a title
+    t.gone(" Go to ")
+    t.keys("C-Space")
+    t.see(" Go to ")
+    click(t, *at(t, "new shell"))
+    t.see("shell\u00b7shell")
+    t.see("shell \u00d7")
+    beside = alone - {"the next on the tab", "move programs", "turn: columns"} | {"divide: side by side"}
+    assert dim() == beside, dim()        # it can be divided only the other way
+    t.tmux("resize-window", "-t", "t", "-x", "80", "-y", "24")
+    t.keys("C-Space")
+    t.see("all at a glance")             # without the groups there is room for them
+    assert " Arrange " not in t.screen() and "new shell" in t.screen(), t.screen()
+    t.keys("Escape")
+    t.gone("all at a glance")
 
 
 def test_keys_after_the_prefix(t):
@@ -7284,6 +7351,131 @@ def test_palette_actions_and_programs(t):
     t.type("ö")
     t.keys("Enter")
     t.wait(lambda: t.names() == ["ö"], "no folder")
+
+
+def picks(t):
+    """The names in the search, from the first one."""
+    rows = t.screen().split("\n")
+    top = next((i for i, r in enumerate(rows) if " Find " in r), None)
+    if top is None:
+        return [""]
+    left = rows[top].index("Find") - 3
+    return [re.split("  +", r[left + 1:].strip())[0] for r in rows[top + 3:]]
+
+
+def test_palette_remembers(t):
+    t.file("a", "a")
+    t.window()
+    t.start()
+    t.see("1 shell")
+    def choose(text, name):
+        t.keys("C-Space")
+        t.type(":")
+        t.see(" Find ")
+        t.type(text)
+        t.wait(lambda: picks(t)[0].startswith(name), f"not {name}")
+        t.keys("Enter")
+        t.gone(" Find ")
+    def first(*names):
+        t.keys("C-Space")
+        t.type(":")
+        t.wait(lambda: len(picks(t)) > 3 and all(p.startswith(n) for p, n in zip(picks(t), names)), f"not {names}")
+        t.keys("Escape")
+        t.gone(" Find ")
+    first("shell")
+    t.keys("C-Space")
+    t.type(":")
+    t.see(" Find ")
+    assert "New folder" not in t.screen() and "All programs at a glance" in t.screen()    # a program has the keys
+    t.keys("Escape")
+    t.gone(" Find ")
+    choose("load show", "Show or hide the load")
+    t.see("The load is hidden")
+    first("Show or hide the load", "shell")
+    choose("dctop", "dctop")
+    t.see("dctop <>")
+    first("Show or hide the load", "shell")                          # it runs, and is there as a tab
+    choose("close the prog", "Close the program")
+    t.see("Close dctop?")
+    t.type("y")
+    t.gone("2 dctop")
+    first("dctop", "Show or hide the load", "shell")                 # closing is not remembered
+    choose("", "dctop")
+    t.see("dctop <>")
+    file = t.home + "/.local/state/dcos/used"
+    assert open(file).read() == "dctop\ndctop\nShow or hide the load\n", open(file).read()
+    # What is used often is before others that match as well.
+    t.keys("C-Space", "x")
+    t.see("Close dctop?")
+    t.type("y")
+    t.gone("2 dctop")
+    t.keys("C-Space")
+    t.type(":")
+    t.see(" Find ")
+    t.type("song")
+    t.wait(lambda: picks(t)[0].startswith("Song: play"), "not the usual one")
+    t.keys("Escape")
+    t.gone(" Find ")
+    with open(file, "w") as f:
+        f.write("no such thing\n" * 5 + "Song: the previous one\n" * 4)
+    t.keys("C-Space")
+    t.type(":")
+    t.see(" Find ")
+    assert picks(t)[0].startswith("Song: the previous"), picks(t)    # what is not there is passed by
+    t.type("song")
+    t.wait(lambda: picks(t)[0].startswith("Song: the previous"), "not the one used often")
+
+
+def test_long_names_on_the_panel(t):
+    os.mkdir(t.dir + "/a-long-name-of-a-folder")
+    os.mkdir(t.dir + "/lantern")
+    t.env["SHELL"] = "/bin/bash"        # tells how a command ended
+    t.window()
+    t.start(w=130, h=40)
+    t.see("$")
+    line = lambda: next((r[104:].strip(" \u2502") for r in t.screen().split("\n")[1:] if re.match(r"1 shell", r[104:].strip(" \u2502"))), "")
+    t.wait(lambda: re.fullmatch(r"1 shell work +[\d.]+%", line()), "no load")
+    t.type("cd a-long-name-of-a-folder\n")
+    t.wait(lambda: re.fullmatch("1 shell a-long-name-of\u2026", line()), "no sign of the rest")
+    t.type("cd ../lantern; sleep 2\n")
+    t.wait(lambda: re.fullmatch("1 shell lantern +\u2713 2 s", line()), "the load takes the room of the name")
+
+
+def test_an_answer_is_drawn_at_once(t):
+    """A key, and what the program writes for it, do not wait for each other."""
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.chdir(t.dir)
+        os.execve(DCOS, [DCOS, "--temp"], {**t.env, "TERM": "xterm-256color"})
+    fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
+    def read(until, wait):
+        got, end = b"", time.time() + wait
+        while time.time() < end and not (until and until in got):
+            if select.select([fd], [], [], 0.05)[0]:
+                got += os.read(fd, 65536)
+        return got
+    read(None, 1.5)
+    os.write(fd, b"q")                   # the check at the start
+    read(None, 1)
+    os.write(fd, b"$")
+    read(None, 1)
+    took = []
+    for c in b"abcdefghijklmnopqrst":
+        begin = time.time()
+        os.write(fd, bytes([c]))
+        assert bytes([c]) in read(bytes([c]), 2)
+        took.append(time.time() - begin)
+        time.sleep(0.05)
+    os.kill(pid, signal.SIGTERM)
+    while True:                          # it may have more to write
+        try:
+            if not os.read(fd, 65536):
+                break
+        except OSError:
+            break
+    os.waitpid(pid, 0)
+    os.close(fd)
+    assert sorted(took)[3] < 0.012, took  # the quickest ones: the machine may be busy with other tests
 
 
 def test_palette_when_a_program_ends(t):

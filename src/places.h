@@ -20,6 +20,12 @@ bool run_always(const char *path);
 int run_always_toggle(const char *path); /* as bookmark_toggle */
 void place_used(const char *dir);
 
+/* What has been chosen in the search, by its name. */
+void used_load(void);
+void used_add(const char *name);
+int used_times(const char *name); /* of the last ones */
+int used_place(const char *name); /* 0 for the one used last; -1 if others have been used since */
+
 enum { LAYOUT_MAX = 36 };
 
 typedef struct {
