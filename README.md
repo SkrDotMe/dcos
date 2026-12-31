@@ -4,7 +4,7 @@ The dc programs under one roof: programs and files as tabs,
 and how the machine is doing at the side, in one Linux terminal. Written in
 plain C with nothing but libc.
 
-![dctop, and beside it the panel with the load, the programs, a task, coins, news and the song](screenshots/main.png)
+![dctop, and beside it the panel with the load, the programs, the song, a task, coins, news and the focus timer](screenshots/main.png)
 
 - **The files when you need them:** `Ctrl+Space` `f` opens them in the middle, with a
   preview, and `Esc` closes them. The programs have the room the rest of the time.
