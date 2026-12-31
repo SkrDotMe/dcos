@@ -49,7 +49,7 @@
 #include "text.h"
 #include "zen.h"
 
-#define VERSION "0.57.2"
+#define VERSION "0.57.3"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"

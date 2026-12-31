@@ -550,7 +550,7 @@ static int change_role(double change, bool known)
     return !known || folio_old() ? DK_DIM : change >= 0.005 ? DK_GOOD : change <= -0.005 ? DK_BAD : DK_DIM;
 }
 
-/* As +3.61% with an arrow. */
+/* As +3.61%. The sign and the color tell the direction. */
 static void change_text(char out[32], double change, bool known)
 {
     if (!known)
@@ -558,7 +558,7 @@ static void change_text(char out[32], double change, bool known)
     else if (change < 0.005 && change > -0.005)
         snprintf(out, 32, "0.00%%");
     else
-        snprintf(out, 32, "%s%+.2f%%", change > 0 ? plain ? "^" : "\u25b4" : plain ? "v" : "\u25be", change);
+        snprintf(out, 32, "%+.2f%%", change);
 }
 
 /* Of all of them together. */
