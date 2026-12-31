@@ -23,6 +23,27 @@ static const Part usual_parts[PARTS] = {PART_CPU, PART_MEMORY, PART_DISK, PART_N
 static const Part usual_before[] = {PART_CPU, PART_MEMORY, PART_DISK, PART_NETWORK, PART_BATTERY, PART_DOCKER, PART_TASK, PART_SONG, PART_PROGRAMS};
 static Part parts[PARTS];
 static int nparts;
+/* Those of the dc programs by the names that are seen: DCAMP, DCBOARD, DCDOCKER and so on. */
+static const Part by_name[] = {PART_SONG, PART_TASK, PART_DOCKER, PART_FOLIO, PART_RSS, PART_WAR, PART_ZEN};
+static Part at_side[PARTS]; /* the parts, where those that follow each other are in this order */
+
+static int name_order(Part p)
+{
+    for (int i = 0; i < LEN(by_name); i++)
+        if (by_name[i] == p)
+            return i;
+    return -1;
+}
+
+static void order_side(void)
+{
+    for (int i = 0; i < nparts; i++) {
+        int k = i, own = name_order(parts[i]);
+        for (; own >= 0 && k && name_order(at_side[k - 1]) > own; k--)
+            at_side[k] = at_side[k - 1];
+        at_side[k] = parts[i];
+    }
+}
 
 bool panel_choose(const char *names)
 {
@@ -46,6 +67,7 @@ bool panel_choose(const char *names)
         memcpy(to, usual_parts, sizeof to), n = PARTS;
     memcpy(parts, to, (size_t)n * sizeof *to);
     nparts = n;
+    order_side();
     return true;
 }
 
@@ -86,6 +108,7 @@ void panel_add_new(const char *known, char *fresh, size_t nfresh, char *added, s
         parts[at] = p;
         put_name(added, nadded, p);
     }
+    order_side();
 }
 
 void panel_names(char *out, size_t size)
@@ -976,11 +999,11 @@ static int rows_all(const Facts *f, int level, int programs)
     bool full = false;
     Room r;
     for (int i = 0; i < nparts; i++) {
-        if (!room_of(parts[i], f, level, programs, last, full, &r))
+        if (!room_of(at_side[i], f, level, programs, last, full, &r))
             continue;
         n += r.gap + r.line + r.rows;
         full = r.rows > 0;
-        last = (int)parts[i];
+        last = (int)at_side[i];
     }
     return n;
 }
@@ -1071,7 +1094,7 @@ void panel_side(int x, int y, int w, int h, const Facts *f, const Programs *p, B
     int all = rows_all(f, level, lines), room_h = end - y, used = 0;
     bool after = false; /* the programs have been */
     for (int i = 0; i < nparts; i++) {
-        Part part = parts[i];
+        Part part = at_side[i];
         if (!room_of(part, f, level, lines, last, full, &room)) {
             after |= part == PART_PROGRAMS;
             continue;

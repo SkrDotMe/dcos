@@ -548,7 +548,9 @@ otherwise changed in dcamp.
 With the panel, the date and the time are at the right end of the first line. When there are
 many tabs, the date is the first to give room.
 
-`panel_parts` tells what there is and in which order. What comes from the
+`panel_parts` tells what there is and in which order. At a side the parts of the dc programs that
+follow each other are always in the order of the alphabet, from `DCAMP` to `DCZEN`; below and above
+the programs the first ones are those that are seen when there is no room for all. What comes from the
 dc programs and is after `programs` is at the bottom of the panel, and so are the programs when
 they are the last ones. The usual order until 0.36, with the programs last, is taken as the one
 of today, as it is in the settings that were made then. When the window is low, the parts
@@ -781,7 +783,7 @@ cannot be detached and ends with its terminal. A dcos inside dcos cannot be eith
 
 ```
 $ dcos --status
-dcos 0.57.1, detached
+dcos 0.57.2, detached
 
 TAB  PROGRAM     CPU   MEMORY
 1    shell      0.0%    5.1 M
@@ -800,7 +802,7 @@ of its numbers, and `tab` is what [`--do`](#orders-from-scripts) understands:
 
 ```json
 {
-  "version": "0.57.1",
+  "version": "0.57.2",
   "session": "default",
   "detached": true,
   "seconds": 3.0,

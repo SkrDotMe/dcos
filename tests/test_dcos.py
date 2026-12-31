@@ -4557,7 +4557,7 @@ def test_parts_of_the_panel_fold(t):
     t.gone("all is well")
     t.see("\u251c\u25b8 DCDOCKER ")
     t.wait(lambda: saved() == ["docker"], "not saved")
-    assert "2/5" in t.screen() and at(t, "DCBOARD")[1] == at(t, "DCDOCKER")[1] + 1, t.screen()
+    assert "2/5" in t.screen() and at(t, "DCDOCKER")[1] == 37, t.screen()
     click(t, *at(t, "SYSTEM"))
     t.gone(" MEM ")
     t.wait(lambda: re.search(r"\u25b8 SYSTEM \u2500+ CPU \d+% \u2500", t.screen()), "no load on the folded line")
@@ -4573,7 +4573,7 @@ def test_parts_of_the_panel_fold(t):
     assert "The new settings" not in t.screen()
     rows = side(t)
     assert "PROGRAMS" in rows[2] and rows[2].endswith(" 1 \u2500\u2524"), rows
-    assert "DCDOCKER" in rows[36] and "DCBOARD" in rows[37], rows                # at the bottom
+    assert "DCBOARD" in rows[36] and "DCDOCKER" in rows[37], rows                # at the bottom
     t.tmux("kill-server")
     t.start("--temp", boot=False, h=40)               # it is remembered
     t.see("\u25b8 DCDOCKER")
@@ -4582,7 +4582,7 @@ def test_parts_of_the_panel_fold(t):
     t.tmux("resize-window", "-t", "t", "-x", "120", "-y", "10")
     t.wait(lambda: "\u25b8 PROGRAMS" in t.screen() and len(t.screen().rstrip().split("\n")) <= 10, "not in a low window")
     t.tmux("resize-window", "-t", "t", "-x", "120", "-y", "40")
-    t.wait(lambda: at(t, "DCBOARD")[1] == 37, "not high")
+    t.wait(lambda: at(t, "DCDOCKER")[1] == 37, "not high")
     for name in ("SYSTEM", "DCDOCKER", "DCBOARD", "PROGRAMS"):
         click(t, *at(t, name))
         t.see("\u25be " + ("\u25cf " if name == "DCBOARD" else "") + name)
@@ -4690,7 +4690,7 @@ cat "$HOME/{name}.says"
     rows = [re.sub(" +", " ", r.strip(" \u2502")) for r in side(t)]
     assert rows[k + 1:k + 4] == ["Air alert 11 regions", "Losses +1,614 avg 1,918", "Occupied 117,008 km\u00b2"], rows
     assert rows[j + 1:j + 4] == ["LWN Kernel released", "BBC Storm closes ferry\u2026", "Yle Uusi ratayhteys p\u00e4\u2026"], rows
-    assert j == 34 and "fourth" not in t.screen(), rows
+    assert j < k == 34 and "fourth" not in t.screen(), rows
     click(t, *at(t, "Air alert"))
     t.see("dcwar <>")
     click(t, *at(t, "Storm"))
@@ -4736,14 +4736,14 @@ def test_order_of_the_panel(t):
     d = Docker(t, dict(WELL))
     clock_file(t, 84)
     names = lambda: [n for r in side(t) for n in ("SYSTEM", "PROGRAMS", "DCDOCKER", "DCBOARD") if n in r]
-    ours = ["SYSTEM", "PROGRAMS", "DCDOCKER", "DCBOARD"]
+    ours = ["SYSTEM", "PROGRAMS", "DCBOARD", "DCDOCKER"]                           # by their names
     # the usual order of older versions is in the settings of many, and means the usual one
     t.window("panel_parts = cpu memory disk network battery docker task song programs\n")
     t.start(h=40)
     t.wait(lambda: names() == ours, "not the usual order")
     rows = side(t)
-    assert rows[37].strip().startswith("Mouse lock"), rows                       # the last one is at the bottom
-    assert at(t, "PROGRAMS")[1] < 9 and at(t, "DCDOCKER")[1] > 30, rows
+    assert rows[37].strip() == "all is well", rows                       # the last one is at the bottom
+    assert at(t, "PROGRAMS")[1] < 9 and at(t, "DCBOARD")[1] > 30, rows
     for i in range(8):
         t.keys("C-Space", "$")
     t.wait(lambda: "9 shell" in "\n".join(side(t)), "not nine")
@@ -4752,7 +4752,7 @@ def test_order_of_the_panel(t):
     t.file(".config/dcos/config", "panel_parts = cpu docker task programs\n", t.home)
     t.tmux("kill-server")
     t.start("--temp", boot=False, h=40)
-    t.wait(lambda: names() == ["SYSTEM", "DCDOCKER", "DCBOARD", "PROGRAMS"], "not the order of the settings", 9)
+    t.wait(lambda: names() == ["SYSTEM", "DCBOARD", "DCDOCKER", "PROGRAMS"], "not the order of the settings", 9)
     t.wait(lambda: "1 shell" in side(t)[37], "the programs are not at the bottom")
     d.s.close()
 
