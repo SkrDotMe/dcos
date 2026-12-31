@@ -35,6 +35,8 @@ plain C with nothing but libc.
   file in the preview. One key lists only what has changed, to be looked through and staged.
 - **Text in the files:** `F` finds it below this folder, and `Enter` opens the file at that line.
 - **Names to the shell:** `i` writes the chosen files to the command that you are typing.
+- **Your own programs on the panel:** a script tells what it is doing with one command, and has its
+  own [part of the panel](#modules-on-the-panel) with a time line and buttons.
 - **Your own actions:** a name, a key and a command of the shell, for the marked files.
 - **Scripts can use it:** `dcos --do` shows a message, opens a file at a line, runs a command in a new tab,
   waits for it and reads what it wrote.
@@ -465,6 +467,7 @@ for it, it is not seen until there is room again: at a side it needs a window of
 | `DCWAR` | the regions of Ukraine under air alert, the Russian losses of personnel on the latest day and the average of 30 days, and the occupied area. At the top is the day of the losses |
 | `DCRSS` | how many articles are not read, and the newest ones of them |
 | `DCAMP` | the song in dcamp, also in one that runs elsewhere; `paused` when it does not play |
+| other names | what programs on the tabs tell of themselves: see [modules](#modules-on-the-panel) |
 
 The per cent of a program is that of one processor, as in dctop and top, so 200% is two of
 them. It has in it all that the program has started, such as the commands of a shell. `CPU`
@@ -786,7 +789,7 @@ cannot be detached and ends with its terminal. A dcos inside dcos cannot be eith
 
 ```
 $ dcos --status
-dcos 0.58.1, detached
+dcos 0.59.0, detached
 
 TAB  PROGRAM     CPU   MEMORY
 1    shell      0.0%    5.1 M
@@ -805,7 +808,7 @@ of its numbers, and `tab` is what [`--do`](#orders-from-scripts) understands:
 
 ```json
 {
-  "version": "0.58.1",
+  "version": "0.59.0",
   "session": "default",
   "detached": true,
   "seconds": 3.0,
@@ -945,7 +948,7 @@ prefix = ctrl-space   # or ctrl-a and so on, or f1 to f12
 files = tab           # or window: over the program; or side: always at the left
 panel = right         # or left; low or top: two lines below or above the programs; or none
 zoom_panel = yes      # no gives a program the whole window without the panel
-panel_parts = cpu memory disk network battery programs docker task zen folio war rss song   # in this order
+panel_parts = cpu memory disk network battery programs docker task zen folio war rss song modules   # in this order
 panel_folded = none   # or parts that are folded to a line: system docker task zen folio war rss song programs
 panel_width = 26      # columns (20-60); moving the border sets it
 visualizer = yes      # no leaves out the visualizer of the song
@@ -1164,11 +1167,12 @@ dcos --do beside "tail -f server.log"
 | `group TAB [NAME]` | puts a tab into a group, or without a name takes it out |
 | `close TAB` | closes a tab, without asking |
 | `session NAME` | shows another [session](#many-sessions) in the same terminal, or makes a new one |
+| `panel KEY=VALUE...`, `panel clear` | what this program does, [on the panel](#modules-on-the-panel) |
 | `list` | the programs: number, name, state (`idle`, `busy` or `ended`), folder and `*` for the chosen one, with tabs between them |
 | `chosen` | the marked files, or else the one under the cursor, one on a line |
 | `update` | takes a new version of dcos into use when one is installed; the programs go on |
 
-`TAB` is the number or the name of a tab, or `.` for the chosen one. If there are many programs on a
+`TAB` is the number or the name of a tab, `.` for the chosen one, or `me` for the program that asks. If there are many programs on a
 tab, `2.1` is the first one of tab 2, and `2` the one that had the keys. `name` can give each of them a
 name of its own. A script can start a server and
 run the tests when it answers:
@@ -1190,6 +1194,110 @@ not be and 2 when the order was not understood. While a question or a list is op
 
 Only programs of the same user can give orders, through the socket that also brings you back to the
 session. A `dcos --temp` has no session, so it does not get any.
+
+### Modules on the panel
+
+A module is any program on a tab that tells dcos what it is doing, and dcos shows that on the
+[panel](#the-panel): a player its song, a backup how far it is, a test run how it went. It can be written
+in any language, because all it does is run one command:
+
+```sh
+dcos --do panel title="Winter evening" text="The Lanterns" state=playing position=42 duration=245
+```
+
+```text
+├▾ TAPE ──────────────────┤
+│ Winter evening          │
+│ The Lanterns            │
+│ ━━━━─────────────────── │
+│ ◂◂ ▪▪ ▸▸    0:42 / 4:05 │
+```
+
+Try it in a shell of dcos: the shell is then the module, and `dcos --do panel clear` takes it away.
+
+| Key | |
+|---|---|
+| `title=TEXT` | the first line. It is needed, the others are not |
+| `text=TEXT` | the second line, dim |
+| `name=TEXT` | the name of the part; without it that of the program. Those of the dc programs are taken |
+| `state=STATE` | `playing`, `paused`, `busy`, `good`, `warn` or `bad`: the color, and a word beside the name |
+| `position=N`, `duration=N` | a time line, in seconds |
+| `percent=N` | how much is ready, 0-100. It does not go together with `duration` |
+| `previous=COMMAND`, `pause=COMMAND`, `next=COMMAND` | what `◂◂`, `▪▪` and `▸▸` do. A button without a command is not there |
+| `seek=COMMAND` | what a click on the time line does; `"$1"` in the command is the second |
+
+- **Tell all of it each time.** What is not told again is gone.
+- **Tell only when something changes.** With `state=playing` dcos runs the clock itself, so there is nothing
+  to tell every second. A pause, a move in the song and a new song have to be told.
+- **One for each program.** A second `panel` from the same tab takes the place of the first one.
+- **It goes with its program.** When the program ends or its tab is closed, its part is gone too. If the
+  command came from a script in a shell, the program is the shell: end the script with `panel clear`.
+- **Exit codes:** 0 when it is shown, 1 when it could not be, such as outside the tabs of dcos, and
+  2 when something in it was not understood. A dcos older than 0.59 gives 2 too.
+
+The commands of the buttons are run by `sh` in the background, in the folder of the module, one at a time.
+If one fails, a [card](#cards) tells the first line of its complaint. In them, and in all
+[orders](#orders-from-scripts), `me` is the tab of the module, so a button can press a key in it:
+`pause='dcos --do keys me space'`.
+
+The panel shows the first three modules, after the parts of dcos itself, and only if there is room. A
+click on the name folds one until it ends, and a click on the title goes to its tab. On the low panel
+there is the title of the first one. Take `modules` out of `panel_parts` and none are shown; the programs
+go on as before.
+
+#### An example
+
+A timer for tea. Save it as `~/.local/bin/tea`, and make it a program with `chmod +x ~/.local/bin/tea`:
+
+```bash
+#!/bin/bash
+# tea [SECONDS]: tells when the tea is ready. Space pauses it.
+all=${1:-180} gone=0 state=playing
+tell() {
+    dcos --do panel title="Green tea" text="Space pauses" state=$state \
+        position=$gone duration=$all pause='dcos --do keys me space'
+}
+trap 'dcos --do panel clear' EXIT
+tell
+while [ $gone -lt $all ]; do
+    if IFS= read -rsn1 -t1 key; then
+        [ "$key" = " " ] || continue
+        if [ $state = playing ]; then state=paused; else state=playing; fi
+        tell                        # only now: dcos runs the clock
+    elif [ $state = playing ]; then
+        gone=$((gone + 1))
+    fi
+done
+dcos --do say "The tea is ready"
+```
+
+Start it with `tea` in a shell of dcos, or put it among [your own programs](#your-own-programs) in
+`~/.config/dcos/apps`, and it is in the list of `Ctrl+Space` `a` `Tab`:
+
+```ini
+[tea]
+command = tea 180
+about = Tells when the tea is ready
+```
+
+Go to another tab. The time goes on on the panel, `▪▪` pauses it there, and a card tells when it is ready.
+
+#### What a module can do, and what it cannot
+
+A module is a program of its own, and none of its code is in dcos. If it crashes, its part goes away and
+everything else goes on. With `panel` it can change only its own part: no keys, colors, settings or
+other parts. Characters that would do something in a terminal are taken out of its texts.
+
+It is not shut in, though. Like every program that you start, it can read and change your files, and with
+the other [orders](#orders-from-scripts) it can type into your other tabs. Use only modules that you trust.
+
+If you write one: never put the name of a song, a file or a page into the command of a button. Somebody
+else wrote it, and the shell could run a part of it. As a `title` or `text`, in quotes, it is safe:
+
+```sh
+dcos --do panel title="$song" pause="player --pause '$song'"   # wrong
+dcos --do panel title="$song" pause='player --pause'           # right
+```
 
 ### Files that dcos keeps
 
@@ -1243,6 +1351,7 @@ session. A `dcos --temp` has no session, so it does not get any.
 | `src/task.c` | the task that the clock of dcboard runs for |
 | `src/zen.c` | the clock of dczen |
 | `src/song.c` | what dcamp plays |
+| `src/module.c` | what other programs tell of themselves for the panel |
 | `src/syntax.c` | colors for the preview, from dcedit |
 | `src/settings.c` | the settings file with its explanations |
 | `src/places.c` | bookmarks, folders used last, layouts |

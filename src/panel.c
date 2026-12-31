@@ -7,6 +7,7 @@
 #include "docker.h"
 #include "folio.h"
 #include "icons.h"
+#include "module.h"
 #include "news.h"
 #include "screen.h"
 #include "song.h"
@@ -17,15 +18,21 @@
 
 /* ---- what is shown ----------------------------------------------------- */
 
-static const char *const part_name[PARTS] = {"cpu", "memory", "disk", "network", "battery", "docker", "task", "zen", "folio", "war", "rss", "song", "programs"};
-static const Part usual_parts[PARTS] = {PART_CPU, PART_MEMORY, PART_DISK, PART_NETWORK, PART_BATTERY, PART_PROGRAMS, PART_DOCKER, PART_TASK, PART_ZEN, PART_FOLIO, PART_WAR, PART_RSS, PART_SONG};
+static const char *const part_name[PARTS] = {"cpu", "memory", "disk", "network", "battery", "docker", "task", "zen", "folio", "war", "rss", "song", "programs", "modules"};
+static const Part usual_parts[PARTS] = {PART_CPU, PART_MEMORY, PART_DISK, PART_NETWORK, PART_BATTERY, PART_PROGRAMS, PART_DOCKER, PART_TASK, PART_ZEN, PART_FOLIO, PART_WAR, PART_RSS, PART_SONG, PART_MODULES};
 /* The usual order until 0.36. It is in the settings of those who have edited them, but was not chosen. */
 static const Part usual_before[] = {PART_CPU, PART_MEMORY, PART_DISK, PART_NETWORK, PART_BATTERY, PART_DOCKER, PART_TASK, PART_SONG, PART_PROGRAMS};
 static Part parts[PARTS];
 static int nparts;
 /* Those of the dc programs by the names that are seen: DCAMP, DCBOARD, DCDOCKER and so on. */
 static const Part by_name[] = {PART_SONG, PART_TASK, PART_DOCKER, PART_FOLIO, PART_RSS, PART_WAR, PART_ZEN};
-static Part at_side[PARTS]; /* the parts, where those that follow each other are in this order */
+/* The parts, where those that follow each other are in this order. In the place of the modules
+ * is each of them: PART_MODULE and those after it. */
+enum { PART_MODULE = PARTS };
+static Part at_side[PARTS + MODULES_SEEN];
+static int nside, nmodules; /* nmodules: that there is room for */
+
+static Module *module_in(Part p) { return (int)p >= PART_MODULE ? module_get((int)p - PART_MODULE) : NULL; }
 
 static int name_order(Part p)
 {
@@ -37,8 +44,14 @@ static int name_order(Part p)
 
 static void order_side(void)
 {
+    nside = 0;
     for (int i = 0; i < nparts; i++) {
-        int k = i, own = name_order(parts[i]);
+        if (parts[i] == PART_MODULES) {
+            for (int k = 0; k < MODULES_SEEN; k++)
+                at_side[nside++] = (Part)(PART_MODULE + k);
+            continue;
+        }
+        int k = nside++, own = name_order(parts[i]);
         for (; own >= 0 && k && name_order(at_side[k - 1]) > own; k--)
             at_side[k] = at_side[k - 1];
         at_side[k] = parts[i];
@@ -177,7 +190,7 @@ void panel_remember(const Facts *f)
 
 /* ---- the mouse --------------------------------------------------------- */
 
-static struct { Spot what; int ref, x, y, w, h; } spots[64];
+static struct { Spot what; int ref, x, y, w, h; } spots[96];
 static int nspots;
 
 static void spot(Spot what, int ref, int x, int y, int w, int h)
@@ -192,6 +205,7 @@ static void spot(Spot what, int ref, int x, int y, int w, int h)
     }
 }
 
+static bool runs; /* the clock of a module that is seen */
 static uint64_t slide_at; /* when a long name moves, or 0 */
 static int level_room;    /* columns of the visualizer, or 0 */
 static bool visualizer = true;
@@ -207,9 +221,15 @@ static void start(void)
     slide_at = 0;
     level_room = 0;
     nnamed = busy_rows = 0;
+    runs = false;
 }
 
 void panel_forget(void) { start(); }
+
+static int second;
+int panel_second(void) { return second; }
+
+bool panel_module_runs(void) { return runs; }
 
 Spot panel_at(int x, int y, int *ref)
 {
@@ -217,12 +237,17 @@ Spot panel_at(int x, int y, int *ref)
         if (x >= spots[i].x && x < spots[i].x + spots[i].w && y >= spots[i].y && y < spots[i].y + spots[i].h) {
             *ref = spots[i].what == ON_TIME ? (int)((int64_t)song_get()->duration * (x - spots[i].x) / imax(spots[i].w - 1, 1))
                                             : spots[i].ref;
+            const Module *m = spots[i].what == ON_MODULE_TIME ? module_of(spots[i].ref) : NULL;
+            second = m ? (int)((int64_t)m->duration * (x - spots[i].x) / imax(spots[i].w - 1, 1)) : 0;
             return spots[i].what;
         }
     return ON_NOTHING;
 }
 
 /* ---- pictures ---------------------------------------------------------- */
+
+/* From the roomy one to the one that needs the fewest lines, which has no lines between its parts. */
+enum { SPACED, ROOMY, CLOSE, TIGHT }; /* SPACED: with an empty line after each part */
 
 static bool plain; /* ASCII alone */
 static Borders look;
@@ -858,16 +883,117 @@ int panel_volume(int right, int y)
     return n + 2;
 }
 
+/* ---- what other programs tell of themselves ----------------------------- */
+
+static int module_hue(const Module *m)
+{
+    static const int of[MODULE_STATES] = {DK_ACCENT, DK_ACCENT2, DK_DIM, DK_ACCENT, DK_GOOD, DK_WARN, DK_BAD};
+    return of[m->state];
+}
+
+/* What is at the right end of its first line. alone: there is nothing else of it to be seen. */
+static int module_short(char out[48], const Module *m, bool alone)
+{
+    static const char *const word[MODULE_STATES] = {"", "", "paused", "busy", "ok", "warning", "failed"};
+    char t[16];
+    if (m->percent >= 0 && m->state != MODULE_WARN && m->state != MODULE_BAD) {
+        snprintf(out, 48, "%d%%", m->percent);
+    } else if (alone && m->duration && m->state == MODULE_PLAYING) {
+        clock_of(t, module_position(m));
+        snprintf(out, 48, "%s", t);
+        runs |= module_runs(m);
+    } else {
+        snprintf(out, 48, "%s", word[m->state]);
+    }
+    return module_hue(m);
+}
+
+/* As it is told, but like the names of the other parts. */
+static void module_name(char out[32], const Module *m)
+{
+    snprintf(out, 32, "%s", m->name[0] ? m->name : "module");
+    for (char *c = out; *c; c++)
+        if (*c >= 'a' && *c <= 'z')
+            *c = (char)(*c - 'a' + 'A');
+}
+
+static bool module_buttons(const Module *m) { return m->command[DO_PREVIOUS][0] || m->command[DO_PAUSE][0] || m->command[DO_NEXT][0]; }
+
+static int module_rows(const Module *m, int level)
+{
+    return 1 + (level <= ROOMY && m->text[0]) + (m->duration || m->percent >= 0) + (m->duration || module_buttons(m));
+}
+
+/* The buttons that it has, and the time at the right end. */
+static void module_controls(int x, int y, int w, const Module *m)
+{
+    bool on = m->state == MODULE_PLAYING || m->state == MODULE_BUSY;
+    const char *t[3] = {plain ? "<<" : icon_or(I_PREVIOUS, "\u25c2\u25c2"),
+                        plain ? on ? "||" : "> " : on ? icon_or(I_PAUSE, "\u25aa\u25aa") : icon_or(I_PLAY, "\u25b8 "),
+                        plain ? ">>" : icon_or(I_NEXT, "\u25b8\u25b8")};
+    static const Spot of[3] = {ON_MODULE_PREVIOUS, ON_MODULE_PAUSE, ON_MODULE_NEXT};
+    static const ModuleDo does[3] = {DO_PREVIOUS, DO_PAUSE, DO_NEXT};
+    int used = module_buttons(m) ? BUTTONS - 2 : 0;
+    for (int i = 0; i < 3; i++) {
+        if (!m->command[does[i]][0])
+            continue;
+        scr_text(x + i * 3, y, 2, scr_style(i == 1 ? DK_ACCENT : DK_TEXT, DK_BG, i == 1 ? VA_BOLD : 0), t[i]);
+        spot(of[i], (int)m->owner, x + i * 3 - 1, y, 3, 1);
+    }
+    if (!m->duration)
+        return;
+    char now[16], all[16], both[40];
+    clock_of(now, module_position(m));
+    clock_of(all, m->duration);
+    if (snprintf(both, sizeof both, "%s / %s", now, all) > w - used - 1 && snprintf(both, sizeof both, "%s/%s", now, all) > w - used - 1)
+        snprintf(both, sizeof both, "%s", now);
+    at_right(x + used, y, w - used, scr_style(DK_DIM, DK_BG, 0), both);
+}
+
+static void side_module(int x, int y, int w, int level, const Module *m)
+{
+    int owner = (int)m->owner;
+    shortened(x, y++, w, m->state == MODULE_BAD ? DK_BAD : m->state == MODULE_WARN ? DK_WARN : DK_BRIGHT, m->title);
+    if (level <= ROOMY && m->text[0])
+        shortened(x, y++, w, DK_DIM, m->text);
+    if (m->duration) {
+        bar(x, y, w, (double)module_position(m) / m->duration, module_hue(m));
+        if (m->command[DO_SEEK][0])
+            spot(ON_MODULE_TIME, owner, x, y, w, 1);
+        y++;
+    } else if (m->percent >= 0) {
+        bar(x, y++, w, m->percent / 100.0, module_hue(m));
+    }
+    if (m->duration || module_buttons(m))
+        module_controls(x, y, w, m);
+    runs |= module_runs(m);
+}
+
 /* ---- the first line of a part ------------------------------------------- */
 
-static bool grouped(Part p) { return p == PART_DOCKER || p == PART_TASK || p == PART_ZEN || p == PART_FOLIO || p == PART_WAR || p == PART_RSS || p == PART_SONG || p == PART_PROGRAMS; }
-static Spot spot_of(Part p) { return p == PART_DOCKER ? ON_DOCKER : p == PART_TASK ? ON_TASK : p == PART_ZEN ? ON_ZEN : p == PART_FOLIO ? ON_FOLIO : p == PART_WAR ? ON_WAR : p == PART_RSS ? ON_RSS : p == PART_SONG ? ON_SONG : p == PART_PROGRAMS ? ON_NOTHING : ON_LOAD; }
+static bool grouped(Part p) { return (int)p >= PART_MODULE || p == PART_DOCKER || p == PART_TASK || p == PART_ZEN || p == PART_FOLIO || p == PART_WAR || p == PART_RSS || p == PART_SONG || p == PART_PROGRAMS; }
+static Spot spot_of(Part p) { return (int)p >= PART_MODULE || p == PART_MODULES ? ON_MODULE : p == PART_DOCKER ? ON_DOCKER : p == PART_TASK ? ON_TASK : p == PART_ZEN ? ON_ZEN : p == PART_FOLIO ? ON_FOLIO : p == PART_WAR ? ON_WAR : p == PART_RSS ? ON_RSS : p == PART_SONG ? ON_SONG : p == PART_PROGRAMS ? ON_NOTHING : ON_LOAD; }
 
 static Fold fold_of(Part p) { return p == PART_DOCKER ? FOLD_DOCKER : p == PART_TASK ? FOLD_TASK : p == PART_ZEN ? FOLD_ZEN : p == PART_FOLIO ? FOLD_FOLIO : p == PART_WAR ? FOLD_WAR : p == PART_RSS ? FOLD_RSS : p == PART_SONG ? FOLD_SONG : p == PART_PROGRAMS ? FOLD_PROGRAMS : FOLD_SYSTEM; }
+
+static bool is_closed(Part p)
+{
+    const Module *m = module_in(p);
+    return m ? m->folded : folded[fold_of(p)];
+}
+
+/* What a click on it is told of. */
+static int ref_of(Part p)
+{
+    const Module *m = module_in(p);
+    return m ? (int)m->owner : 0;
+}
 
 static bool here(Part p, const Facts *f, int programs)
 {
     Meter m;
+    if ((int)p >= PART_MODULE)
+        return (int)p - PART_MODULE < nmodules;
     switch (p) {
     case PART_NETWORK: return f->net.down >= 0 || npast <= 2;
     case PART_SONG: return song_get()->on;
@@ -878,6 +1004,7 @@ static bool here(Part p, const Facts *f, int programs)
     case PART_FOLIO: return folio_get()->n > 0;
     case PART_WAR: return war_get()->on;
     case PART_RSS: return rss_get()->unread > 0;
+    case PART_MODULES: return modules_count() > 0;
     default: return meter(p, f, &m);
     }
 }
@@ -890,8 +1017,14 @@ static void head(Part p, int x, int y, int w, bool line, bool foldable, const Fa
     const char *icon = NULL, *name = "SYSTEM", *arrow = NULL;
     char t[48] = "";
     int hue = DK_ACCENT, role = DK_DIM, right = DK_DIM;
-    bool closed = folded[fold_of(p)];
-    if (p == PART_DOCKER) {
+    bool closed = is_closed(p);
+    char upper[32];
+    const Module *m = module_in(p);
+    if (m) {
+        module_name(upper, m);
+        icon = I_MODULE, name = upper;
+        hue = right = module_short(t, m, closed || !line);
+    } else if (p == PART_DOCKER) {
         icon = I_DOCKER, hue = DK_S3, name = docker_name;
         right = docker_count(t);
     } else if (p == PART_TASK) {
@@ -930,7 +1063,7 @@ static void head(Part p, int x, int y, int w, bool line, bool foldable, const Fa
         icon = NULL;
     if (foldable)
         arrow = plain ? closed ? "+" : "-" : closed ? "\u25b8" : "\u25be";
-    spot(foldable ? ON_FOLD : spot_of(p), foldable ? (int)fold_of(p) : 0, x, y, w, 1);
+    spot(!foldable ? spot_of(p) : m ? ON_MODULE_FOLD : ON_FOLD, foldable && !m ? (int)fold_of(p) : ref_of(p), x, y, w, 1);
     if (line) {
         title(x, y, w, arrow, icon, hue, name, role, t, right);
         return;
@@ -950,8 +1083,6 @@ static void head(Part p, int x, int y, int w, bool line, bool foldable, const Fa
 
 /* ---- at the side ------------------------------------------------------- */
 
-/* From the roomy one to the one that needs the fewest lines, which has no lines between its parts. */
-enum { SPACED, ROOMY, CLOSE, TIGHT }; /* SPACED: with an empty line after each part */
 static int text_w; /* the columns of the text */
 
 /* Below the line that it begins with, if there is one. */
@@ -959,6 +1090,8 @@ static int rows_of(Part p, int level, int programs)
 {
     const Song *s = song_get();
     bool first = level == TIGHT; /* its name needs a line */
+    if ((int)p >= PART_MODULE)
+        return first ? 1 : module_rows(module_in(p), level);
     switch (p) {
     case PART_SONG: return 2 + (s->duration > 0) + (level <= ROOMY) * ((s->artist[0] != 0) + (level_room && song_levels(&(int){0})));
     case PART_PROGRAMS: return programs + first;
@@ -984,7 +1117,7 @@ static bool room_of(Part p, const Facts *f, int level, int programs, int last, b
 {
     if (!here(p, f, programs))
         return false;
-    r->closed = folded[fold_of(p)];
+    r->closed = is_closed(p);
     if (r->closed && last >= 0 && !grouped(p) && !grouped((Part)last))
         return false; /* the first of the system tells for all */
     r->line = lined(last, p, level);
@@ -998,7 +1131,7 @@ static int rows_all(const Facts *f, int level, int programs)
     int n = 0, last = -1;
     bool full = false;
     Room r;
-    for (int i = 0; i < nparts; i++) {
+    for (int i = 0; i < nside; i++) {
         if (!room_of(at_side[i], f, level, programs, last, full, &r))
             continue;
         n += r.gap + r.line + r.rows;
@@ -1075,6 +1208,10 @@ void panel_side(int x, int y, int w, int h, const Facts *f, const Programs *p, B
     int levels = visualizer && song_get()->on && panel_has(PART_SONG) && !folded[FOLD_SONG] ? cw : 0;
     level_room = busy_rows = 0;
     int lines = p->programs + p->names;
+    /* The parts of dcos go before those of others. */
+    nmodules = imin(modules_count(), MODULES_SEEN);
+    while (nmodules && rows_all(f, TIGHT, imin(p->programs, 4)) > h)
+        nmodules--;
     if (rows_all(f, ROOMY, lines) > h) /* the other parts do not get smaller for the names either */
         lines = p->programs;
     level_room = levels;
@@ -1093,7 +1230,7 @@ void panel_side(int x, int y, int w, int h, const Facts *f, const Programs *p, B
         y += look == AS_FRAMES;
     int all = rows_all(f, level, lines), room_h = end - y, used = 0;
     bool after = false; /* the programs have been */
-    for (int i = 0; i < nparts; i++) {
+    for (int i = 0; i < nside; i++) {
         Part part = at_side[i];
         if (!room_of(part, f, level, lines, last, full, &room)) {
             after |= part == PART_PROGRAMS;
@@ -1105,7 +1242,7 @@ void panel_side(int x, int y, int w, int h, const Facts *f, const Programs *p, B
             r = imin(r, imax(r - imax(all - room_h, 0), 1 + first)); /* the others have their room */
         if (part == PART_PROGRAMS)
             r = imin(r, end - y - above);
-        if ((after && grouped(part)) || (part == PART_PROGRAMS && i == nparts - 1)) {
+        if ((after && grouped(part)) || (part == PART_PROGRAMS && i == nside - 1)) {
             y = imax(y, end - (all - used)); /* this and the rest are at the bottom */
             after = false;
         }
@@ -1128,9 +1265,11 @@ void panel_side(int x, int y, int w, int h, const Facts *f, const Programs *p, B
                 head(part, x, y, w, false, true, f, p->programs);
         } else if (part == PART_SONG) {
             side_song(x + 1, y, cw, level);
-        } else if (part == PART_DOCKER || part == PART_TASK || part == PART_ZEN || part == PART_FOLIO || part == PART_WAR || part == PART_RSS) {
+        } else if (part == PART_DOCKER || part == PART_TASK || part == PART_ZEN || part == PART_FOLIO || part == PART_WAR || part == PART_RSS || module_in(part)) {
             if (first)
                 head(part, x, y, w, false, false, f, p->programs);
+            else if (module_in(part))
+                side_module(x + 1, y, cw, level, module_in(part));
             else if (part == PART_DOCKER)
                 side_docker(x + 1, y, cw);
             else if (part == PART_FOLIO)
@@ -1153,7 +1292,7 @@ void panel_side(int x, int y, int w, int h, const Facts *f, const Programs *p, B
         } else {
             side_meter(part, x + 1, y, cw, f);
         }
-        spot(spot_of(part), 0, x, y, w, r); /* after those on its lines: the first one counts */
+        spot(spot_of(part), ref_of(part), x, y, w, r); /* after those on its lines: the first one counts */
         y += r;
     }
 }
@@ -1177,6 +1316,16 @@ static void low_part(Part p, int x, int y, int w, const Facts *f)
     int in = x + 1, cw = w - 2;
     Meter m;
     char t[48];
+    if (p == PART_MODULES) { /* the first one */
+        const Module *of = module_get(0);
+        char name[32];
+        module_name(name, of);
+        int role = module_short(t, of, false);
+        title(x, y, w, NULL, icons_on() ? I_MODULE : NULL, role, name, DK_DIM, t, role);
+        shortened(in, y + 1, cw, DK_TEXT, of->title);
+        spot(ON_MODULE, (int)of->owner, x, y, w, 2);
+        return;
+    }
     if (p == PART_DOCKER) {
         const Containers *c = docker_get();
         int role = docker_count(t);
@@ -1297,7 +1446,9 @@ void panel_low(int y, int w, const Facts *f, Borders how, bool closed)
     if (zen_get()->on && panel_has(PART_ZEN) && (last >= 0 || !n))
         last -= make_room(show, n, last, PART_ZEN);
     if (docker_get()->bad && panel_has(PART_DOCKER))
-        make_room(show, n, imax(last, 0), PART_DOCKER);
+        last -= make_room(show, n, imax(last, 0), PART_DOCKER);
+    if (modules_count() && panel_has(PART_MODULES) && (last >= 0 || !n))
+        make_room(show, n, last, PART_MODULES);
     if (!n)
         room = from;
     for (int i = 0; i < n + song; i++) {

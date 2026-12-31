@@ -25,6 +25,7 @@
 #include "files.h"
 #include "find.h"
 #include "folio.h"
+#include "module.h"
 #include "news.h"
 #include "git.h"
 #include "icons.h"
@@ -49,7 +50,7 @@
 #include "text.h"
 #include "zen.h"
 
-#define VERSION "0.58.1"
+#define VERSION "0.59.0"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -97,11 +98,15 @@ static const char do_usage[] =
     "  group TAB [NAME]     put the tab into a group, or without a name take it out of its own\n"
     "  close TAB            close a tab without asking\n"
     "  session NAME         go to another session in the same terminal; a new one is made\n"
+    "  panel KEY=VALUE...   show what this program does on the panel: title, text, name, state,\n"
+    "                       position, duration, percent, previous, pause, next and seek\n"
+    "  panel clear          take it away\n"
     "  list                 print the programs: number, name, state, folder, and * for the chosen one\n"
     "  chosen               print the marked files, or else the one under the cursor\n"
     "  update               take a new version of dcos into use; the programs go on\n\n"
-    "TAB is the number or the name of a tab, or . for the chosen one. If there are many\n"
-    "programs on a tab, 2.1 is the first one of tab 2. They can have names too.\n";
+    "TAB is the number or the name of a tab, . for the chosen one, or me for\n"
+    "the program that asks. If there are many programs on a tab, 2.1 is the first one of\n"
+    "tab 2. They can have names too.\n";
 
 enum { MAX_TABS = 9, MAX_PANES = MAX_TABS * TAB_PANES, WIDE = 80, MIN_W = 40, MIN_H = 10, UNDOS = 20 };
 
@@ -5089,10 +5094,10 @@ static void set_label(char label[32], const char *s)
     dirty = true;
 }
 
-/* Not one that means something else in an order: ., files, 2 or 2.1 */
+/* Not one that means something else in an order: ., me, files, 2 or 2.1 */
 static bool good_label(const char *s)
 {
-    return strcmp(s, ".") && strcmp(s, "files") && !(*s && !s[strspn(s, "0123456789.")]);
+    return strcmp(s, ".") && strcmp(s, "me") && strncmp(s, "me:", 3) && strcmp(s, "files") && !(*s && !s[strspn(s, "0123456789.")]);
 }
 
 static const Pane *labelled;
@@ -6243,7 +6248,9 @@ static void shell_here(void)
 /* The keys of files_key. A test sees to it that none is missing. */
 static const char files_keys[] = "JKmgiy[]M+-F,kjlh~ */.srcxvdunNRzeoab:$!w0t?q";
 
-static struct { pid_t pid; int fd; char name[64], said[300]; } behind_us[8]; /* in the background */
+/* In the background. owner: the program that has the button for it on the panel, or 0. */
+enum { BEHIND = 8 }; /* of each kind, so that the buttons of others do not take the places of these */
+static struct { pid_t pid, owner; int fd; char name[64], said[300]; } behind_us[2 * BEHIND];
 
 /* False if a mistake was found in the file just now: it is told before anything is run. */
 static bool load_own(void)
@@ -6278,6 +6285,15 @@ static void own_said(void *ctx)
     }
 }
 
+/* The program of a tab, by its process, or NULL. */
+static Pane *module_owner(pid_t owner)
+{
+    for (int i = 0; i < npanes; i++)
+        if (panes[i]->pid && panes[i]->pid == owner)
+            return panes[i];
+    return NULL;
+}
+
 /* It is over when the command itself has ended: what it left running may go on. */
 static void look_after_own(void)
 {
@@ -6292,9 +6308,13 @@ static void look_after_own(void)
             close(behind_us[i].fd);
         }
         behind_us[i].pid = 0;
-        stale = true;
+        pid_t owner = behind_us[i].owner;
+        if (!owner)
+            stale = true;
         char *why = behind_us[i].said;
         why[strcspn(why, "\r\n")] = 0; /* the first line tells enough */
+        if (owner && (!module_owner(owner) || (WIFEXITED(status) && !WEXITSTATUS(status))))
+            continue; /* its tab was closed, or what it did is seen on the panel */
         if (WIFSIGNALED(status))
             notice(true, "%s was ended by signal %d", behind_us[i].name, WTERMSIG(status));
         else if (WEXITSTATUS(status))
@@ -6304,13 +6324,36 @@ static void look_after_own(void)
     }
 }
 
+/* What the one in the place i writes is heard. */
+static void listen_behind(int i, const char *name, int fd, pid_t owner)
+{
+    behind_us[i].owner = owner;
+    behind_us[i].said[0] = 0;
+    snprintf(behind_us[i].name, sizeof behind_us[i].name, "%s", name);
+    behind_us[i].fd = fd;
+    if (!term_watch(fd, own_said, (void *)(intptr_t)i)) {
+        close(fd);
+        behind_us[i].fd = -1;
+    }
+}
+
+/* A place for one more, or -1. module: for the button of one. */
+static int place_behind(bool module)
+{
+    int at = -1, n = 0;
+    for (int i = LEN(behind_us) - 1; i >= 0; i--)
+        if (!behind_us[i].pid)
+            at = i;
+        else
+            n += (behind_us[i].owner != 0) == module;
+    return n < BEHIND ? at : -1;
+}
+
 static void run_behind(const OwnAction *a, char *const *paths, int n)
 {
-    int i = 0;
-    while (i < LEN(behind_us) && behind_us[i].pid)
-        i++;
-    if (i == LEN(behind_us)) {
-        complain("%d actions are running already", i);
+    int i = place_behind(false);
+    if (i < 0) {
+        complain("%d actions are running already", BEHIND);
         return;
     }
     const char **argv = xcalloc((size_t)n + 5, sizeof *argv);
@@ -6327,14 +6370,54 @@ static void run_behind(const OwnAction *a, char *const *paths, int n)
         complain("%s could not be started: %s", a->name, strerror(errno));
         return;
     }
-    behind_us[i].said[0] = 0;
-    snprintf(behind_us[i].name, sizeof behind_us[i].name, "%s", a->name);
-    behind_us[i].fd = fd;
-    if (!term_watch(fd, own_said, (void *)(intptr_t)i)) {
-        close(fd);
-        behind_us[i].fd = -1;
-    }
+    listen_behind(i, a->name, fd, 0);
     say("%s: running", a->name);
+}
+
+/* A button of a module: its command, for the shell. One at a time. */
+static void press_module(pid_t owner, ModuleDo what, int second)
+{
+    Module *m = module_of(owner);
+    Pane *p = module_owner(owner);
+    if (!m || !p || !m->command[what][0])
+        return;
+    for (int i = 0; i < LEN(behind_us); i++)
+        if (behind_us[i].pid && behind_us[i].owner == owner) {
+            complain("%s is still doing the last one", m->name);
+            return;
+        }
+    int i = place_behind(true);
+    if (i < 0) {
+        complain("%d buttons are doing something already", BEHIND);
+        return;
+    }
+    char dir[PATH_SIZE], own[40], at[16];
+    pane_dir(p, dir, sizeof dir);
+    snprintf(own, sizeof own, "DCOS_PANE=%d", (int)owner); /* so that "me" means the same in it */
+    snprintf(at, sizeof at, "%d", second);
+    const char *argv[] = {"env", own, "sh", "-c", m->command[what], "dcos", what == DO_SEEK ? at : NULL, NULL};
+    int fd = child_start(dir, argv, 2, &behind_us[i].pid);
+    if (fd < 0) {
+        behind_us[i].pid = 0;
+        complain("%s could not be told: %s", m->name, strerror(errno));
+        return;
+    }
+    listen_behind(i, m->name, fd, owner);
+}
+
+/* What is told of a program goes with it, and so does what its button was doing. */
+static void look_after_modules(void)
+{
+    for (int i = modules_count() - 1; i >= 0; i--) {
+        pid_t owner = module_get(i)->owner;
+        if (module_owner(owner))
+            continue;
+        module_clear(owner);
+        dirty = true;
+    }
+    for (int i = 0; i < LEN(behind_us); i++)
+        if (behind_us[i].pid && behind_us[i].owner && !module_owner(behind_us[i].owner))
+            kill(behind_us[i].pid, SIGTERM);
 }
 
 static void run_own(int i)
@@ -7687,6 +7770,19 @@ static void panel_mouse(const Event *ev)
         break;
     case ON_PROGRAM: show_pane(ref); break;
     case ON_FOLD: fold_part(ref); break;
+    case ON_MODULE:
+        if (module_owner(ref))
+            show_pane(index_of(module_owner(ref)));
+        break;
+    case ON_MODULE_FOLD: /* only as long as it is there: the settings do not know its name */
+        if (module_of(ref))
+            module_of(ref)->folded = !module_of(ref)->folded;
+        dirty = true;
+        break;
+    case ON_MODULE_PREVIOUS: press_module(ref, DO_PREVIOUS, 0); break;
+    case ON_MODULE_PAUSE: press_module(ref, DO_PAUSE, 0); break;
+    case ON_MODULE_NEXT: press_module(ref, DO_NEXT, 0); break;
+    case ON_MODULE_TIME: press_module(ref, DO_SEEK, panel_second()); break;
     case ON_VOLUME: case ON_NOTHING: break;
     }
 }
@@ -8373,6 +8469,10 @@ static void order_split(const char *cwd, char **arg, int n, bool side)
 static int tab_named(const char *what)
 {
     int tab = 0, nth = 0, end = 0;
+    if (strncmp(what, "me:", 3) == 0) { /* the one that asks: see order_give */
+        Pane *p = module_owner(atoi(what + 3));
+        return p ? index_of(p) : -1;
+    }
     if (strcmp(what, ".") == 0)
         return npanes ? cur : -1;
     if (*what && !what[strspn(what, "0123456789.")] && strlen(what) < 8) {
@@ -8616,12 +8716,13 @@ static void order_list(FILE *f)
 
 /* Does an order. What it prints goes to f, and what goes wrong to the message, as when the
  * user does it. */
-static char obey(int fd, FILE *f, const Order *o)
+/* drawn: is there something new to draw? */
+static char obey(int fd, FILE *f, const Order *o, bool *drawn)
 {
-    enum { SAY, WARN, OPEN, RUN, SPLIT, BESIDE, SHOW, ACTION, LIST, CHOSEN, UPDATE, PIDS, SESSION, SEND, KEYS, READ, WAIT, NAME, GROUP, CLOSE };
+    enum { SAY, WARN, OPEN, RUN, SPLIT, BESIDE, SHOW, ACTION, LIST, CHOSEN, UPDATE, PIDS, SESSION, PANEL, SEND, KEYS, READ, WAIT, NAME, GROUP, CLOSE };
     static const struct { const char *name; int least, most; } orders[] = {
         {"say", 1, 9999}, {"warn", 1, 9999}, {"open", 1, 1}, {"run", 1, 9999}, {"split", 0, 9999}, {"beside", 0, 9999},
-        {"show", 1, 1}, {"action", 1, 1}, {"list", 0, 0}, {"chosen", 0, 0}, {"update", 0, 0}, {"pids", 0, 0}, {"session", 1, 1}, {"send", 2, 9999}, {"keys", 2, 9999},
+        {"show", 1, 1}, {"action", 1, 1}, {"list", 0, 0}, {"chosen", 0, 0}, {"update", 0, 0}, {"pids", 0, 0}, {"session", 1, 1}, {"panel", 2, 60}, {"send", 2, 9999}, {"keys", 2, 9999},
         {"read", 1, 2}, {"wait", 1, 1}, {"name", 2, 2}, {"group", 1, 2}, {"close", 1, 1},
     };
     const char *cwd = o->arg[0], *name = o->n > 1 ? o->arg[1] : "";
@@ -8630,6 +8731,7 @@ static char obey(int fd, FILE *f, const Order *o)
     while (what < LEN(orders) && strcmp(orders[what].name, name) != 0)
         what++;
     if (what == LEN(orders) || n < orders[what].least || n > orders[what].most) {
+        *drawn = false;
         fprintf(f, what == LEN(orders) ? "there is no command %s. Try dcos --do help" : "%s is not used like that. Try dcos --do help", name);
         return ORDER_WRONG;
     }
@@ -8658,6 +8760,24 @@ static char obey(int fd, FILE *f, const Order *o)
         }
         free(paths);
         return ORDER_DONE;
+    }
+    if (what == PANEL) { /* arg[0]: which program tells, or 0 */
+        pid_t owner = atoi(arg[0]);
+        Pane *p = module_owner(owner);
+        char why[200];
+        *drawn = false;
+        if (!p) {
+            fputs("only a program on a tab of this session has a place on the panel", f);
+            return ORDER_FAILED;
+        }
+        if (n == 2 && strcmp(arg[1], "clear") == 0) {
+            *drawn = module_clear(owner);
+            return ORDER_DONE;
+        }
+        if (module_set(owner, p->name, arg + 1, n - 1, drawn, why, sizeof why))
+            return ORDER_DONE;
+        fputs(why, f);
+        return ORDER_WRONG;
     }
     if (what == SAY || what == WARN) {
         char t[sizeof message] = "";
@@ -8752,7 +8872,8 @@ static void take_order(int fd, Order *o)
         order_answer(fd, o, ORDER_FAILED, strerror(errno));
         return;
     }
-    char how = obey(fd, f, o);
+    bool drawn = true;
+    char how = obey(fd, f, o, &drawn);
     fclose(f);
     if (!how) { /* answered later */
         order_free(o);
@@ -8761,7 +8882,7 @@ static void take_order(int fd, Order *o)
     }
     order_answer(fd, o, how, text);
     free(text);
-    dirty = true;
+    dirty |= drawn;
 }
 
 static void new_client(void *ctx)
@@ -9066,7 +9187,7 @@ static void tell_new_parts(void)
 
 /* As they are in the list. What can be chosen is all that the file may have, so
  * nothing wrong gets there. */
-#define PARTS_ALL "cpu memory disk network battery programs docker task zen folio war rss song"
+#define PARTS_ALL "cpu memory disk network battery programs docker task zen folio war rss song modules"
 #define FOLDS_ALL "system docker task zen folio war rss song programs"
 typedef enum { S_ONE, S_YES, S_NUMBER, S_THEME, S_KEY, S_ORDER, S_SOME } SettingKind;
 static const struct {
@@ -9093,7 +9214,7 @@ static const struct {
     {"Files", "follow_shell", "Follow cd", S_YES, NULL, NULL, NULL, 0, {"The files go to the same folder when you use cd in a shell.", ""}},
     {"Panel", "panel", "Place of the panel", S_ONE, "right low left top none", "right", NULL, 0, {"At a side, in a window of 90 columns or more, two lines below or above", "the programs, or not at all."}},
     {"Panel", "zoom_panel", "With a whole window", S_YES, NULL, NULL, NULL, 0, {"The panel stays where it is when a program has the whole window.", ""}},
-    {"Panel", "panel_parts", "Parts", S_ORDER, PARTS_ALL, PARTS_ALL, NULL, 0, {"What is on the panel, and in which order. task is from dcboard, zen from dczen,", "folio from dcfolio, war from dcwar, rss from dcrss and song from dcamp."}},
+    {"Panel", "panel_parts", "Parts", S_ORDER, PARTS_ALL, PARTS_ALL, NULL, 0, {"What is on the panel, and in which order. task is from dcboard, zen from dczen,", "folio from dcfolio, war from dcwar, rss from dcrss, song from dcamp, modules from others."}},
     {"Panel", "panel_folded", "Folded parts", S_SOME, FOLDS_ALL, "none", NULL, 0, {"These are only a line at the side. A click on the name of a part folds", "it too."}},
     {"Panel", "panel_width", "Width at the side", S_NUMBER, "columns", NULL, NULL, 1, {"At most a third of the window. Moving the border with the mouse", "changes this too."}},
     {"Panel", "visualizer", "Visualizer", S_YES, NULL, NULL, NULL, 0, {"Bars that move with the song of dcamp.", ""}},
@@ -9648,6 +9769,21 @@ static int second_wait(uint64_t t)
     return !song_moves() ? -1 : name >= 0 ? imin(second, name) : second;
 }
 
+/* The same for the modules that are seen: the next second of any of them. */
+static int modules_wait(uint64_t t)
+{
+    int wait = -1;
+    if (!panel_module_runs() || !panel_seen() || !term_attached() || saver || glancing())
+        return -1;
+    for (int i = 0; i < imin(modules_count(), MODULES_SEEN); i++) {
+        const Module *m = module_get(i);
+        int second = (int)(1000 - ((int64_t)t - m->at) % 1000);
+        if (module_runs(m))
+            wait = wait < 0 ? second : imin(wait, second);
+    }
+    return wait;
+}
+
 /* With the files in a window there would be nothing to look at: a shell is the first
  * program. What there is to say stays on the last line. */
 static void first_shell(void)
@@ -9754,6 +9890,7 @@ static void save_session(State *s, int old)
             state_num(s, "tab.cell", index_of(t->cell[k / 2][k % 2]));
         state_num(s, "tab.last", index_of(t->last));
     }
+    modules_save(s);
     state_num(s, "cur", cur);
     state_num(s, "previous", index_of(previous));
     state_num(s, "in_program", in_program);
@@ -9766,6 +9903,7 @@ static void save_session(State *s, int old)
             continue;
         state_num(s, "own.pid", behind_us[i].pid);
         state_num(s, "own.fd", behind_us[i].fd);
+        state_num(s, "own.owner", behind_us[i].owner);
         state_str(s, "own.name", behind_us[i].name);
         state_str(s, "own.said", behind_us[i].said);
     }
@@ -9831,7 +9969,7 @@ static bool load_session(State *s, Taken *to)
         } else if (!strncmp(k, "pane.", 5) || !strncmp(k, "vt.", 3)) {
             if (!npanes || !pane_load(panes[npanes - 1], &vts[npanes - 1], &f))
                 return false;
-        } else if (term_load(&f)) {
+        } else if (term_load(&f) || modules_load(&f)) {
             ;
         } else if (!strcmp(k, "group")) {
             group = iclamp((int)f.num, 1, GROUPS);
@@ -9960,6 +10098,8 @@ static bool load_session(State *s, Taken *to)
         } else if (own >= 0 && own < LEN(behind_us) && !strncmp(k, "own.", 4)) {
             if (!strcmp(k, "own.fd"))
                 behind_us[own].fd = (int)f.num;
+            else if (!strcmp(k, "own.owner"))
+                behind_us[own].owner = (pid_t)f.num;
             else if (!strcmp(k, "own.name"))
                 field_copy(&f, behind_us[own].name, sizeof behind_us[own].name);
             else if (!strcmp(k, "own.said"))
@@ -10512,6 +10652,7 @@ int main(int argc, char **argv)
     while (running) {
         look_after_panes();
         look_after_own();
+        look_after_modules();
         tell_waiters(NULL, false);
         look_after_saver();
         tell_new_parts();
@@ -10545,7 +10686,9 @@ int main(int argc, char **argv)
             dirty = true;
             turn_at = 0;
         }
-        int turn = turn_wait(t), gleam = gleam_wait(t), second = second_wait(t);
+        int turn = turn_wait(t), gleam = gleam_wait(t), second = second_wait(t), clocks = modules_wait(t);
+        if (clocks >= 0)
+            second = second < 0 ? clocks : imin(second, clocks);
         if (gleam >= 0 && (turn < 0 || gleam < turn))
             turn = gleam;
         if (second >= 0 && (turn < 0 || second < turn))

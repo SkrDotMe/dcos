@@ -392,9 +392,24 @@ char order_ask(int n, char *const *arg, char **answer, size_t *len)
 
 int order_give(int n, char *const *arg)
 {
-    char *text = NULL;
+    /* Which program asks: its place on the panel, and what "me" means. */
+    static const char *const of_tab[] = {"show", "send", "keys", "read", "wait", "name", "group", "close"};
+    const char *own = getenv("DCOS_PANE");
+    char me[32], who[24], **to = xcalloc((size_t)n + 2, sizeof *to), *text = NULL;
     size_t len = 0;
-    char how = order_ask(n, arg, &text, &len);
+    int k = 0;
+    snprintf(who, sizeof who, "%d", own ? atoi(own) : 0);
+    snprintf(me, sizeof me, "me:%s", who);
+    for (int i = 0; i < n; i++) {
+        bool mine = false;
+        for (int j = 0; j < LEN(of_tab) && i == 1 && own; j++)
+            mine |= strcmp(arg[0], of_tab[j]) == 0 && strcmp(arg[1], "me") == 0;
+        to[k++] = mine ? me : arg[i];
+        if (!i && strcmp(arg[0], "panel") == 0)
+            to[k++] = who;
+    }
+    char how = order_ask(k, to, &text, &len);
+    free(to);
     int code = how == ORDER_CODE ? atoi(text) : how == ORDER_WRONG ? 2 : how == ORDER_DONE ? 0 : 1;
     if (how == ORDER_DONE) {
         fwrite(text, 1, len, stdout);

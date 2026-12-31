@@ -1,5 +1,5 @@
 /* panel.h - how the machine is doing, the containers of Docker, the task that a clock runs
- * for, the clock of dczen, the coins of dcfolio, the news of dcwar and dcrss, what dcamp plays and which programs there are: at a side of the window, or low, below or above the programs */
+ * for, the clock of dczen, the coins of dcfolio, the news of dcwar and dcrss, what dcamp plays, what other programs tell of themselves and which programs there are: at a side of the window, or low, below or above the programs */
 #ifndef DCOS_PANEL_H
 #define DCOS_PANEL_H
 
@@ -7,7 +7,7 @@
 #include "util.h"
 
 /* What it shows, in the order that the user wants. */
-typedef enum { PART_CPU, PART_MEMORY, PART_DISK, PART_NETWORK, PART_BATTERY, PART_DOCKER, PART_TASK, PART_ZEN, PART_FOLIO, PART_WAR, PART_RSS, PART_SONG, PART_PROGRAMS, PARTS } Part;
+typedef enum { PART_CPU, PART_MEMORY, PART_DISK, PART_NETWORK, PART_BATTERY, PART_DOCKER, PART_TASK, PART_ZEN, PART_FOLIO, PART_WAR, PART_RSS, PART_SONG, PART_PROGRAMS, PART_MODULES, PARTS } Part;
 /* Names between spaces, "" for all. False, and nothing changes, if one is not known. */
 bool panel_choose(const char *names);
 /* Adds the parts that are not among the known ones, each after the one that is before it in
@@ -54,9 +54,14 @@ void panel_low(int y, int w, const Facts *f, Borders how, bool closed);
 int panel_volume(int right, int y);
 
 /* What the mouse is on. */
-typedef enum { ON_NOTHING, ON_LOAD, ON_DOCKER, ON_TASK, ON_ZEN, ON_FOLIO, ON_WAR, ON_RSS, ON_SONG, ON_TOGGLE, ON_PREVIOUS, ON_NEXT, ON_TIME, ON_VOLUME, ON_PROGRAM, ON_FOLD } Spot;
-/* ref: a Fold, what the line of a program returned, the second of the song, or see panel_container. */
+typedef enum { ON_NOTHING, ON_LOAD, ON_DOCKER, ON_TASK, ON_ZEN, ON_FOLIO, ON_WAR, ON_RSS, ON_SONG, ON_TOGGLE, ON_PREVIOUS, ON_NEXT, ON_TIME, ON_VOLUME, ON_PROGRAM, ON_FOLD,
+               ON_MODULE, ON_MODULE_FOLD, ON_MODULE_PREVIOUS, ON_MODULE_PAUSE, ON_MODULE_NEXT, ON_MODULE_TIME } Spot;
+/* ref: a Fold, what the line of a program returned, the second of the song, or see panel_container.
+ * Of a module it is the owner, and panel_second the second of its time line. */
 Spot panel_at(int x, int y, int *ref);
+int panel_second(void);
+/* Is there a module whose clock is seen to go on? */
+bool panel_module_runs(void);
 /* Milliseconds until a long name of a song moves, or -1. */
 int panel_wait(uint64_t now);
 /* The bars that there is room for below the song, or 0. */

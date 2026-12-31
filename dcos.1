@@ -1,4 +1,4 @@
-.TH DCOS 1 "December 2026" "dcos 0.58.1"
+.TH DCOS 1 "December 2026" "dcos 0.59.0"
 .SH NAME
 dcos \- the dc programs and your files in one terminal
 .SH SYNOPSIS
@@ -211,6 +211,22 @@ A tab has at most four programs, in two columns and two rows.
 Go to a tab by its number or name, or to the
 .BR files .
 .TP
+.BR panel " \fIKEY\fR=\fIVALUE\fR..., " "panel clear"
+Show on the panel what the program that asks is doing, or take it away. It works only on a tab of the
+session, and is gone when the program ends. All of it is told each time. The keys are
+.B title
+(needed),
+.BR text ", " name ,
+.B state
+(playing, paused, busy, good, warn or bad),
+.BR position " and " duration
+in seconds,
+.B percent
+in place of them, and the commands of the shell
+.BR previous ", " pause ", " next " and " seek ,
+the last of which gets the second as its $1. In the state playing the clock goes on by itself.
+The README has an example.
+.TP
 .BR session " \fINAME\fR"
 Go to another session in the same terminal, or make a new one.
 .TP
@@ -249,7 +265,7 @@ Print the marked files, or else the one under the cursor.
 Take a new version of dcos into use when one is installed. The programs go on.
 .PP
 .I TAB
-is the number or the name of a tab, or . for the chosen one.
+is the number or the name of a tab, . for the chosen one, or me for the program that asks.
 If there are many programs on a tab, 2.1 is the first one of tab 2.
 The exit code is 0 when it was done, 1 when it could not be, and 2 when the order was not understood.
 .SH FILES

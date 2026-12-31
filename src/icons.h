@@ -41,6 +41,7 @@
 #define I_RIGHT       "\uf061" /* fa-arrow_right */
 #define I_BOOKMARK    "\uf02e" /* fa-bookmark */
 #define I_HISTORY     "\uf1da" /* fa-history */
+#define I_MODULE      "\uf12e" /* fa-puzzle_piece */
 #define I_LAYOUT      "\uf009" /* fa-th_large */
 #define I_START       "\uf135" /* fa-rocket */
 #define I_THEME       "\uf1fc" /* fa-paint_brush */

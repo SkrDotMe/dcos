@@ -40,7 +40,7 @@ while True:
 
 # Most tests are about what is the same in both arrangements, and look at the files at
 # the left side. t.window() before the start takes the default one.
-PARTS = "cpu memory disk network battery programs docker task zen folio war rss song"
+PARTS = "cpu memory disk network battery programs docker task zen folio war rss song modules"
 SIDE = "files = side\npanel = none\nborders = line\n"
 
 
@@ -828,6 +828,7 @@ def test_program_to_another_tab(t):
     t.see("1 shell\u00b7dctop \u00d7")
     t.see("one")
     assert [n[2] for n in names_seen(t)] == ["shell", "dctop"]
+    t.see("dctop <>")                    # it forgets the keys that came before it was ready
     t.type("k")
     t.see("key k")
     t.keys("C-Space", "b")               # and back
@@ -1672,7 +1673,8 @@ def test_panel_above_and_at_the_left(t):
             high = 28 if place == "left" else 25
             t.see(f"{high} {93 if place == 'left' else 120}")
             t.type("clear; seq 100\n")
-            t.see("100")
+            # The line that seq writes: the command itself has a 100 too, before there is anything to scroll.
+            t.wait(lambda: re.search("(^|\u2502)100 *$", t.screen(), re.M), "seq has not written")
             t.keys("C-Space", "PPage")
             t.see("lines back")          # not under the panel
             t.keys("f")                  # the prefix still waits
@@ -2339,7 +2341,7 @@ def test_parts_in_the_settings_view(t):
     t.keys("Down", "Down")
     t.type(" ")
     t.see("[ ] network")
-    assert values(t)["panel_parts"] == "memory cpu disk battery programs docker task zen folio war rss song"
+    assert values(t)["panel_parts"] == "memory cpu disk battery programs docker task zen folio war rss song modules"
     t.keys("Escape")
     t.see("Place of the files")
     t.keys("Down", "Enter")
@@ -5352,9 +5354,9 @@ def test_new_part_is_added_once(t):
     zen_file(t, 595)
     t.window("# mine\npanel_parts = rss programs task cpu\nsplit = 30\n")
     t.start(h=40)
-    t.see("New on the panel: zen")
+    t.see("New on the panel: zen modules")
     t.see("DCZEN")
-    assert raw_config(t) == "# mine\npanel_parts = rss programs task zen cpu\nsplit = 30\n", raw_config(t)
+    assert raw_config(t) == "# mine\npanel_parts = rss modules programs task zen cpu\nsplit = 30\n", raw_config(t)
     with open(kept) as f:
         assert sorted(f.read().split()) == sorted(PARTS.split())
     t.tmux("kill-server")
@@ -5389,9 +5391,316 @@ def test_new_part_after_an_update(t):
     os.remove(t.home + "/.local/state/dcos/parts")
     another(t)
     t.keys("C-Space", "U")
-    t.see("New on the panel: zen")
+    t.see("New on the panel: zen modules")
     t.see("DCZEN")
-    assert "panel_parts = cpu programs zen\n" in raw_config(t), raw_config(t)
+    assert "panel_parts = cpu programs zen modules\n" in raw_config(t), raw_config(t)
+
+
+def pids(t):
+    """The processes of the programs, by the names of their tabs."""
+    return {r.split("\t")[2]: r.split("\t")[0] for r in do(t, "pids")[1].splitlines()[1:]}
+
+
+def tell(t, name, *a):
+    """What the program of a tab tells of itself for the panel."""
+    return do(t, "panel", *a, DCOS_PANE=pids(t)[name])
+
+
+def named(t, name):
+    """The part begins with its name alone."""
+    t.wait(lambda: re.search(f"[\u251c\u256d]\u25be {name} \u2500+[\u2524\u256e]$", t.screen(), re.M), f"no line for {name}")
+
+
+def with_programs(t, *names, **a):
+    os.symlink(DCOS, t.bin + "/dcos")
+    t.start(**a)
+    for i, n in enumerate(names):
+        t.program(n)
+        assert do(t, "run", n)[0] == 0
+        t.see(f"{n} <>")
+
+
+def test_module_on_the_panel(t):
+    t.window()
+    with_programs(t, "kasetti", h=44)
+    assert "KASETTI" not in t.screen().replace("kasetti", "")
+    assert tell(t, "kasetti", "title=Winter evening", "text=The Band", "state=playing", "position=42", "duration=245") == (0, "", "")
+    named(t, "KASETTI")
+    rows = side(t)
+    k = next(i for i, r in enumerate(rows) if "KASETTI" in r)
+    assert rows[k + 1].strip() == "Winter evening" and rows[k + 2].strip() == "The Band", rows
+    assert re.search("\u2501{3,}.?\u2500{5,}", rows[k + 3]) and re.search(r"0:4\d / 4:05$", rows[k + 4]), rows
+    assert "\u25aa\u25aa" not in rows[k + 4] and "\u25b8\u25b8" not in rows[k + 4], rows    # it has no commands for them
+    t.see("0:44 / 4:05")                              # the clock goes on by itself
+    t.see("0:45 / 4:05")
+    assert tell(t, "kasetti", "title=Winter evening", "state=paused", "position=100", "duration=245")[0] == 0
+    head(t, "KASETTI", "paused")
+    t.see("1:40 / 4:05")
+    t.gone("The Band")                                # what was not told again is not there
+    time.sleep(1.3)
+    t.see("1:40 / 4:05")
+    assert tell(t, "kasetti", "title=x", "state=playing", "position=243.7", "duration=245")[0] == 0
+    t.see("4:05 / 4:05")
+    time.sleep(1.2)
+    t.see("4:05 / 4:05")                              # and not further
+    for state, word in (("busy", "40%"), ("good", "40%"), ("warn", "warning"), ("bad", "failed")):
+        assert tell(t, "kasetti", "title=Copying", "name=Copy", "state=" + state, "percent=40")[0] == 0
+        head(t, "COPY", word)
+    assert tell(t, "kasetti", "title=Copying", "state=good")[0] == 0
+    head(t, "KASETTI", "ok")
+    before = t.screen()
+    for bad, why in ((["title="], "title=TEXT is needed"), (["text=x"], "title=TEXT is needed"), (["title=x", "percent=101"], "from 0 to 100"),
+                     (["title=x", "percent=-1"], "from 0 to 100"), (["title=x", "position=1e3"], "position is a number"), (["title=x", "duration=9999999999"], "duration is"),
+                     (["title=x", "state=gone"], "state is playing"), (["title=x", "color=red"], "there is no key color"), (["title"], "KEY=VALUE is expected"),
+                     (["title=x", "percent=4", "duration=5"], "do not go together"), (["title=x", "name=DCamp"], "is taken"),
+                     (["title=x", "pause=" + "x" * 600], "is too long"), ([], "is not used like that")):
+        code, out, err = tell(t, "kasetti", *bad)
+        assert code == 2 and why in err, (bad, code, err)
+    assert side(t)[k:] == [r[94:].rstrip(" \u2502") for r in before.split("\n")][k:], "a mistake changed it"
+    code, out, err = do(t, "panel", "title=x")        # not on a tab
+    assert code == 1 and "only a program on a tab" in err, err
+    code, out, err = do(t, "panel", "title=x", DCOS_PANE="1")
+    assert code == 1 and "only a program on a tab" in err, err
+    assert tell(t, "kasetti", "clear")[0] == 0
+    t.gone("KASETTI")
+    assert tell(t, "kasetti", "clear")[0] == 0        # it is so already
+
+
+def test_module_goes_with_its_program(t):
+    t.window()
+    with_programs(t, "aaa", "bbb", h=44)
+    assert tell(t, "aaa", "title=First one")[0] == 0 and tell(t, "bbb", "title=Second one")[0] == 0
+    t.see("First one")
+    t.see("Second one")
+    assert at(t, "First one")[1] < at(t, "Second one")[1]
+    assert tell(t, "bbb", "clear")[0] == 0            # only its own
+    t.gone("Second one")
+    t.see("First one")
+    assert tell(t, "bbb", "title=Second one")[0] == 0
+    t.see("Second one")
+    click(t, *at(t, "First one"))
+    t.see("aaa <>")
+    click(t, *at(t, "AAA"))                           # the line folds it
+    t.gone("First one")
+    t.see("AAA")
+    assert "aaa" not in raw_config(t).lower()         # which is not in the settings
+    click(t, *at(t, "AAA"))
+    t.see("First one")
+    os.kill(int(pids(t)["bbb"]), signal.SIGKILL)
+    t.gone("Second one")
+    t.see("First one")
+    t.type("q")                                       # aaa ends
+    t.gone("First one")
+    assert do(t, "list")[0] == 0
+
+
+def test_module_buttons(t):
+    t.file(".config/dcos/actions", "[Mine]\ncommand = echo done > mine\ntab = no\n", t.home)
+    t.window()
+    with_programs(t, "kasetti", h=44)
+    said = ["title=Song", "state=playing", "duration=200", "pause=dcos --do keys me x", "next=echo oh no >&2; exit 4",
+            'seek=echo "$1" "$DCOS_PANE" > sought', "previous=touch began; sleep 60"]
+    assert tell(t, "kasetti", *said)[0] == 0
+    t.see("\u25c2\u25c2 \u25aa\u25aa \u25b8\u25b8")
+    assert do(t, "show", "1")[0] == 0                 # it is not the one that has the keys
+    t.gone("kasetti <>")
+    x, y = at(t, "\u25aa\u25aa")
+    click(t, x, y)
+    time.sleep(.5)
+    assert "failed" not in t.screen()
+    assert "key x" in do(t, "read", "2")[1]
+    click(t, *at(t, "\u25b8\u25b8"))
+    t.see("kasetti failed with code 4: oh no")
+    bx, by = at(t, "\u2500\u2500\u2500\u2500 \u2502")[0], y - 1
+    row = t.screen().split("\n")[by]
+    first = next(i for i in range(94, len(row)) if row[i] in "\u2501\u2578\u2500")
+    last = max(i for i in range(94, len(row)) if row[i] in "\u2501\u2578\u2500")
+    for at_x, least, most in ((first, 0, 0), ((first + last) // 2, 85, 110), (last, 200, 200)):
+        if os.path.exists(t.dir + "/sought"):
+            os.remove(t.dir + "/sought")
+        click(t, at_x, by)
+        t.wait(lambda: os.path.exists(t.dir + "/sought") and t.read("sought").endswith("\n"), "not sought")
+        second, pane = t.read("sought").split()
+        assert least <= int(second) <= most and pane == pids(t)["kasetti"], (second, pane)
+        time.sleep(.2)
+    click(t, *at(t, "\u25c2\u25c2"))                  # this one does not end
+    t.wait(lambda: os.path.exists(t.dir + "/began"), "not begun")
+    click(t, x, y)
+    t.see("kasetti is still doing the last one")
+    assert do(t, "action", "Mine")[0] == 0            # but it is not in the way of others
+    t.wait(lambda: os.path.exists(t.dir + "/mine"), "no action")
+    sleeping = lambda: subprocess.run(["pgrep", "-f", f"^env DCOS_PANE={pid} |^sh -c touch began"], capture_output=True, text=True).stdout.split()
+    pid = pids(t)["kasetti"]
+    mine = lambda: [p for p in sleeping() if f"HOME={t.home}\0".encode() in open(f"/proc/{p}/environ", "rb").read()]
+    assert mine()
+    assert do(t, "close", "kasetti")[0] == 0
+    t.gone("KASETTI")
+    t.wait(lambda: not sleeping() or not mine(), "it is left running")
+    assert "ended by signal" not in t.screen()
+
+
+def test_me_in_orders(t):
+    t.window()
+    with_programs(t, "kasetti", h=30)
+    pane = pids(t)["kasetti"]
+    assert do(t, "show", "1")[0] == 0
+    assert do(t, "name", "me", "music", DCOS_PANE=pane)[0] == 0
+    t.wait(lambda: "music" in first_row(t), "no name")
+    assert "kasetti <>" in do(t, "read", "me", DCOS_PANE=pane)[1]
+    code, out, err = do(t, "read", "me")
+    assert code == 1 and "there is no tab me" in err
+    assert do(t, "name", "1", "me")[0] == 2
+    assert do(t, "say", "me", DCOS_PANE=pane)[0] == 0
+    t.see("me")
+    assert do(t, "close", "me", DCOS_PANE=pane)[0] == 0
+    t.gone("music")
+    assert do(t, "read", "me", DCOS_PANE=pane)[0] == 1
+
+
+def test_module_with_a_strange_text(t):
+    t.window()
+    with_programs(t, "kasetti", h=44)
+    pane = pids(t)["kasetti"]
+    clean = t.screen().split("\n")
+    for text in (b"\033[2J\033[31mred\a\033]0;title\a", b"\xff\xfe broken \xc3", b"two\nlines\tand\rmore", "\u202eturned\u2066".encode(),
+                 b"\xc2\x9b31mc1", ("\u4e2d" * 300).encode(), b"x" * 9000, b"$(touch bad) `touch bad` '\"; touch bad"):
+        r = subprocess.run([os.fsencode(DCOS), b"--do", b"panel", b"title=" + text, b"text=" + text, b"name=" + text],
+                           env={**t.env, "DCOS_PANE": pane}, capture_output=True, timeout=15)
+        assert r.returncode == 0, r
+        time.sleep(.15)
+        rows = t.screen().split("\n")
+        assert [r[:92] for r in rows[1:-2]] == [r[:92] for r in clean[1:-2]], t.screen()     # the rest is as it was
+        assert "\u202e" not in t.screen()
+        assert all(r[-1:] in "\u2502\u2524\u256f" and len(r) > 90 for r in rows[2:20]), t.screen()                      # and so is the frame
+    t.see("$(touch bad)")
+    assert not os.path.exists(t.dir + "/bad")
+    assert tell(t, "kasetti", "title= \033 ")[0] == 2                                         # nothing is left of it
+
+
+def test_modules_in_small_windows(t):
+    t.window()
+    with_programs(t, "aaa", "bbb", "ccc", "ddd", h=44, w=130)
+    for n in ("aaa", "bbb", "ccc", "ddd"):
+        assert tell(t, n, "title=Song of " + n, "text=By " + n, "state=playing", "duration=100", "pause=true", "next=true", "previous=true")[0] == 0
+    t.see("Song of ccc")
+    assert "Song of ddd" not in t.screen()            # three at most
+    for w, h in ((130, 30), (92, 24), (90, 14), (100, 10), (200, 70), (130, 44)):
+        t.tmux("resize-window", "-t", "t", "-x", str(w), "-y", str(h))
+        time.sleep(.4)
+        t.see("CPU")                                  # the parts of dcos go first
+        assert "DDD" not in t.screen()
+    t.see("Song of ccc")
+    assert do(t, "close", "aaa")[0] == 0
+    t.see("Song of ddd")
+    t.tmux("kill-server")
+    t.close_sessions()
+    t.window("panel = low\n")
+    t.start("--ascii", w=130, boot=False)
+    t.see("CPU")
+    t.wait(lambda: do(t, "list")[1], "no shell")
+    for n in ("aaa", "bbb"):
+        assert do(t, "run", n)[0] == 0
+        t.see(f"{n} <>")
+        assert tell(t, n, "title=Song of " + n, "state=paused")[0] == 0
+    t.see("Song of aaa")
+    t.see("paused")
+    assert "Song of bbb" not in t.screen() and t.screen().isascii()
+    click(t, *at(t, "Song of aaa"))
+    t.see("aaa <>")
+    for w in (100, 80, 62):
+        t.tmux("resize-window", "-t", "t", "-x", str(w), "-y", "24")
+        time.sleep(.3)
+        t.see("CPU")
+        t.see("AAA")
+
+
+def test_modules_left_out(t):
+    t.window("panel_parts = cpu programs\n")
+    with_programs(t, "kasetti", h=40)
+    assert tell(t, "kasetti", "title=Song")[0] == 0   # it need not know
+    time.sleep(.5)
+    assert "KASETTI" not in t.screen()
+
+
+def test_modules_stay_over_an_update(t):
+    t.window()
+    with_programs(t, "kasetti", h=44, program=own_dcos(t))
+    assert tell(t, "kasetti", "title=Winter evening", "text=The Band", "name=tape", "state=playing", "position=60", "duration=245",
+                "pause=dcos --do keys me x", "previous=sleep 2; echo late >&2; exit 3")[0] == 0
+    t.see("1:01 / 4:05")
+    click(t, *at(t, "\u25c2\u25c2"))
+    another(t)
+    code, said = own_do(t, "update")
+    assert code == 0, said
+    named(t, "TAPE")
+    t.see("The Band")
+    t.see("tape failed with code 3: late")
+    click(t, *at(t, "\u25aa\u25aa"))
+    t.see("key x")
+    t.keys("C-Space", "d")
+    t.see("code 0 done")
+    assert tell(t, "kasetti", "title=Told while away", "state=busy")[0] == 0
+    t.tmux("kill-server")
+    t.start(h=44, boot=False, program=t.home + "/own-dcos")
+    t.see("Told while away")
+
+
+def test_very_many_words_of_a_module(t):
+    """The keys work while a program tells its state without a pause."""
+    import socket
+    t.window()
+    with_programs(t, "kasetti", h=44)
+    pane = pids(t)["kasetti"]
+    def order(*a):
+        data = b"".join(x.encode() + b"\0" for x in (t.dir, *a))
+        s = socket.socket(socket.AF_UNIX)
+        s.settimeout(5)
+        s.connect(f"{t.home}/dcos-{os.getuid()}/session")
+        s.sendall(struct.pack("II", 0x64630402, len(data)) + data)
+        answer = s.recv(1000)
+        s.close()
+        return answer
+    slowest = 0
+    for i in range(1000):
+        order("panel", pane, f"title=Number {i}", "state=busy", f"percent={i // 10}")
+        if i % 200 == 100:
+            k = "abcde"[i // 200]
+            began = time.time()
+            t.type(k)
+            t.see(f"key {k}")
+            slowest = max(slowest, time.time() - began)
+    assert slowest < 1, slowest
+    t.see("Number 999")
+    for part in (("panel",), ("panel", pane), ("panel", "x", "title=x"), ("panel", "-1", "clear"), ("panel", "99999999999", "clear")):
+        order(*part)
+    assert do(t, "list")[0] == 0
+    t.see("Number 999")
+
+
+def test_example_of_a_module(t):
+    """The program in the README works as it is."""
+    with open(os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + "/README.md") as f:
+        text = re.search(r"```bash\n(#!/bin/bash\n# tea .*?)```", f.read(), re.S)[1]
+    t.program("tea", text)
+    os.symlink(DCOS, t.bin + "/dcos")
+    t.file(".config/dcos/apps", "[tea]\ncommand = tea 6\nabout = Tells when the tea is ready\n", t.home)
+    t.window()
+    t.start(h=44)
+    assert do(t, "run", "tea")[0] == 0
+    t.see("Green tea")
+    named(t, "TEA")
+    assert do(t, "show", "1")[0] == 0
+    t.see("0:01 / 0:06")
+    click(t, *at(t, "\u25aa\u25aa"))
+    head(t, "TEA", "paused")
+    stands = re.search(r"0:0\d / 0:06", t.screen())[0]
+    time.sleep(1.5)
+    t.see(stands)
+    click(t, *at(t, "\u25b8  "))
+    named(t, "TEA")
+    t.patience = 12
+    t.see("The tea is ready")
+    t.gone("Green tea")
 
 
 def test_visualizer_on_the_low_panel(t):

@@ -116,6 +116,9 @@ static void child(const char *command, const char *file, char *const *args, cons
     setenv("COLORTERM", "truecolor", 1);
     setenv("TERM_PROGRAM", "dcos", 1);
     setenv("DCOS", "1", 1); /* so that a dcos in it knows */
+    char own[24];
+    snprintf(own, sizeof own, "%d", (int)getpid());
+    setenv("DCOS_PANE", own, 1); /* so that dcos --do in it can tell which program it is */
     /* bash tells how a command ended before it asks for the next one. Others may
      * do it by themselves: this is how terminals are told in general. */
     setenv("PROMPT_COMMAND", "printf '\\033]133;D;%s\\033\\\\' \"$?\"", 0);
