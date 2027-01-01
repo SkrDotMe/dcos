@@ -8157,6 +8157,47 @@ def test_graphics_warn_of_a_bad_mpv(t):
     assert not os.path.exists(t.home + "/asked")
 
 
+def test_graphics_over_everything(t):
+    k = film(t)
+    k.wait(k.right_pixels, "the picture")
+    k.send("f")                     # it is only for mpv
+    k.see("key f") if "key f" in FILM else time.sleep(0.2)
+    k.read()
+    assert "1 shell" in k.screen()
+    k.send("q")
+    k.wait(lambda: not k.places, "gone")
+    t.program("film.py", FILM)
+    with open(t.bin + "/mpv", "w") as f:
+        f.write(f"#!/bin/sh\nexec /usr/bin/python3 -c 'import sys; open(\"/proc/self/comm\", \"w\").write(\"mpv\"); sys.argv[0:1] = []; exec(open(\"{t.bin}/film.py\").read())' x s\n")
+    os.chmod(t.bin + "/mpv", 0o755)
+    k.send("mpv\r")
+    k.wait(k.right_pixels, "the video")
+    small = k.box()
+    whole = lambda: k.right_pixels() and k.box()[2] * k.CW == next(iter(k.images.values()))[0]
+    for back in "f", "\x1b", "\x00":
+        k.send("f")
+        k.wait(lambda: whole() and k.box()[3] > small[3] and k.box()[2] > small[2], "over everything")
+        for text in "1 shell", "PROGRAMS", "Ctrl+Space":
+            assert text not in k.screen(), text
+        k.resize(100 if back == "f" else 120, 30)
+        k.wait(lambda: whole() and k.box()[2] > (70 if back == "f" else small[2]), "in another size")
+        k.send(back)
+        k.see("1 shell")
+        k.see("PROGRAMS") if back != "f" else None
+        k.resize(120, 30)
+        k.wait(lambda: k.right_pixels() and k.box() == small, "as it was")
+        if back == "\x00":
+            k.send("\x1b")
+    time.sleep(0.1)
+    k.send("f")
+    k.gone("1 shell")
+    k.send("q")                     # the video ends
+    k.see("1 shell")
+    k.wait(lambda: not k.places, "gone with the video")
+    k.send("echo a''live\r")
+    k.see("alive")
+
+
 def test_graphics_bad_orders(t):
     t.program("bad", r'''#!/usr/bin/python3
 import base64, os, sys

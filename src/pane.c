@@ -331,6 +331,14 @@ bool pane_idle(const Pane *p)
     return p->fd >= 0 && p->home && !p->vt->on_alt && tcgetpgrp(p->fd) == p->home;
 }
 
+bool pane_runs(const Pane *p, const char *name)
+{
+    char is[32];
+    int parent, group;
+    pid_t pid = p->fd >= 0 ? tcgetpgrp(p->fd) : 0;
+    return pid > 0 && process(pid, is, &parent, &group) && strcmp(is, name) == 0;
+}
+
 /* A script is run as "/bin/sh /usr/bin/name", but was written as "name". Returns where that begins. */
 static size_t script_at(char *s, size_t n, const char *name)
 {

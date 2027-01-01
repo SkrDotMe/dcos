@@ -786,7 +786,7 @@ cannot be detached and ends with its terminal. A dcos inside dcos cannot be eith
 
 ```
 $ dcos --status
-dcos 0.59.1, detached
+dcos 0.60.0, detached
 
 TAB  PROGRAM     CPU   MEMORY
 1    shell      0.0%    5.1 M
@@ -805,7 +805,7 @@ of its numbers, and `tab` is what [`--do`](#orders-from-scripts) understands:
 
 ```json
 {
-  "version": "0.59.1",
+  "version": "0.60.0",
   "session": "default",
   "detached": true,
   "seconds": 3.0,
@@ -1218,8 +1218,18 @@ mpv --vo=kitty --vo-kitty-use-shm=yes video.mp4
 ```
 
 The picture stays where the program is: it moves with it, gets a new size with it, goes away with
-its tab, and windows of dcos are drawn over it. `Ctrl+Space` `z` gives it the whole window, and
-`Ctrl+Space` `i` takes the panel away. When dcos is detached, the video goes on.
+its tab, and windows of dcos are drawn over it. When dcos is detached, the video goes on.
+
+In mpv `f` gives the video the whole window of the terminal, without the tabs, the panel and the
+last line. `f`, `Esc` or `Ctrl+Space` brings them back, and so does the end of the video.
+
+For the whole screen the window of the terminal has to fill it, and a program cannot ask for that.
+Press `Ctrl+Enter` in Ghostty or `Ctrl+Shift+F11` in kitty, or start it so:
+
+```sh
+ghostty --fullscreen -e dcos --experimental-graphics
+kitty --start-as=fullscreen dcos --experimental-graphics
+```
 
 - The terminal has to know the graphics protocol of kitty, and be on the same computer: kitty and
   Ghostty do. dcos asks the terminal when it starts, and in one that cannot, such as GNOME
@@ -1227,7 +1237,7 @@ its tab, and windows of dcos are drawn over it. `Ctrl+Space` `z` gives it the wh
 - mpv has to be 0.41 or newer. 0.40, which Debian 13 has, crashes when its window changes size,
   with or without dcos, and dcos warns of it when it starts. If there is no newer one, divide the
   tab first and then start the video so that it does not hear of new sizes. It is then cut, not
-  made smaller, if its place gets smaller:
+  made smaller, if its place gets smaller, and `f` does not make it larger:
   `env --block-signal=WINCH mpv --vo=kitty --vo-kitty-use-shm=yes video.mp4`
 - Without `--vo-kitty-use-shm=yes` all pixels are written as text, which is many times slower.
 - A program has one picture at a time. Animations and pictures from files are not shown.

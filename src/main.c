@@ -49,7 +49,7 @@
 #include "text.h"
 #include "zen.h"
 
-#define VERSION "0.59.1"
+#define VERSION "0.60.0"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -144,6 +144,7 @@ static bool split_moved, panel_moved; /* which of the widths is to be saved */
 static uint64_t split_save_at; /* it was changed, and is saved then; or 0 */
 static Pane *previous;     /* the one that had the keys on another tab before, or NULL */
 static Pane *saver;        /* dcsaver over everything, or NULL */
+static Pane *film;         /* a video over everything, or NULL. It is one of the panes: see look_after_film */
 static int saver_after;    /* minutes without a key, or 0 */
 static uint64_t touched;   /* the last key */
 static uint64_t gleam_at;  /* when a gleam began to go over the names of dc programs */
@@ -331,6 +332,8 @@ static bool both(void)
 /* Where a program is, or would be if its tab were chosen. */
 static Area area(const Pane *p)
 {
+    if (film && p == film)
+        return (Area){0, 0, W, H};
     int was = cur_tab, i = tab_index(p);
     cur_tab = i < 0 ? cur_tab : i; /* the place of the panel depends on it */
     Area a = field();
@@ -4402,6 +4405,8 @@ static void draw_cards(void)
     }
 }
 
+static void look_after_film(void);
+
 static void draw(void)
 {
     icons_use(icons && !ascii_only);
@@ -4417,6 +4422,16 @@ static void draw(void)
     if (saver) {
         draw_cells(saver, (Area){0, 0, W, H});
         saver->changed = false;
+        scr_flush();
+        return;
+    }
+    look_after_film();
+    if (film) {
+        keys_box.n = 0;
+        draw_cells(film, area(film));
+        draw_picture(film, area(film));
+        film->changed = false;
+        draw_cards();
         scr_flush();
         return;
     }
@@ -5637,10 +5652,37 @@ static void scroll_back(int by)
         p->view = iclamp(p->view + by, 0, vt_history(p->vt));
 }
 
+/* ---- a video over everything ------------------------------------------- */
+
+static void set_film(Pane *p)
+{
+    film = p;
+    fit_panes();
+    dirty = true;
+}
+
+/* It ends when something else is to be seen, and when the video does. */
+static void look_after_film(void)
+{
+    if (film && !(npanes && film == pane() && in_program && mode == M_MAIN && !prefixed && !reading.p && film->vt->on_alt
+                  && pane_cell_w && W >= MIN_W && H >= MIN_H))
+        set_film(NULL);
+}
+
+/* mpv has f for this, but can do nothing with it in a terminal. It gets the key too: it may be a
+ * letter of something that is written there. */
+static void film_key(const Event *ev, Pane *p)
+{
+    if (film ? ev->key == 'f' || ev->key == K_ESC : ev->key == 'f' && pane_cell_w && p->vt->on_alt && p->vt->picture && pane_runs(p, "mpv"))
+        set_film(film ? NULL : p);
+}
+
 static void send_key(const Event *ev)
 {
     char b[32];
     Pane *p = pane();
+    if (!ev->mods && !p->told)
+        film_key(ev, p);
     if (p->told) {
         if (ev->key == K_ENTER || ev->key == K_ESC || ev->key == 'q')
             close_current();
@@ -7862,6 +7904,13 @@ static void mouse(const Event *ev)
     }
     if (W < MIN_W || H < MIN_H || cards_mouse(ev) || mode == M_PROMPT)
         return;
+    look_after_film();
+    if (film) {
+        char b[32];
+        int n = vt_mouse(film->vt, ev->act, ev->btn, ev->wheel, ev->mods, iclamp(ev->x, 0, W - 1), iclamp(ev->y, 0, H - 1), b);
+        pane_send(film, b, (size_t)n);
+        return;
+    }
     if (mode == M_CONFIRM) {
         int x = ev->x - answers_x;
         for (int i = 0; ev->act == MA_DOWN && ev->y == H - 1 && x >= 0 && i < nanswers; x -= answer_width(i++))
@@ -10612,6 +10661,7 @@ int main(int argc, char **argv)
         look_after_own();
         tell_waiters(NULL, false);
         look_after_saver();
+        look_after_film();
         tell_new_parts();
         if (update_asked)
             update();

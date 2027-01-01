@@ -66,6 +66,8 @@ void pane_close(Pane *p);
 bool pane_job_ended(Pane *p);
 /* Is it a shell that waits for a command? */
 bool pane_idle(const Pane *p);
+/* Is this the command that has the terminal? */
+bool pane_runs(const Pane *p, const char *name);
 /* Does it read keys and not lines now? */
 bool pane_reads_keys(const Pane *p);
 /* The words of the command that runs in a shell, each ending in a 0, and *size bytes in all.
