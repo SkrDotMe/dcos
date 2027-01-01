@@ -17,7 +17,8 @@ const char *session_called(void);
 typedef struct {
     uint32_t magic;       /* changes when this does */
     int bits, mouse, ascii, check;
-    char dir[PATH_SIZE];  /* a folder to go to, or "" */
+    char dir[PATH_SIZE - 4]; /* a folder to go to, or "" */
+    uint16_t cell_w, cell_h; /* pixels, if the terminal shows pictures. They were a part of dir */
     char theme[24], prefix[15];
     char switches;        /* the client can go to another session; it was a part of the prefix */
     char layout[64];      /* a layout to open, or "" */

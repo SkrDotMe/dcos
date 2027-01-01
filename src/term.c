@@ -11,6 +11,8 @@
 #include <termios.h>
 #include <unistd.h>
 
+#include "picture.h"
+
 static struct termios saved_tio;
 static volatile sig_atomic_t active, got_winch, got_quit, got_child;
 static int wake_fd[2] = {-1, -1};
@@ -27,6 +29,7 @@ static size_t in_len, in_cap;
 static char *paste;
 static uint64_t in_at;     /* when the last input came */
 static bool paste_open;    /* one was given without its end: the rest may come yet */
+enum { ESC_WAIT = 30 };      /* ms for the rest of a sequence */
 enum { PASTE_WAIT = 1000 }; /* ms without input: the end of it was lost on the way */
 
 /* other files to wait for, such as the master side of a pseudo-terminal */
@@ -182,11 +185,9 @@ static int open_again(int fd)
  * terminal is asked which one it has now. Not all of them know that question, but they do
  * know the one after it, so its answer tells that there is nothing more to wait for.
  */
-bool term_all_colors(void)
+static bool ask_terminal(const char *ask, char *b, size_t size)
 {
-    static const char ask[] = "\x1b[0;38;2;1;2;3m\x1bP$qm\x1b\\\x1b[0m\x1b[c";
     struct termios was, t;
-    char b[256];
     size_t n = 0;
     uint64_t end = now_ms() + 1000;
     if (!isatty(0) || !isatty(1) || tcgetattr(0, &was) != 0)
@@ -196,12 +197,12 @@ bool term_all_colors(void)
     t.c_cc[VMIN] = 0;
     t.c_cc[VTIME] = 0;
     tcsetattr(0, TCSADRAIN, &t);
-    if (write(1, ask, sizeof ask - 1) == (ssize_t)sizeof ask - 1)
-        while (n < sizeof b - 1 && now_ms() < end) {
+    if (write(1, ask, strlen(ask)) == (ssize_t)strlen(ask))
+        while (n < size - 1 && now_ms() < end) {
             struct pollfd p = {0, POLLIN, 0};
             if (poll(&p, 1, (int)(end - now_ms())) <= 0)
                 break;
-            ssize_t r = read(0, b + n, sizeof b - 1 - n);
+            ssize_t r = read(0, b + n, size - 1 - n);
             if (r <= 0)
                 break;
             n += (size_t)r;
@@ -212,7 +213,45 @@ bool term_all_colors(void)
         }
     b[n] = 0;
     tcsetattr(0, TCSADRAIN, &was);
-    return strstr(b, "8;2;1;2;3") || strstr(b, "8:2::1:2:3") || strstr(b, "8:2:1:2:3");
+    return true;
+}
+
+bool term_all_colors(void)
+{
+    char b[256];
+    return ask_terminal("\x1b[0;38;2;1;2;3m\x1bP$qm\x1b\\\x1b[0m\x1b[c", b, sizeof b)
+           && (strstr(b, "8;2;1;2;3") || strstr(b, "8:2::1:2:3") || strstr(b, "8:2:1:2:3"));
+}
+
+bool term_pictures(int *cell_w, int *cell_h)
+{
+    char name[PIC_NAME], ask[256], b[512], *text;
+    struct winsize ws;
+    if (!pic_try(name))
+        return false;
+    text = base64(name, strlen(name));
+    snprintf(ask, sizeof ask, "\x1b_Gi=%d,s=1,v=1,a=q,t=s,f=24;%s\x1b\\\x1b[16t\x1b[c", 31, text);
+    free(text);
+    bool ok = ask_terminal(ask, b, sizeof b) && strstr(b, "\x1b_Gi=31;OK");
+    pic_try_end(name);
+    if (!ok)
+        return false;
+    const char *cell = strstr(b, "\x1b[6;");
+    if (cell && sscanf(cell, "\x1b[6;%d;%dt", cell_h, cell_w) == 2 && *cell_w > 0 && *cell_h > 0)
+        return true;
+    if (ioctl(1, TIOCGWINSZ, &ws) != 0 || !ws.ws_col || !ws.ws_row)
+        return false;
+    *cell_w = ws.ws_xpixel / ws.ws_col;
+    *cell_h = ws.ws_ypixel / ws.ws_row;
+    return *cell_w > 0 && *cell_h > 0;
+}
+
+static bool cell_asked; /* before that such an answer is not ours */
+
+void term_ask_cell(void)
+{
+    cell_asked = true;
+    term_write("\x1b[16t", 5);
 }
 
 bool term_attach(int from, int to, bool mouse)
@@ -272,26 +311,12 @@ void term_size(int *w, int *h)
 
 void term_set_clipboard(const char *s, size_t n)
 {
-    static const char b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     if (n > CLIPBOARD_MAX)
         return;
-    char *out = xmalloc(n / 3 * 4 + 16), *p = out;
-    p += sprintf(p, "\x1b]52;c;");
-    for (size_t i = 0; i < n; i += 3) {
-        size_t left = n - i;
-        unsigned v = (unsigned)(unsigned char)s[i] << 16;
-        if (left > 1)
-            v |= (unsigned)(unsigned char)s[i + 1] << 8;
-        if (left > 2)
-            v |= (unsigned char)s[i + 2];
-        *p++ = b64[v >> 18];
-        *p++ = b64[v >> 12 & 63];
-        *p++ = left > 1 ? b64[v >> 6 & 63] : '=';
-        *p++ = left > 2 ? b64[v & 63] : '=';
-    }
-    *p++ = '\a';
-    term_write(out, (size_t)(p - out));
+    char *text = base64(s, n), *out = xmalloc(strlen(text) + 16);
+    term_write(out, (size_t)sprintf(out, "\x1b]52;c;%s\a", text));
     free(out);
+    free(text);
 }
 
 /* ---- decoding ---------------------------------------------------------- */
@@ -483,6 +508,12 @@ static size_t decode(const char *s, size_t n, Event *ev)
             paste_event(ev, s + i, len);
             return i + len + 6;
         }
+        if (f == 't' && p[0] == 6 && cell_asked && p[1] > 0 && p[2] > 0) {
+            ev->type = EV_CELL;
+            ev->x = p[2];
+            ev->y = p[1];
+            return i;
+        }
         int m = p[1] > 1 ? p[1] - 1 : 0;
         int mods = (m & 1 ? MOD_SHIFT : 0) | (m & 2 ? MOD_ALT : 0) | (m & 4 ? MOD_CTRL : 0);
         int key = f == '~' ? tilde_key(p[0]) : f == 'Z' ? K_TAB : letter_key(f);
@@ -599,8 +630,10 @@ bool term_poll(Event *ev, int timeout)
             uint64_t t = now_ms();
             wait = t >= end ? 0 : (int)(end - t);
         }
-        if (partial) /* decides whether Esc was a key or the start of a sequence */
-            wait = 30;
+        if (partial) { /* decides whether Esc was a key or the start of a sequence */
+            uint64_t gone = now_ms() - in_at;
+            wait = gone < ESC_WAIT ? (int)(ESC_WAIT - gone) : 0;
+        }
         if (in_paste()) {
             uint64_t gone = now_ms() - in_at;
             int left = gone < PASTE_WAIT ? (int)(PASTE_WAIT - gone) : 0;
@@ -660,6 +693,9 @@ bool term_poll(Event *ev, int timeout)
                 return true;
             }
         }
+        /* Programs that write all the time, as a video does, must not keep an Esc waiting. */
+        if (partial && !p[0].revents && now_ms() - in_at >= ESC_WAIT && take(ev, true))
+            return true;
         if (any && !(p[0].revents && in_len))
             return true;
     }

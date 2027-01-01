@@ -49,7 +49,7 @@
 #include "text.h"
 #include "zen.h"
 
-#define VERSION "0.58.1"
+#define VERSION "0.59.0"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -69,6 +69,9 @@ static const char usage[] =
     "      --config         print the settings file with every setting explained, and exit\n"
     "      --colors N       0, 16, 256 or 24bit; normally detected\n"
     "      --ascii          draw lines with ASCII characters\n"
+    "      --experimental-graphics\n"
+    "                       show the pictures of programs, such as a video of mpv --vo=kitty,\n"
+    "                       in kitty or Ghostty; dcos does not start in a terminal that cannot\n"
     "  -h, --help           show this help\n"
     "  -V, --version        show the version\n\n"
     "Without --temp, dcos goes back to the session that was left with Ctrl+Space d,\n"
@@ -2354,6 +2357,18 @@ static void draw_tabs(Span s)
     }
 }
 
+/* The picture of a program moves with its text. */
+static void draw_picture(const Pane *p, Area a)
+{
+    const Vt *v = p->vt;
+    Picture *pic = v->picture;
+    if (pic && pic->shown && pic->alt == v->on_alt) {
+        int64_t y = pic->alt ? pic->line : pic->line - (int64_t)v->pushed + p->view;
+        if (y > -2000 && y < a.h)
+            scr_picture(pic, a.x + pic->x, a.y + (int)y, a.x, a.y, a.w, a.h);
+    }
+}
+
 static void draw_cells(const Pane *p, Area a)
 {
     static const VCell empty = {' ', VC_DEFAULT, VC_DEFAULT, 0};
@@ -2912,6 +2927,7 @@ static void draw_program(Pane *p)
         draw_title(p);
     }
     draw_cells(p, a);
+    draw_picture(p, a);
     draw_signs(p, a);
     if (p->view) {
         char t[32];
@@ -8140,6 +8156,7 @@ static void leave_client(char what)
     close_sessions();
     close_saver(); /* it would draw for nobody */
     term_unwatch(client);
+    scr_no_pictures();
     term_detach();
     session_say(client, what);
     close(client);
@@ -8227,6 +8244,7 @@ static void go_to_session(const char *name)
     } else if (strcmp(to, session_called()) != 0) {
         close_saver();
         term_unwatch(client);
+        scr_no_pictures();
         term_detach();
         session_switch(client, to);
         close(client);
@@ -8764,6 +8782,14 @@ static void take_order(int fd, Order *o)
     dirty = true;
 }
 
+/* The pixels of a cell in a terminal that shows pictures, or 0. */
+static void use_pictures(int cell_w, int cell_h)
+{
+    pane_cell_w = cell_w;
+    pane_cell_h = cell_w ? cell_h : 0;
+    scr_picture_cell(pane_cell_w, pane_cell_h);
+}
+
 static void new_client(void *ctx)
 {
     static Hello h;
@@ -8801,6 +8827,7 @@ static void new_client(void *ctx)
         }
     }
     color_bits = h.bits;
+    use_pictures(h.cell_w, h.cell_h);
     scr_ascii(ascii_only = h.ascii);
     if (h.prefix[0])
         set_prefix(h.prefix);
@@ -9704,6 +9731,8 @@ static void save_session(State *s, int old)
     state_num(s, "W", W);
     state_num(s, "H", H);
     state_num(s, "color_bits", color_bits);
+    state_num(s, "cell_w", pane_cell_w);
+    state_num(s, "cell_h", pane_cell_h);
     state_num(s, "ascii", ascii_only);
     state_num(s, "painted", painted);
     state_str(s, "theme", theme_pick < 0 ? "shared" : dk_theme_get(theme_pick)->name);
@@ -9874,6 +9903,10 @@ static bool load_session(State *s, Taken *to)
             H = iclamp((int)f.num, 0, 20000);
         } else if (!strcmp(k, "color_bits")) {
             color_bits = (int)f.num;
+        } else if (!strcmp(k, "cell_w")) {
+            pane_cell_w = iclamp((int)f.num, 0, 1000);
+        } else if (!strcmp(k, "cell_h")) {
+            use_pictures(pane_cell_w, iclamp((int)f.num, 0, 1000));
         } else if (!strcmp(k, "ascii")) {
             ascii_only = f.num != 0;
         } else if (!strcmp(k, "painted")) {
@@ -10073,6 +10106,8 @@ static void update(void)
     } else {
         save_split();
         close_saver();
+        scr_no_pictures();
+        scr_redraw(); /* if this one goes on after all */
         if (reading.p)
             stop_reading();
         if (mouse_back)
@@ -10210,7 +10245,7 @@ static int take_over(const char *number, bool check, bool back)
 }
 
 /* What the command line asks for. */
-typedef struct { const char *folder, *layout, *theme, *prefix; bool mouse, check, only_list, temporary, named, guessed; } Start;
+typedef struct { const char *folder, *layout, *theme, *prefix; bool mouse, check, only_list, temporary, named, guessed, pictures; } Start;
 
 /* Goes to the session, or begins one. Returns -1 to go on in it, or an exit code. */
 /* The programs know where they are, so that dcos --do in them finds this session. */
@@ -10267,6 +10302,18 @@ static int begin(const Start *how, bool *changed)
     hello.mouse = how->mouse;
     hello.check = how->check;
     hello.ascii = ascii_only;
+    if (how->pictures) { /* the terminal itself is asked, whatever it is called */
+        int w = 0, h = 0;
+        if (!term_pictures(&w, &h)) {
+            fputs("dcos: --experimental-graphics: this terminal cannot show pictures.\n"
+                  "It has to know the graphics protocol of kitty and be on this computer, not behind ssh:\n"
+                  "kitty and Ghostty do. Start dcos in one of them, or without the option.\n", stderr);
+            free(start_dir);
+            return 1;
+        }
+        hello.cell_w = (uint16_t)imin(w, 1000);
+        hello.cell_h = (uint16_t)imin(h, 1000);
+    }
     if (how->layout)
         snprintf(hello.layout, sizeof hello.layout, "%s", how->layout);
     if (how->theme)
@@ -10339,6 +10386,8 @@ static int begin(const Start *how, bool *changed)
         perror("dcos");
         return 1;
     }
+    if (listener < 0)
+        use_pictures(hello.cell_w, hello.cell_h);
     if (listener >= 0)
         term_watch(listener, new_client, NULL);
     else if (how->layout)
@@ -10366,7 +10415,7 @@ int main(int argc, char **argv)
     const char *folder = NULL, *layout = NULL, *theme = NULL, *prefix = NULL, *settings_problem = NULL;
     bool check = false, only_list = false, temporary = false;
     const char *take = NULL; /* from another version: see take_over */
-    bool take_check = false, take_back = false, named = false, status = false, json = false;
+    bool take_check = false, take_back = false, named = false, status = false, json = false, pictures = false;
     int bits = -1, ascii = -1;
 
     dk_load(&shared);
@@ -10416,6 +10465,9 @@ int main(int argc, char **argv)
             return 0;
         } else if (!strcmp(a, "--ascii")) {
             ascii = 1;
+            keep_arg(a);
+        } else if (!strcmp(a, "--experimental-graphics")) {
+            pictures = true;
             keep_arg(a);
         } else if (!strcmp(a, "-t") || !strcmp(a, "--theme") || !strcmp(a, "--prefix") || !strcmp(a, "--colors")) {
             if (!v)
@@ -10472,7 +10524,7 @@ int main(int argc, char **argv)
     scr_ascii(ascii_only = ascii == 1 || shared.ascii == 1);
 
     bool changed = false;
-    int code = take ? take_over(take, take_check, take_back) : begin(&(Start){folder, layout, theme, prefix, shared.mouse != 0, check, only_list, temporary, named, bits < 0 && shared.color < 0}, &changed);
+    int code = take ? take_over(take, take_check, take_back) : begin(&(Start){folder, layout, theme, prefix, shared.mouse != 0, check, only_list, temporary, named, bits < 0 && shared.color < 0, pictures}, &changed);
     if (code >= 0)
         return code;
     notify_fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
@@ -10500,6 +10552,7 @@ int main(int argc, char **argv)
 
     uint64_t drawn = 0, load_at = 0, turn_at = 0, levels_at = 0, theme_at = 0; /* when to read them next */
     uint64_t born = now_ms(), answer_at = 0; /* when a program began to answer a key, or 0 */
+    uint64_t picture_at = 0;                 /* when to try again to give one to the terminal */
     bool begun = false, asked = false;      /* a key has gone, and its answer has not been drawn */
     if (take)
         begun = true;
@@ -10544,6 +10597,10 @@ int main(int argc, char **argv)
         if (turn_at && t >= turn_at) {
             dirty = true;
             turn_at = 0;
+        }
+        if (picture_at && t >= picture_at) {
+            dirty = true;
+            picture_at = 0;
         }
         int turn = turn_wait(t), gleam = gleam_wait(t), second = second_wait(t);
         if (gleam >= 0 && (turn < 0 || gleam < turn))
@@ -10652,6 +10709,7 @@ int main(int argc, char **argv)
             draw();
             dirty = false;
             drawn = t;
+            picture_at = scr_picture_wait() < 0 ? 0 : t + (uint64_t)scr_picture_wait();
             if (answer_at)
                 asked = false, answer_at = 0;
         } else if (dirty) {
@@ -10692,6 +10750,8 @@ int main(int argc, char **argv)
             wait = (int)(split_save_at - t);
         if (soon >= 0 && (wait < 0 || wait > soon))
             wait = soon;
+        if (picture_at && (wait < 0 || t + (uint64_t)wait > picture_at))
+            wait = (int)(picture_at - t);
         if (ncards && term_attached() && (wait < 0 || t + (uint64_t)wait > cards_at))
             wait = (int)(cards_at - t);
         if (turn_at && (wait < 0 || t + (uint64_t)wait > turn_at))
@@ -10734,9 +10794,19 @@ int main(int argc, char **argv)
         case EV_PASTE: pasted(&ev); dirty = asked = true; break;
         case EV_RESIZE:
             term_size(&W, &H);
+            if (pane_cell_w) /* the letters may be of another size too */
+                term_ask_cell();
             fit_panes();
             scr_redraw();
             dirty = true;
+            break;
+        case EV_CELL:
+            if (pane_cell_w && (ev.x != pane_cell_w || ev.y != pane_cell_h)) {
+                use_pictures(imin(ev.x, 1000), imin(ev.y, 1000));
+                fit_panes();
+                scr_redraw();
+                dirty = true;
+            }
             break;
         case EV_GONE:
             if (listener >= 0)
@@ -10764,6 +10834,7 @@ int main(int argc, char **argv)
     search_stop();
     sound_stop();
     leave_client(SAY_ENDED);
+    scr_no_pictures();
     term_detach();
     return 0;
 }

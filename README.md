@@ -786,7 +786,7 @@ cannot be detached and ends with its terminal. A dcos inside dcos cannot be eith
 
 ```
 $ dcos --status
-dcos 0.58.1, detached
+dcos 0.59.0, detached
 
 TAB  PROGRAM     CPU   MEMORY
 1    shell      0.0%    5.1 M
@@ -805,7 +805,7 @@ of its numbers, and `tab` is what [`--do`](#orders-from-scripts) understands:
 
 ```json
 {
-  "version": "0.58.1",
+  "version": "0.59.0",
   "session": "default",
   "detached": true,
   "seconds": 3.0,
@@ -1204,6 +1204,31 @@ session. A `dcos --temp` has no session, so it does not get any.
 | `~/.local/state/dcos/parts` | the parts of the panel that you have been given |
 | `~/.cache/dcos/programs` | the programs that were found |
 
+### Videos and pictures (experimental)
+
+```sh
+dcos --experimental-graphics
+```
+
+With this option a program can show real pictures in its own place, and a video plays in a
+shell:
+
+```sh
+mpv --vo=kitty --vo-kitty-use-shm=yes video.mp4
+```
+
+The picture stays where the program is: it moves with it, gets a new size with it, goes away with
+its tab, and windows of dcos are drawn over it. `Ctrl+Space` `z` gives it the whole window, and
+`Ctrl+Space` `i` takes the panel away. When dcos is detached, the video goes on.
+
+- The terminal has to know the graphics protocol of kitty, and be on the same computer: kitty and
+  Ghostty do. dcos asks the terminal when it starts, and in one that cannot, such as GNOME
+  Terminal, it tells so and does not start.
+- Without `--vo-kitty-use-shm=yes` all pixels are written as text, which is many times slower.
+- A program has one picture at a time. Animations and pictures from files are not shown.
+- The option is for the terminal that dcos is started in, so give it each time. Without it
+  nothing is different from before.
+
 ## Good to know
 
 - **Quitting ends the programs**, and so does turning the machine off. Some systems
@@ -1251,6 +1276,7 @@ session. A `dcos --temp` has no session, so it does not get any.
 | `src/own.c` | the user's own actions |
 | `src/pane.c` | a program on a pseudo-terminal |
 | `src/vt.c` | the terminal emulator |
+| `src/picture.c` | pictures of programs, for `--experimental-graphics` |
 | `src/text.c` | finding and copying in what a program has written |
 | `src/status.c` | what the session and its programs use |
 | `src/session.c` | the background process, its connection to a terminal, and orders to it |

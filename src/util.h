@@ -37,6 +37,7 @@ void path_short(char *out, size_t size, const char *path);
 void user_file(char *out, size_t size, const char *var, const char *sub, const char *file);
 bool make_dirs(const char *path); /* like mkdir -p, for the owner only */
 
+char *base64(const char *s, size_t n); /* for free() */
 void size_text(char out[16], uint64_t bytes);
 char *trim(char *s);
 

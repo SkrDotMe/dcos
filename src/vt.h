@@ -68,6 +68,7 @@ typedef struct Vt {
     char *str;                 /* OSC text */
     bool asks;                 /* a DCS is coming, which may be a question */
     size_t slen, scap;
+    bool order;                /* an APC is coming, which may be about a picture */
     uint32_t cp;
     int need;                  /* UTF-8 bytes still to come */
 
@@ -79,6 +80,12 @@ typedef struct Vt {
     bool tells_prompt;         /* OSC 133;A is used, and D does not stand for it */
     VCommand commands[VT_COMMANDS];
     char cwd[1024];            /* from OSC 7, "" if the shell does not tell */
+
+    /* Pictures, see picture.h. cell_w and cell_h are the pixels of a cell, or 0: then there are
+     * none, and what is said of them is skipped. */
+    int cell_w, cell_h;
+    struct Picture *picture;   /* or NULL */
+    struct PicParts *parts;    /* one that has not come as a whole */
 
     /* answers to the program (reports) */
     void (*reply)(void *ctx, const char *s, size_t n);

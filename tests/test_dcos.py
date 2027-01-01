@@ -4,7 +4,7 @@
 Usage: test_dcos.py PROGRAM [part of a test's name ...]
 Every test has its own home, tmux and folder, so they run at the same time.
 """
-import fcntl, json, os, pty, re, select, shutil, signal, struct, subprocess, sys, tempfile, termios, time, traceback
+import base64, fcntl, json, os, pty, re, select, shutil, signal, struct, subprocess, sys, tempfile, termios, time, traceback
 from concurrent.futures import ThreadPoolExecutor
 
 DCOS = os.path.abspath(sys.argv[1])
@@ -7149,6 +7149,7 @@ def test_theme(t):
 
 
 def test_name_in_the_middle_of_the_last_line(t):
+    t.patience = 10                 # the welcome is there for 5 seconds first
     version = subprocess.run([DCOS, "--version"], env=t.env, text=True, capture_output=True).stdout.strip()
     text = version
     assert re.fullmatch(r"dcos \d+\.\d+\.\d+", version), version
@@ -7719,6 +7720,480 @@ def test_mouse(t):
     t.see("size 28 59")
     click(5, 2)
     t.see("1 of 2")
+
+
+class Kitty:
+    """A terminal that shows pictures as kitty does, for what tmux cannot: it has the letters,
+    the pictures it was given and where they are."""
+    CW, CH = 10, 20
+
+    def __init__(self, t, args="", w=120, h=30, can=True, program=DCOS):
+        self.t, self.w, self.h, self.can = t, w, h, can
+        self.cells = [[" "] * w for _ in range(h)]
+        self.x = self.y = 0
+        self.images, self.places, self.raw, self.rest, self.gave = {}, {}, b"", b"", 0
+        self.reads = True       # takes the files of the pictures
+        if t.side and not os.path.exists(t.home + "/.config/dcos/config"):
+            t.file(".config/dcos/config", "", t.home)
+        self.pid, self.fd = pty.fork()
+        if not self.pid:
+            os.closerange(3, 1000)  # a program that another test writes now could not be started
+            time.sleep(0.1)     # the size
+            os.chdir(t.dir)
+            os.execvpe("/bin/sh", ["sh", "-c", f"{program} {args} 2>>{t.home}/err"], {**t.env, "COLORTERM": "truecolor"})
+        self.resize(w, h)
+
+    def resize(self, w, h):
+        self.w, self.h = w, h
+        self.cells = [[" "] * w for _ in range(h)]
+        fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", h, w, w * self.CW, h * self.CH))
+
+    def order(self, text):
+        keys, _, data = text.partition(";")
+        k = dict(p.split("=") for p in keys.split(",") if p)
+        i, a = int(k.get("i", 0)), k["a"]
+        if a in "qt":
+            assert k["t"] == "s" and "/" not in (name := base64.b64decode(data).decode())
+            if not self.reads:
+                return
+            try:
+                with open("/dev/shm/" + name, "rb") as f:
+                    pixels = f.read()
+                os.unlink("/dev/shm/" + name)
+            except OSError:
+                return
+            if a == "q":
+                self.send(f"\x1b_Gi={i};OK\x1b\\")
+            else:
+                self.images[i] = (int(k["s"]), int(k["v"]), int(k["f"]) // 8, pixels)
+                self.gave += 1
+        elif a == "p" and i in self.images:
+            x, y, w, h = (int(k[n]) for n in "xywh")
+            self.places[i, int(k["p"])] = (self.x, self.y, int(k.get("c", -(-w // self.CW))), int(k.get("r", -(-h // self.CH))), x, y, w, h)
+        elif a == "d":
+            for key in [q for q in self.places if q[0] == i and k.get("p") in (None, str(q[1]))]:
+                del self.places[key]
+            if k["d"] == "I":
+                self.images.pop(i, None)
+
+    def read(self, wait=0.03):
+        alive = True
+        while alive and select.select([self.fd], [], [], wait)[0]:
+            try:
+                b = os.read(self.fd, 1 << 16)
+            except OSError:
+                b = b""
+            alive = bool(b)
+            self.raw += b
+            self.rest += b
+            wait = 0
+        s = self.rest
+        for m in re.finditer(rb"\x1b_G([^\x1b]*)\x1b\\|\x1b\[([<-?]?)([0-9;]*)([@-~])|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1bP[^\x1b]*\x1b\\"
+                             rb"|([\x20-\x7e]|[\xc2-\xdf].|[\xe0-\xef]..|[\xf0-\xf4]...)|[\r\n\x08]", s, re.S):
+            self.rest = s[m.end():]
+            if m[1] is not None:
+                if self.can:
+                    self.order(m[1].decode())
+            elif m[4]:
+                p = [int(n or 0) for n in m[3].split(b";")]
+                if m[4] == b"H":
+                    self.y, self.x = max(p[0], 1) - 1, max((p + [1])[1], 1) - 1
+                elif m[4] == b"J" and p[0] == 2:
+                    self.cells = [[" "] * self.w for _ in range(self.h)]
+                    self.places.clear()
+                elif m[4] == b"c":
+                    self.send("\x1b[?62c")
+                elif m[4] == b"t" and p[0] == 16 and self.can:
+                    self.send(f"\x1b[6;{self.CH};{self.CW}t")
+            elif m[5] and self.y < self.h and self.x < self.w:
+                self.cells[self.y][self.x] = m[5].decode()
+                self.x += 1
+        return alive
+
+    def send(self, text):
+        os.write(self.fd, text.encode())
+
+    def screen(self):
+        """The letters that are seen: a picture is over those below it, and shows as #."""
+        rows = [list(r) for r in self.cells]
+        for x, y, w, h, *_ in self.places.values():
+            for j in range(y, y + h):
+                for i in range(x, x + w):
+                    if j < self.h and i < self.w:
+                        rows[j][i] = "#"
+        return "\n".join("".join(r) for r in rows)
+
+    def wait(self, ok, what):
+        end = time.time() + 2 * self.t.patience
+        while time.time() < end:
+            alive = self.read()
+            if ok():
+                return
+            if not alive:
+                break
+        raise AssertionError(f"{what}\n{self.places}\n{self.screen()}")
+
+    def see(self, text):
+        self.wait(lambda: text in self.screen(), f"not seen: {text!r}")
+
+    def gone(self, text):
+        self.wait(lambda: text not in self.screen(), f"still there: {text!r}")
+
+    def box(self):
+        """Where the picture is: x, y, w, h of the cells."""
+        at = [(x, y) for y, r in enumerate(self.screen().split("\n")) for x, c in enumerate(r) if c == "#"]
+        if not at:
+            return None
+        xs, ys = [x for x, _ in at], [y for _, y in at]
+        return min(xs), min(ys), max(xs) - min(xs) + 1, max(ys) - min(ys) + 1
+
+    def right_pixels(self):
+        """Each part shows the pixels that belong there: FILM has the place in the color."""
+        if not self.places:
+            return False
+        bx, by, *_ = self.box()
+        for (i, _), (cx, cy, cw, ch, x, y, w, h) in self.places.items():
+            iw, ih, n, data = self.images[i]
+            if cx + cw > self.w or cy + ch > self.h:
+                return False        # outside the window
+            if x != (cx - bx) * self.CW or y != (cy - by) * self.CH or x + w > iw or y + h > ih:
+                return False
+            at = (y * iw + x) * n
+            if data[at:at + 2] != bytes((x % 251, y % 251)):
+                return False
+        return True
+
+    def end(self):
+        while self.read():
+            pass
+        os.waitpid(self.pid, 0)
+        os.close(self.fd)
+
+
+# Sends pictures as mpv --vo=kitty does, each the size of its window, all but the last two lines.
+FILM = r"""#!/usr/bin/python3
+import base64, fcntl, os, select, signal, struct, sys, termios, tty
+how = sys.argv[1] if sys.argv[1:] else "s"
+def put(text):
+    os.write(1, text.encode())
+n = 0
+def picture():
+    global n
+    rows, cols, w, h = struct.unpack("HHHH", fcntl.ioctl(0, termios.TIOCGWINSZ, b"\0" * 8))
+    if not w:
+        put("\033[H\033[Kno pixels ")
+        return
+    h = h // rows * (rows - 2)
+    n += 1
+    data = b"".join(row(w, y) for y in range(h))
+    put("\033[3;1H")
+    if how != "d":
+        with open(f"/dev/shm/film-{os.getpid()}", "wb") as f:
+            f.write(data)
+        put(f"\033_Ga=T,t=s,f=24,s={w},v={h},C=1,q=2,m=1;" + base64.b64encode(f"film-{os.getpid()}".encode()).decode() + "\033\\")
+    else:
+        text = base64.b64encode(data).decode()
+        parts = [text[i:i + 4096] for i in range(0, len(text), 4096)]
+        put(f"\033_Ga=T,f=24,s={w},v={h},C=1,q=2,m=1;" + parts[0] + "\033\\")
+        for p in parts[1:]:
+            put(f"\033_Gm={int(p is not parts[-1])};{p}\033\\")
+    put(f"\033[1;1H\033[Kpicture {n} {w}x{h} ")
+def row(w, y):
+    b = bytearray(bytes((0, y % 251, n % 251)) * w)
+    b[::3] = (bytes(range(251)) * (w // 251 + 1))[:w]
+    return b
+tty.setcbreak(0)
+changed, told = os.pipe()
+if how != "still":
+    signal.signal(signal.SIGWINCH, lambda *a: os.write(told, b"w"))
+put("\033[?1049h\033[?25l\033[2J")
+picture()
+while True:
+    if changed in select.select([0, changed], [], [])[0]:
+        os.read(changed, 100)
+        picture()
+        continue
+    k = os.read(0, 1).decode()
+    if k == "q":
+        break
+    if k == "n":
+        picture()
+put("\033_Ga=d;\033[?25h\033[?1049l")
+"""
+
+
+def pictures_left():
+    return [n for n in os.listdir("/dev/shm") if n.startswith(("dcos-picture-", "film-"))]
+
+
+def film(t, how="s", args="--experimental-graphics", **more):
+    t.window()
+    t.program("film", FILM)
+    k = Kitty(t, args, **more)
+    k.see("Press any key")
+    k.send("\x1b")
+    k.gone("Press any key")
+    k.see("$ ")
+    k.send(f"film {how}\r")
+    return k
+
+
+def test_graphics_in_its_place(t):
+    k = film(t)
+    k.see("picture 1 ")
+    k.wait(k.right_pixels, "the picture")
+    x, y, w, h = k.box()
+    size = re.search(r"picture 1 (\d+)x(\d+)", k.screen())
+    assert (w * 10, h * 20) == (int(size[1]), int(size[2])) and len(k.places) == 1, (k.box(), size)
+    k.see("PROGRAMS")               # the panel beside it
+    k.send("n")
+    k.see("picture 2 ")
+    k.wait(lambda: k.gave >= 2 and k.right_pixels() and len(k.images) == 1, "the next one in place of the first")
+    k.send("\x00a")                 # a window over it
+    k.see("/ search ")
+    k.wait(lambda: len(k.places) > 1 and k.right_pixels(), "a hole for the window")
+    lines = [l for l in k.screen().split("\n") if "dcedit" in l or "dctop" in l]
+    assert lines and all("#" in l for l in lines), lines
+    k.send("\x1b")
+    k.gone("/ search ")
+    k.wait(lambda: len(k.places) == 1 and k.right_pixels(), "whole again")
+    k.send("\x00v")                 # another shell beside it
+    k.wait(lambda: k.box() and k.box()[2] < w * 2 // 3 and k.right_pixels(), "a smaller one")
+    k.send("\x00\x1b[D")
+    k.send("\x00z")                 # and as large as the window
+    k.wait(lambda: k.box() and k.box()[2] == w and k.right_pixels(), "the whole window beside the panel")
+    k.send("\x00i\x1b[C\r")        # and without the panel
+    k.wait(lambda: k.box() and k.box()[2] == 120 and k.right_pixels(), "the whole window")
+    k.send("\x00z")
+    k.wait(lambda: k.box() and k.box()[2] < w and k.right_pixels(), "small again")
+    k.send("q")
+    k.wait(lambda: not k.places and not k.images, "gone with the program")
+    k.send("\x00q")
+    k.see("yes")
+    k.send("y")
+    k.end()
+    assert not [n for n in pictures_left() if str(k.pid) in n]
+
+
+def test_graphics_come_back(t):
+    k = film(t)
+    k.wait(k.right_pixels, "the picture")
+    k.send("\x00$")                 # another tab: nothing of it there
+    k.wait(lambda: not k.places and not k.images, "hidden with its tab")
+    k.send("\x001")
+    k.wait(k.right_pixels, "back without a new one from the program")
+    k.send("\x00w")
+    k.wait(lambda: not k.places, "not at a glance")
+    k.send("\x1b")
+    k.wait(k.right_pixels, "back again")
+    k.send("\x00d")
+    k.end()
+    assert not k.places and not k.images and b"detached" in k.raw
+    k = Kitty(t, "--experimental-graphics")
+    k.wait(k.right_pixels, "in the next terminal")
+    k.resize(90, 24)
+    k.wait(lambda: k.right_pixels() and k.box()[0] + k.box()[2] <= 90, "in a smaller window")
+    k.CW, k.CH = 8, 16              # smaller letters
+    k.resize(110, 34)
+    k.wait(lambda: k.right_pixels() and k.box()[2] * 8 == k.images[next(iter(k.images))][0], "with other letters")
+    k.send("\x00d")
+    k.end()
+    k = Kitty(t)                    # and without the option there are none
+    k.see("no pixels")
+    assert b"\x1b_G" not in k.raw and not k.places
+    k.send("\x00d")
+    k.end()
+
+
+def test_graphics_of_a_paused_video(t):
+    k = film(t, "still")            # it makes no new one when the window changes
+    k.wait(k.right_pixels, "the picture")
+    x, y, w, h = k.box()
+    k.send("\x00v")
+    k.wait(lambda: k.box() and k.box()[2] < w * 2 // 3, "smaller")
+    (_, _, c, r, *part), = k.places.values()
+    iw, ih, *_ = next(iter(k.images.values()))
+    assert part == [0, 0, iw, ih] and abs(c * 10 / (r * 20) - iw / ih) < 0.15, (c, r, part)
+    k.send("\x00\x1b[D")
+    k.send("\x00z")
+    k.wait(lambda: k.box() == (x, y, w, h) and k.right_pixels(), "as it was")
+    k.resize(150, 45)
+    k.wait(lambda: k.box() and k.box()[2] > w and k.box()[3] > h, "larger")
+
+
+def test_esc_while_a_program_writes(t):
+    t.program("busy", "#!/usr/bin/python3\nimport time\nwhile True:\n    print(time.time(), flush=True)\n    time.sleep(0.004)\n")
+    t.start()
+    t.type("$")
+    t.see("1 shell")
+    t.type("busy")
+    t.keys("Enter")
+    t.keys("C-Space", "a")
+    t.see("/ search ")
+    t.keys("Escape")
+    t.gone("/ search ")
+
+
+def test_graphics_after_an_update(t):
+    k = film(t, program=own_dcos(t))
+    k.wait(k.right_pixels, "the picture")
+    another(t)
+    k.send("\x00U")
+    k.see("Updated")
+    k.send("n")
+    k.wait(lambda: k.right_pixels() and len(k.images) == 1, "the next picture")
+    k.send("q")
+    k.wait(lambda: not k.places, "gone with the program")
+
+
+def test_graphics_of_two_sizes_with_one_name(t):
+    t.program("two", r'''#!/usr/bin/python3
+import base64, os, sys, time
+def order(w, h):
+    return f"\033_Ga=T,t=s,f=24,s={w},v={h},C=1,q=2;".encode() + base64.b64encode(name) + b"\033\\"
+name = b"film-two-%d" % os.getpid()
+for w, h in ((100, 60), (200, 120), (100, 60)):     # the next one is there when the first is told of
+    with open(b"/dev/shm/" + name, "wb") as f:
+        f.write(b"".join(bytes((x % 251, y % 251, 7)) for y in range(h) for x in range(w)))
+    os.write(1, b"\033[2J\033[5;1H" + order(300 - w, 180 - h) + order(w, h))
+    print("\033[1;1Hsize", w)
+    sys.stdin.readline()
+''')
+    k = film(t)
+    k.wait(k.right_pixels, "the picture")
+    k.send("q")
+    k.wait(lambda: not k.places, "gone")
+    k.send("two\r")
+    for w in 100, 200, 100:
+        k.see(f"size {w}")
+        k.wait(lambda: k.right_pixels() and next(iter(k.images.values()))[0] == w, f"the one of {w}")
+        k.send("\r")
+
+
+def test_graphics_when_the_letters_change(t):
+    k = film(t)
+    k.wait(k.right_pixels, "the picture")
+    for i in range(6):              # two changes at once: the answer to the first one is old
+        k.resize(100 + i, 30)
+        k.read(0)
+        k.CW, k.CH = (8, 16) if i % 2 else (12, 24)
+        k.resize(110 + i, 32)
+        k.wait(lambda: k.right_pixels() and k.box()[2] * k.CW == next(iter(k.images.values()))[0], "the new size")
+
+
+def test_graphics_direct(t):
+    k = film(t, "d", w=80, h=24)
+    k.wait(k.right_pixels, "a picture in parts")
+    k.send("n")
+    k.wait(lambda: k.gave >= 2 and k.right_pixels(), "and the next one")
+
+
+def test_graphics_slow_terminal(t):
+    k = film(t)
+    k.wait(k.right_pixels, "the picture")
+    k.reads = False
+    for i in range(2, 12):
+        k.send("n")
+        k.see(f"picture {i} ")
+    assert len([n for n in pictures_left() if n.startswith("dcos-picture-")]) < 40
+    k.reads = True
+    k.send("n")
+    k.wait(lambda: k.images and next(iter(k.images.values()))[3][2] == 12, "the last one in the end")
+
+
+def test_graphics_only_when_asked(t):
+    t.program("asks", "#!/bin/sh\nstty -icanon -echo min 0 time 5\n"
+              "printf '\\033_Gi=7,s=1,v=1,a=q,t=d,f=24;AAAA\\033\\\\'\n"
+              "a=$(dd bs=100 count=1 2>/dev/null | tr -cd 'A-Za-z0-9;=')\nstty sane\necho \"answer<$a>\"\n")
+    k = film(t, args="")
+    k.see("no pixels")
+    k.send("q")
+    k.gone("no pixels")
+    k.send("asks\r")
+    k.see("answer<>")
+    assert b"\x1b_G" not in k.raw and b"\x1b[16t" not in k.raw
+    k.send("\x00d")
+    k.end()
+    k = Kitty(t, "--experimental-graphics")
+    k.see("$ ")
+    k.send("clear; asks\r")
+    k.see("answer<Gi=7;OK>")
+    k.send("\x00d")
+    k.end()
+
+
+def test_graphics_need_a_terminal_that_can(t):
+    k = Kitty(t, f"--experimental-graphics 2>{t.home}/why; echo code $?", can=False)
+    k.see("code 1")                 # it does not start, and leaves nothing behind
+    with open(t.home + "/why") as f:
+        assert "this terminal cannot show pictures" in f.read()
+    k.end()
+    assert b"\x1b[?1049h" not in k.raw and not [n for n in os.listdir(t.home) if n.startswith("dcos-")]
+    k = Kitty(t, "", can=False)     # without the option it does
+    k.see("Press any key")
+
+
+def test_graphics_bad_orders(t):
+    t.program("bad", r'''#!/usr/bin/python3
+import base64, os, sys
+def put(s):
+    os.write(1, s)
+def g(keys, data=b""):
+    put(b"\033_G" + keys + b";" + base64.b64encode(data) + b"\033\\")
+name = b"bad-%d" % os.getpid()
+def shared(n, size):
+    with open(b"/dev/shm/" + name, "wb") as f:
+        f.write(bytes(n))
+    g(b"a=T,t=s,f=24," + size, name)
+shared(5, b"s=100,v=100")
+shared(30, b"s=99999999,v=99999999")
+shared(30, b"s=-4,v=10")
+g(b"a=T,t=s,f=24,s=1,v=1", b"../../etc/passwd")
+g(b"a=T,t=f,f=24,s=1,v=1", b"/etc/passwd")
+g(b"a=T,f=100", b"\x89PNG\r\n\x1a\n")
+g(b"a=T,f=24,s=10,v=10,m=1", b"abc")
+g(b"m=1", b"x" * 100)
+g(b"a=p,i=9")
+g(b"a=d,d=i,i=9")
+g(b"")
+g(b"=,=,a", b"x")
+put(b"\033_G\033\\\033_G;\033\\\033_Gm=0;!!!\033\\")
+g(b"a=T,f=24,s=2,v=2,c=5,r=3,x=9,y=9,w=9,h=9", bytes(12))
+put(b"\033_Ga=d\033\\")
+print("still", "here")
+''')
+    k = film(t, "s")
+    k.wait(k.right_pixels, "the picture")
+    k.send("q")
+    k.wait(lambda: not k.places, "gone")
+    k.send("clear; bad\r")
+    k.see("still here")
+    assert not k.places
+
+
+def test_graphics_scrolls_with_text(t):
+    t.program("show", r'''#!/usr/bin/python3
+import base64, os
+d = bytes(v for y in range(60) for x in range(100) for v in (x, y, 1))
+os.write(1, b"above\r\n\033_Ga=T,f=24,s=100,v=60,q=2,m=1;" + base64.b64encode(d)[:4096] + b"\033\\")
+os.write(1, b"\033_Gm=0;" + base64.b64encode(d)[4096:] + b"\033\\\r\nbelow\r\n")
+''')
+    k = film(t, "s")
+    k.wait(k.right_pixels, "the picture")
+    k.send("q")
+    k.wait(lambda: not k.places, "gone")
+    k.send("clear; show\r")
+    k.see("below")
+    k.wait(k.right_pixels, "the picture of a command")
+    x, y, w, h = k.box()
+    lines = k.screen().split("\n")
+    assert (w, h) == (10, 3) and "above" in lines[y - 1] and "below" in lines[y + 3], lines
+    k.send("seq 100\r")
+    k.see("100")
+    k.wait(lambda: not k.places, "it went up with the text")
+    k.send("\x00z")
+    k.send("clear\r")
+    k.wait(lambda: not k.places, "and it is not there after clear")
 
 
 def test_options(t):

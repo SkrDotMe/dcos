@@ -1,4 +1,4 @@
-.TH DCOS 1 "December 2026" "dcos 0.58.1"
+.TH DCOS 1 "January 2027" "dcos 0.59.0"
 .SH NAME
 dcos \- the dc programs and your files in one terminal
 .SH SYNOPSIS
@@ -118,6 +118,12 @@ Normally detected.
 .TP
 .B \-\-ascii
 Draw lines with ASCII characters.
+.TP
+.B \-\-experimental\-graphics
+Show the pictures of programs in their own places, such as a video of
+.BR "mpv \-\-vo=kitty \-\-vo\-kitty\-use\-shm=yes" .
+The terminal has to know the graphics protocol of kitty and be on the same computer: kitty and
+Ghostty do. dcos asks it, and does not start if it cannot.
 .TP
 .BR \-h ", " \-\-help ", " \-V ", " \-\-version
 Show the help or the version.

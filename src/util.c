@@ -147,6 +147,26 @@ void user_file(char *out, size_t size, const char *var, const char *sub, const c
         out[0] = 0;
 }
 
+char *base64(const char *s, size_t n)
+{
+    static const char b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    char *out = xmalloc(n / 3 * 4 + 8), *p = out;
+    for (size_t i = 0; i < n; i += 3) {
+        size_t left = n - i;
+        unsigned v = (unsigned)(unsigned char)s[i] << 16;
+        if (left > 1)
+            v |= (unsigned)(unsigned char)s[i + 1] << 8;
+        if (left > 2)
+            v |= (unsigned char)s[i + 2];
+        *p++ = b64[v >> 18];
+        *p++ = b64[v >> 12 & 63];
+        *p++ = left > 1 ? b64[v >> 6 & 63] : '=';
+        *p++ = left > 2 ? b64[v & 63] : '=';
+    }
+    *p = 0;
+    return out;
+}
+
 void size_text(char out[16], uint64_t bytes)
 {
     static const char unit[] = "BKMGTPE";

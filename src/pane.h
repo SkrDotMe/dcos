@@ -46,6 +46,9 @@ typedef struct {
 } Pane;
 
 extern int pane_history; /* lines that are kept of what new ones write */
+/* The pixels of a cell, for programs that show pictures, or 0: there are none. It is for new
+ * programs, and pane_size gives it to the others. */
+extern int pane_cell_w, pane_cell_h;
 
 /* Runs a command of the shell with a file as its last argument, or without one
  * if file is NULL. With args, which end in a NULL, the command is run as it is and they
