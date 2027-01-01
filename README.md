@@ -6,27 +6,37 @@ plain C with nothing but libc.
 
 ![dctop, and beside it the panel with the load, the programs, the song, a task, coins, news and the focus timer](screenshots/main.png)
 
+dcos is a good file manager without any of the other programs as well: text then
+opens in `$VISUAL`, `$EDITOR` or the editor that is found.
+
+The files, the processes, the news and the prices in the pictures are made up.
+
+## Contents
+
+- **[Features](#features)**
+- **[Build](#build)**
+- **[Usage](#usage)**
+- **[Keys and mouse](#keys-and-mouse)**: [Cheat sheets to print](#cheat-sheets-to-print)
+- **[Files](#files)**: [In the files](#in-the-files) · [Folders in their place](#folders-in-their-place) · [The preview](#the-preview) · [Git](#git) · [Only what has changed](#only-what-has-changed) · [Text in the files](#text-in-the-files) · [Many new names at once](#many-new-names-at-once) · [How much there is in a folder](#how-much-there-is-in-a-folder) · [Running a file](#running-a-file) · [The files at the side](#the-files-at-the-side)
+- **[Programs and tabs](#programs-and-tabs)**: [Starting a program](#starting-a-program) · [The dc programs](#the-dc-programs) · [Programs that need root](#programs-that-need-root) · [Many programs on a tab](#many-programs-on-a-tab) · [Moving programs and tabs](#moving-programs-and-tabs) · [Tabs as workspaces](#tabs-as-workspaces) · [Names of tabs](#names-of-tabs) · [Names on the tabs](#names-on-the-tabs) · [Groups of tabs](#groups-of-tabs) · [All at a glance](#all-at-a-glance) · [Finding](#finding)
+- **[The shell](#the-shell)**: [Commands in a shell](#commands-in-a-shell) · [What happened](#what-happened) · [The files and the shell](#the-files-and-the-shell) · [Names to the shell](#names-to-the-shell) · [Finding and copying what was written](#finding-and-copying-what-was-written)
+- **[Panel and messages](#panel-and-messages)**: [The panel](#the-panel) · [The load on the last line](#the-load-on-the-last-line) · [Cards](#cards)
+- **[Sessions and layouts](#sessions-and-layouts)**: [Leaving and coming back](#leaving-and-coming-back) · [Many sessions](#many-sessions) · [Layouts](#layouts)
+- **[Settings and looks](#settings-and-looks)**: [Settings](#settings) · [Themes](#themes) · [Borders](#borders) · [Icons](#icons) · [Screensaver](#screensaver)
+- **[Your own programs and scripts](#your-own-programs-and-scripts)**: [Your own programs](#your-own-programs) · [Your own actions](#your-own-actions) · [Orders from scripts](#orders-from-scripts) · [Modules on the panel](#modules-on-the-panel)
+- **[Videos and pictures](#videos-and-pictures)**
+- **[Good to know](#good-to-know)**: [Files that dcos keeps](#files-that-dcos-keeps)
+- **[Source](#source)**: [Tests](#tests)
+- **[License](#license)**
+
+## Features
+
+**Files**
+
 - **The files when you need them:** `Ctrl+Space` `f` opens them in the middle, with a
   preview, and `Esc` closes them. The programs have the room the rest of the time.
-- **A panel that tells how it is going:** processor, memory, disk, network and battery, the
-  containers of Docker, the task of dcboard, the clock of dczen, the coins that you own in dcfolio, the war in Ukraine from dcwar, the news in dcrss, the song in dcamp with its buttons, and what each program does. It is
-  at either side, or on two lines below or above the programs, and you choose what is on it.
 - **Enter opens a file in the right program:** JSON in dcjson, Markdown in dcnotes,
   music in dcamp, captures in dcprobe, and any other text in dcedit.
-- **Up to nine tabs of programs.** They go on running while you look at
-  something else.
-- **Groups of tabs** with a name and a color, which fold out of the way.
-- **Everything can be moved:** drag a tab or a program with the mouse, or press `Ctrl+Space` `m`
-  and use the arrows. `Esc` puts all back.
-- **All programs at a glance:** `Ctrl+Space` `w` shows them side by side, alive, to
-  choose, close, move or group them.
-- **Up to four programs on a tab**, one above the other and side by side, such as an editor and two
-  shells. Each tab is divided in its own way.
-- **Commands as blocks:** in a shell each command has `✓` or `✗` and its time beside it.
-  Two keys go from one command to another, and one copies what it wrote.
-- **It tells what happened:** a tab shows how long its command has run and whether it
-  went well, and coming back shows what was going on while you were away.
-- **Layouts:** `dcos @work` opens a folder with its programs.
 - **A preview in colors** of the file or folder under the cursor, for the same languages
   as in dcedit. It shows what is in zip and tar packages too.
 - **Folders open in their place**, as a tree, and the list of files goes along when you
@@ -34,125 +44,63 @@ plain C with nothing but libc.
 - **Git** marks in the list of files, the branch above it, and the changed lines of a
   file in the preview. One key lists only what has changed, to be looked through and staged.
 - **Text in the files:** `F` finds it below this folder, and `Enter` opens the file at that line.
+- **Careful with files:** nothing is written over, deleting means the trash, and
+  `u` takes back the last 20 changes.
+
+**Programs and tabs**
+
+- **Up to nine tabs of programs.** They go on running while you look at
+  something else.
+- **Up to four programs on a tab**, one above the other and side by side, such as an editor and two
+  shells. Each tab is divided in its own way.
+- **Groups of tabs** with a name and a color, which fold out of the way.
+- **Everything can be moved:** drag a tab or a program with the mouse, or press `Ctrl+Space` `m`
+  and use the arrows. `Esc` puts all back.
+- **All programs at a glance:** `Ctrl+Space` `w` shows them side by side, alive, to
+  choose, close, move or group them.
+- **One search for everything:** `:` finds actions, programs, open tabs and the files
+  in this folder and below it.
+- **Nothing to learn by heart:** stop after `Ctrl+Space`, and the keys are shown.
+
+**The shell**
+
+- **Commands as blocks:** in a shell each command has `✓` or `✗` and its time beside it.
+  Two keys go from one command to another, and one copies what it wrote.
+- **It tells what happened:** a tab shows how long its command has run and whether it
+  went well, and coming back shows what was going on while you were away.
 - **Names to the shell:** `i` writes the chosen files to the command that you are typing.
+- **What was written is not lost:** find it, mark it with the keys or the mouse, and copy it.
+
+**The panel**
+
+- **A panel that tells how it is going:** processor, memory, disk, network and battery, the
+  containers of Docker, the task of dcboard, the clock of dczen, the coins that you own in dcfolio, the war in Ukraine from dcwar, the news in dcrss, the song in dcamp with its buttons, and what each program does. It is
+  at either side, or on two lines below or above the programs, and you choose what is on it.
+
+**Sessions**
+
+- **Leave and come back:** `Ctrl+Space` `d` leaves everything running, and `dcos` comes
+  back to it, also after a lost SSH connection.
+- **Layouts:** `dcos @work` opens a folder with its programs.
+
+**Your own**
+
 - **Your own programs on the panel:** a script tells what it is doing with one command, and has its
   own [part of the panel](#modules-on-the-panel) with a time line and buttons.
 - **Your own actions:** a name, a key and a command of the shell, for the marked files.
 - **Scripts can use it:** `dcos --do` shows a message, opens a file at a line, runs a command in a new tab,
   waits for it and reads what it wrote.
-- **What was written is not lost:** find it, mark it with the keys or the mouse, and copy it.
-- **One search for everything:** `:` finds actions, programs, open tabs and the files
-  in this folder and below it.
-- **Leave and come back:** `Ctrl+Space` `d` leaves everything running, and `dcos` comes
-  back to it, also after a lost SSH connection.
-- **A check at the start** tells which dc programs are installed. It is shown the
-  first time and when something has changed.
-- **Careful with files:** nothing is written over, deleting means the trash, and
-  `u` takes back the last 20 changes.
+
+**The rest**
+
 - **The themes of [dcinstall](../dcinstall)**, shared with the other dc programs. Programs
   that use the 16 basic colors get those of the theme too.
-- **Nothing to learn by heart:** stop after `Ctrl+Space`, and the keys are shown.
+- **A check at the start** tells which dc programs are installed. It is shown the
+  first time and when something has changed.
 - **Light:** it uses about 2 MB, and while nothing happens it only looks at the load
   every two seconds, at the song every four and at the clocks of dcboard and dczen every second, asks dcfolio once a minute if you own coins, and dcwar and dcrss twice a minute if you use them, and draws the visualizer 10 times a second
   while a song plays. With `panel = none`, `load = no` and
   `song = no`, or detached, it does nothing at all.
-
-dcos is a good file manager without any of the other programs as well: text then
-opens in `$VISUAL`, `$EDITOR` or the editor that is found.
-
-## Screenshots
-
-The files. Beside them is what has changed in a file since the last commit.
-The folder `src` is open in its place.
-
-![The list of files and the changed lines of a C file](screenshots/files.png)
-
-Only what has changed since the last commit, to be looked through and staged.
-
-![Three changed files and the changes of the second one](screenshots/changed.png)
-
-dcedit, with the panel on two lines below it. The theme is nord.
-
-![dcedit, and below it the load and the song](screenshots/low.png)
-
-[Moving the panel](#the-panel) with `Ctrl+Space` `i` and the arrows. Here it has gone to the left side.
-
-![The panel at the left of dcedit, and the keys for moving it on the last line](screenshots/panel.png)
-
-The files always at the left side, with `files = side`.
-
-![The files, their preview and the panel side by side](screenshots/side.png)
-
-Commands in a shell. The first one is chosen, and `y` copies what it wrote.
-
-![Three commands with their results at the right end, one of them highlighted](screenshots/shell.png)
-
-What you should not miss comes on a card. A command failed in the other tab, and a click goes there:
-
-![Two cards at the upper right corner: a message, and a command that failed](screenshots/cards.png)
-
-All programs at a glance. A command has run in the shell for 7 seconds.
-
-![Four programs side by side, one of them chosen](screenshots/glance.png)
-
-Three tabs as [workspaces](#tabs-as-workspaces), with one, two and three programs. The last one has a name.
-
-![Three tabs at a glance: a shell, dcedit beside dctop, and dcjson with two shells](screenshots/workspaces.png)
-
-[Moving a program](#moving-programs-and-tabs): the shell has changed places with dcedit. The tabs are in the
-[groups](#groups-of-tabs) lantern and server.
-
-![A shell with a yellow border beside dcedit, and the keys for moving on the last line](screenshots/move.png)
-
-The keys after `Ctrl+Space`, for one who stops to think.
-
-![A panel with the keys in five groups at the bottom of the window; those that would do nothing now are dim](screenshots/keys.png)
-
-A JSON file open in dcjson. The theme is nord.
-
-![A JSON file in dcjson](screenshots/json.png)
-
-An editor and a shell.
-
-![dcedit above a shell that has compiled and run the file](screenshots/two.png)
-
-The same side by side. The tab has the [name](#names-of-tabs) lantern, which is above its programs in the panel.
-
-![dcedit at the left of a shell, and the panel beside them](screenshots/beside.png)
-
-Four programs on one tab, which is the most.
-
-![dcedit and dctop above two shells, with lines and names between them](screenshots/four.png)
-
-With a Nerd Font and `icons = yes`: icons on the tabs, the panel and the files.
-
-![Tabs with icons, the chosen one with round ends, above a shell](screenshots/icons.png)
-
-The search with icons. The theme is nord.
-
-![Actions in the search, each with an icon](screenshots/icons-find.png)
-
-Finding something by a part of its name.
-
-![Actions, programs and files that match the letters la](screenshots/find.png)
-
-Your own programs, which are beside the dc programs in the list of `Ctrl+Space` `a`.
-
-![A list with top, ssh, vim, journalctl and python3, and what each is for](screenshots/programs.png)
-
-Choosing a theme. dcedit and a shell are open as tabs.
-
-![The list of themes over dcedit, in the gruvbox theme](screenshots/themes.png)
-
-The settings, with an explanation of each and only values that can be used:
-
-![The settings in groups, with the lines between programs being chosen](screenshots/settings.png)
-
-The check at the first start.
-
-![The dc programs that were found, with their versions](screenshots/check.png)
-
-The files, the processes, the news and the prices in the screenshots are made up.
 
 ## Build
 
@@ -182,7 +130,66 @@ dcos --do say Hi  # tells the session to do something
 
 dcos starts with a shell in that folder.
 
-To print:
+## Keys and mouse
+
+Every key goes to the program, except `Ctrl+Space`. If you wait for half a second after
+it, a panel shows what can follow, in groups, and a click on it does the same. What would do nothing
+just now is dim, such as the next tab when there is only one.
+
+![A panel with the keys in five groups at the bottom of the window; those that would do nothing now are dim](screenshots/keys.png)
+
+The keys are:
+
+| Key | Action |
+|---|---|
+| `f`, `Tab`, `0` | the files |
+| `i` | the panel: the arrows move it to a side of the window or hide it, and `Enter` accepts |
+| `w` | all programs at a glance |
+| `z` | the program in the whole window, with the panel where it is, and back |
+| `:` | find an action, a program or a file |
+| `a`, `$` | [the list of programs](#starting-a-program), a shell on a new tab |
+| `Enter` | a new shell: [on this tab](#many-programs-on-a-tab), or on a new one if this has no room |
+| `A` | [another program in the place of this one](#starting-a-program) |
+| `1`-`9`, `n`, `p` | choose a tab, the next, the previous |
+| `s`, `v` | [divide the tab](#many-programs-on-a-tab): a shell below, or at the right side |
+| `o`, arrows | to the other programs of the tab |
+| `b` | the program to a tab of its own, or to the tab before |
+| `m` | [move programs and tabs](#moving-programs-and-tabs) |
+| `M` | turn the tab: what is side by side comes one above the other, and back |
+| `g`, `G` | [the group of the tab](#groups-of-tabs), and fold it |
+| `<` `>` | the width: of the programs side by side, or else of the panel or the list of files |
+| `+` `-` | the height of the programs one above the other |
+| `PgUp` `PgDn` | read what has scrolled away in a shell; also `Shift+PgUp` |
+| `/` | find in what the program has written |
+| `c` | choose text to copy with the keys |
+| `P` | paste what was copied last in dcos |
+| `r` | give a [name to the tab](#names-of-tabs), shown instead of its programs |
+| `[` `]` | an earlier command of the shell, a later one |
+| `y` | copy what the chosen command wrote, or else the last one |
+| `x`, `q` | close the program, quit |
+| `d` | detach: leave everything running |
+| `L` | [the layouts](#layouts): open, save or remove one |
+| `S` | [another session](#many-sessions) |
+| `U` | take a new version of dcos into use, and [the programs go on](#a-new-version-of-dcos) |
+| `,` | the settings |
+| `Ctrl+Space` | send `Ctrl+Space` to the program |
+
+The mouse works too: click a file, double-click to open it, click a tab, drag the
+borders. The `×` on the tab closes the program, and so does the middle button on any tab;
+`yes` and `no` can be clicked. A click ends dcsaver. The mouse goes to a program that uses it. In others, such as a shell, dragging
+chooses text and copies it when the button is let go. To select text with the terminal instead,
+hold `Shift`.
+
+To paste into a shell, use the keys of the terminal, such as `Ctrl+V` in Windows Terminal
+and `Shift+Insert` in PuTTY and most others. Bitvise SSH Client has both, to be chosen in
+Properties of its terminal window. When the terminal does not paste with `Ctrl+V`, the key
+comes to the shell, and dcos tells what to try.
+
+The right button pastes with two clicks: only the terminal can read the clipboard of your
+computer, so after the first click it has the mouse for five seconds. With `Shift` held
+one click is enough in most terminals.
+
+### Cheat sheets to print
 
 - [cheatsheet.pdf](docs/cheatsheet.pdf): the keys on A5, half of A4.
   [cheatsheet-a4.pdf](docs/cheatsheet-a4.pdf) has two of them on a sheet of A4 with a line to cut along.
@@ -191,12 +198,18 @@ To print:
 
 Print them in their actual size (100%). `make cheatsheets` makes them again with Chromium.
 
+## Files
+
 ### In the files
 
 `Ctrl+Space` `f`, or a click on the tab `0 files` or on the folder at the top, shows the
 files. Opening a file goes to its program, and `Esc`, `q`, `Tab` and a click on a tab go back
 to the programs. If no program is open, the files stay. With `files = window` they are in a
 window over the program, and a click beside it closes it.
+
+Beside the list is what has changed in a file since the last commit:
+
+![The list of files and the changed lines of a C file](screenshots/files.png)
 
 | Key | Action |
 |---|---|
@@ -240,6 +253,28 @@ there and `g` takes the shell there. On an opened folder it is that folder itsel
 finds files in the opened folders too. Folders stay open when you go elsewhere and
 come back.
 
+### The preview
+
+It shows the file or folder under the cursor, if the window has 80 columns.
+
+The wheel of the mouse scrolls it, and so do `J` and `K`; the right end of the line tells how
+far it is. At most the first 4 MB of a file are read.
+
+Of a file that git marks with `M`, the lines changed since the last commit are shown, with
+three lines around them. `m` changes to the whole file and back.
+
+Of a zip or tar package the files in it are listed, and nothing is unpacked. Many other
+files are zips inside, such as jar, docx and epub. tar packages are read with `tar`, which
+needs `gzip`, `xz` or `zstd` for the packed ones.
+
+### Git
+
+`M` changed, `A` added, `?` unknown to git, `U` in conflict; green when all of it goes to
+the next commit. A folder has the mark of what is in it. After the branch, `+1 -2` means
+one commit to push and two to pull. dcos only asks, with `git status`, and changes
+nothing. Changes made elsewhere are noticed when a file here changes, a command ends in
+a shell, or you press `r`.
+
 ### Only what has changed
 
 `M` lists the files that git says have changed, from this folder and all those below it, with the
@@ -279,15 +314,6 @@ you may not read. The numbers are from the time they were counted: `z` counts ag
 The list tells how old a file is, such as `2 h` or `14 Dec`, when the names leave room for it, and
 the whole time when it has 48 columns.
 
-### Names to the shell
-
-Begin a command in a shell, such as `tar czf old.tgz `, go to the files, mark some and press `i`:
-their names are written to the command, in quotes if they need them, and the keys go to the
-shell. Nothing is run before you press `Enter`. The names are from the folder of the shell on, or
-whole paths if the files are elsewhere. It needs a shell that waits for a command.
-
-`y` copies the whole paths to the clipboard, one on each line.
-
 ### Running a file
 
 `Enter` on a program or script with the right to be run (`x`) asks first. `y` runs it, in a
@@ -302,112 +328,20 @@ starts only such files again.
 On Windows disks every file has that right, so dcos also looks at how the file begins: it
 asks about programs, scripts with `#!` on the first line, and `.sh` files.
 
-### Programs that need root
+### The files at the side
 
-Only root may listen to the network, so dcos asks before it starts dcprobe: `y` opens its tab
-with `sudo`, which asks for the password there, and dcprobe starts at once. dcos does not
-keep the password. Without `sudo` it is `doas` or `su`. Nothing is asked when dcos itself
-runs as root, when dcprobe has got the right to listen with `setcap`, or when it opens a
-capture. dcprobe gives up the rights of root when it has started. In a layout the tab asks
-for the password without the question.
+With `files = side`, or `:` "Files as a tab, in a window, or always at the left side", the files are
+always at the left of the programs, and dcos starts with them. `Ctrl+Space` `Tab` goes from
+one to the other, and `q` in the files quits. The panel is at a side only if the programs still
+have 60 columns.
 
-To start it in another way, give it a command in `~/.config/dcos/apps`.
+The preview is then tab `0 view`, which cannot be closed. Moving in the files brings it in
+the place of the program, which goes on running; `Tab`, its number or a click on its tab
+brings the program back. On a divided tab it takes the place of the first half, and the lower or the right one stays. With `follow = no` the
+preview comes only with `0`, `Ctrl+Space` `0` or a click on its tab. In a window narrower
+than 80 columns one side is shown at a time.
 
-### The files and the shell
-
-When you use `cd` in a shell, the files go to the same folder. They stay where they are if
-some are marked, or if the shell is not the program in use. `follow_shell = no` turns this
-off, and so does `:` "Files follow cd in the shell, or not".
-
-The other way round, `g` takes a shell that waits for a command to the folder of the
-cursor, or starts one if there is none. What was typed there and not entered is wiped.
-
-### In a program
-
-Every key goes to the program, except `Ctrl+Space`. If you wait for half a second after
-it, a panel shows what can follow, in groups, and a click on it does the same. What would do nothing
-just now is dim, such as the next tab when there is only one. The keys are:
-
-| Key | Action |
-|---|---|
-| `f`, `Tab`, `0` | the files |
-| `i` | the panel: the arrows move it to a side of the window or hide it, and `Enter` accepts |
-| `w` | all programs at a glance |
-| `z` | the program in the whole window, with the panel where it is, and back |
-| `:` | find an action, a program or a file |
-| `a`, `$` | [the list of programs](#starting-a-program), a shell on a new tab |
-| `Enter` | a new shell: [on this tab](#many-programs-on-a-tab), or on a new one if this has no room |
-| `A` | [another program in the place of this one](#starting-a-program) |
-| `1`-`9`, `n`, `p` | choose a tab, the next, the previous |
-| `s`, `v` | [divide the tab](#many-programs-on-a-tab): a shell below, or at the right side |
-| `o`, arrows | to the other programs of the tab |
-| `b` | the program to a tab of its own, or to the tab before |
-| `m` | [move programs and tabs](#moving-programs-and-tabs) |
-| `M` | turn the tab: what is side by side comes one above the other, and back |
-| `g`, `G` | [the group of the tab](#groups-of-tabs), and fold it |
-| `<` `>` | the width: of the programs side by side, or else of the panel or the list of files |
-| `+` `-` | the height of the programs one above the other |
-| `PgUp` `PgDn` | read what has scrolled away in a shell; also `Shift+PgUp` |
-| `/` | find in what the program has written |
-| `c` | choose text to copy with the keys |
-| `P` | paste what was copied last in dcos |
-| `r` | give a [name to the tab](#names-of-tabs), shown instead of its programs |
-| `[` `]` | an earlier command of the shell, a later one |
-| `y` | copy what the chosen command wrote, or else the last one |
-| `x`, `q` | close the program, quit |
-| `d` | detach: leave everything running |
-| `L` | [the layouts](#layouts): open, save or remove one |
-| `S` | [another session](#many-sessions) |
-| `U` | take a new version of dcos into use, and [the programs go on](#leaving-and-coming-back) |
-| `,` | the settings |
-| `Ctrl+Space` | send `Ctrl+Space` to the program |
-
-The mouse works too: click a file, double-click to open it, click a tab, drag the
-borders. The `×` on the tab closes the program, and so does the middle button on any tab;
-`yes` and `no` can be clicked. A click ends dcsaver. The mouse goes to a program that uses it. In others, such as a shell, dragging
-chooses text and copies it when the button is let go. To select text with the terminal instead,
-hold `Shift`.
-
-To paste into a shell, use the keys of the terminal, such as `Ctrl+V` in Windows Terminal
-and `Shift+Insert` in PuTTY and most others. Bitvise SSH Client has both, to be chosen in
-Properties of its terminal window. When the terminal does not paste with `Ctrl+V`, the key
-comes to the shell, and dcos tells what to try.
-
-The right button pastes with two clicks: only the terminal can read the clipboard of your
-computer, so after the first click it has the mouse for five seconds. With `Shift` held
-one click is enough in most terminals.
-
-### Finding and copying what was written
-
-`Ctrl+Space` `/` finds text in what the program in use has written, also what has scrolled away. The last
-place is shown first, and all the places on the screen have a color. Small letters find capital ones
-too, and a capital letter finds only itself. A long line that goes on in the next row is one line.
-
-`Ctrl+Space` `c` starts without a search. In both, the program goes on running, but the keys are:
-
-| Key | Action |
-|---|---|
-| `n` `N` | the place before this one, the one after it |
-| `/` | find something else |
-| arrows, `h` `j` `k` `l` | move; `PgUp` and `PgDn` a screen |
-| `w` `b` | the next word, the one before |
-| `Home` `End`, `g` `G` | the ends of the line, the first line of all, the last one |
-| `Space` or `v`, `V`, `r` | begin to mark: letters, whole lines, a block |
-| `y`, `Enter` | copy what is marked, or else the line, and go back |
-| `Esc`, `q` | go back |
-
-What is copied goes to the clipboard of your computer, if the terminal allows it (OSC 52), and
-`Ctrl+Space` `P` pastes it to a program in dcos in any case. A shell does not run it before `Enter`.
-
-3000 lines are kept of each program. `history = 10000` in the settings keeps more, for the
-programs that are started after that.
-
-### Names of tabs
-
-`Ctrl+Space` `r` gives a tab a name of its own, such as `server`, and an empty name takes it away. On the
-first line a tab with many programs then has only that name: `2 server`. The panel at a side has the
-name on a line above the programs of the tab, if there is room, and a click on it goes to the tab. The
-name is kept in a layout, and `dcos --do` finds the tab by it.
+## Programs and tabs
 
 ### Starting a program
 
@@ -429,167 +363,6 @@ search `:` it is `Tab` that does this for a program.
 its place, and the others on the tab stay as they are. A shell that waits for a command is closed at
 once, and for anything else dcos asks first. The shell is not in the list; `Ctrl+Space` `s` or `v` starts one.
 
-### Tabs as workspaces
-
-A tab with its [one to four programs](#many-programs-on-a-tab) is a workspace. Such as:
-
-```
- 0 files  1 shell  2 dcwar·dctop  3 shell·dcrss·shell·dctop
-```
-
-Tab 2 is `Ctrl+Space` `a` `w` and `Ctrl+Space` `a` `T`. `Ctrl+Space` `2` goes there, and
-`Ctrl+Space` `w` shows [all of them at a glance](#all-at-a-glance). `Ctrl+Space` `r` gives one a name, and
-[a layout](#layouts) keeps them for the next time.
-
-### The panel
-
-`Ctrl+Space` `i` moves it. An arrow shows where it goes: to the right or the left side, below
-the programs, or above them. The arrow of the side where it is already hides it, and the same
-arrow once more brings it back. `Enter` accepts, and `Esc` puts the panel back where it was.
-
-dcos remembers the place, and the panel stays there on every tab, until you move it. It is there
-also when a program has the whole window (`z`), unless `zoom_panel = no`. If the window has no room
-for it, it is not seen until there is room again: at a side it needs a window of 90 columns, or
-102 when programs are side by side. The files at the side need their own columns besides that.
-
-| Part | What it tells |
-|---|---|
-| `CPU` | the use of all processors together, with a graph of the last readings, one every 2 seconds |
-| `MEM` | the memory in use, without the caches that the system gives up when needed |
-| `DISK` | how full the disk of the folder is |
-| `NET` | bytes in a second from the network and to it |
-| `BAT` | the battery, if there is one; `+` when it is charged |
-| `PROGRAMS` | every program with its file, folder or command, how it is going, and its use of the processor; above those of a divided tab its [name](#names-of-tabs), if you have given one |
-| `DCDOCKER` | how many of the containers run, and those in trouble by name |
-| `DCBOARD` | the task that the clock of dcboard runs for, and how long it has run |
-| `DCZEN` | what is left of the work or the break in dczen, and when it ends |
-| `DCFOLIO` | the coins that you own, with the price and the change in 24 hours, and at the top the change of them all |
-| `DCWAR` | the regions of Ukraine under air alert, the Russian losses of personnel on the latest day and the average of 30 days, and the occupied area. At the top is the day of the losses |
-| `DCRSS` | how many articles are not read, and the newest ones of them |
-| `DCAMP` | the song in dcamp, also in one that runs elsewhere; `paused` when it does not play |
-| other names | what programs on the tabs tell of themselves: see [modules](#modules-on-the-panel) |
-
-The per cent of a program is that of one processor, as in dctop and top, so 200% is two of
-them. It has in it all that the program has started, such as the commands of a shell. `CPU`
-above is the share of all processors.
-
-A container is in trouble when it has ended with an error in the last two days (`✗`), when it
-starts again and again (`↻`) and when its health check fails (`!`). The three worst ones are
-told by name. One that somebody has stopped is not in trouble, not even if it had to be killed
-(code 130, 137 or 143); so one that ran out of memory, which is 137 too, is not told. On the
-low panel the worst one takes the place of the last meter if there is no room for both.
-
-At the side the three busiest containers come after them, if there is room, with the per cent
-of one processor that they use; `docker_top` tells how many, and 0 leaves them out. The numbers
-come from the kernel (cgroup v2) and are no work for the daemon. They are not there when the
-daemon runs in another machine, as that of Docker Desktop does, or without root rights.
-
-A click on the name of a part folds it to one line, which still tells the most important
-number, and another click opens it. dcos remembers it (`panel_folded`), and `:` *Panel: fold or
-open* does the same without a mouse. This is for the panel at the side.
-
-A click below `DCDOCKER` opens dcdocker or goes to it. A click on a container opens a dcdocker
-that shows it, which needs dcdocker 0.4; an older one is opened as it is.
-
-When a container gets into trouble, dcos tells about it on a [card](#cards), or after you come
-back if you have detached. It does so without the panel too, and with `docker_news = no` not
-at all.
-
-dcos asks the daemon itself every 5 seconds while the panel is seen, and otherwise every 10
-seconds if it tells the news, so dcdocker need not run.
-The socket is the same that dcdocker takes: `$DOCKER_HOST`, or else the usual places. Without
-Docker, without the right to use it (the group `docker`) and without containers the part is
-not there. dcos does not start a daemon that has been stopped, and leaves out Podman.
-
-The task comes from the file that dcboard keeps of its clock, so dcboard need not run. Without
-a clock the part is not there. A click opens dcboard, or goes to it. The time turns yellow and
-gets `?` when the machine has slept or been off with the clock running: dcboard asks then
-what to do with that time. On the low panel the task takes the place of the last meter if there
-is no room for both. If your settings have a
-`panel_parts`, a part that comes with a new version is added to it once, and a card tells it. Take
-it out if you do not want it, and it stays out. This began with `zen`: add `task`, `folio`, `war`
-and `rss` yourself if your line is older than they are.
-
-What is left in dczen comes in the same way from the file that it keeps of its clock, so dczen need not
-be open. The minutes are rounded up, and the last one is told in seconds. When a period has ended and the
-next one has not begun, the part says `over` for ten minutes. Without a clock it is not there. A click opens
-dczen, or goes to it. On the low panel it takes the place of a meter in the same way as the task.
-
-The coins are those that have `hold=` in the settings of dcfolio, or that were added in it with
-an amount, the most valuable ones first; `folio_top` tells how many. Its other assets are not
-there, and neither is how much you own. The pair, as in `$NIGHT/USDT`, is told when the panel is
-wide enough for it. dcos asks `dcfolio --json` once a minute while the panel is seen, and dcfolio
-gets the prices from the network; if you own nothing in it, it is not run. Prices that are over
-ten minutes old are dim. Leave `folio` out of `panel_parts` if you do not want this. A click opens
-dcfolio, or goes to it.
-
-`DCWAR` and `DCRSS` tell what those programs have fetched already: dcos asks them twice a minute
-while the panel is seen (`dcwar --offline --json summary` and `dcrss --list`), and the network is
-not used. New data comes when they are open, or from cron with `dcwar --update` and
-`dcrss --update`. The air alerts are there only if dcwar has fetched them in the last ten minutes,
-and otherwise it says `no new data`. The day of the losses turns yellow when it is over three days
-old. `rss_top` tells how many articles there are. When all is read, `DCRSS` is not there, and
-neither is `DCWAR` if you have not used dcwar. A click opens the program, or goes to it. Leave
-`war` or `rss` out of `panel_parts` if you do not want them.
-
-While a song plays, a title or an artist that is too long for the panel moves slowly to its
-end and back. The last line of the song is a visualizer, from the low sounds to the high
-ones; on the low panel it is after the buttons. It needs a dcamp that tells its levels; with
-an older one, in a small window and with `visualizer = no` it is left out. A radio station has no end, so it has no time line.
-
-The numbers turn yellow at 80% and red at 95%, those of the disk at 90% and 95%.
-
-With the mouse: `◂◂` `▪▪` `▸▸` go to the previous song, pause and go to the next one, a click
-on the line moves in the song, and the wheel over it, or over the volume in the bottom right corner, changes the volume. The name of the
-song goes to dcamp. A click on the load opens dcmon, one on a program goes to it, and the
-middle button closes it. The border can be dragged. Without a mouse, `:` finds the actions
-that begin with *Song*.
-
-The volume is that of the output in use, the same that the keys of the keyboard change, so
-it follows when headphones are plugged in. It comes from PipeWire (`wpctl`) or PulseAudio
-(`pactl`). Without them it is the volume of dcamp itself, which is a separate one and is
-otherwise changed in dcamp.
-
-With the panel, the date and the time are at the right end of the first line. When there are
-many tabs, the date is the first to give room.
-
-`panel_parts` tells what there is and in which order. At a side the parts of the dc programs that
-follow each other are always in the order of the alphabet, from `DCAMP` to `DCZEN`; below and above
-the programs the first ones are those that are seen when there is no room for all. What comes from the
-dc programs and is after `programs` is at the bottom of the panel, and so are the programs when
-they are the last ones. The usual order until 0.36, with the programs last, is taken as the one
-of today, as it is in the settings that were made then. When the window is low, the parts
-get closer to each other and have no lines between them. At a side the panel needs a
-window of 90 columns, and below or above the programs 60 columns and 16 lines. Without it the load
-and the song are on the last line, as told below.
-
-### The files at the side
-
-With `files = side`, or `:` "Files as a tab, in a window, or always at the left side", the files are
-always at the left of the programs, and dcos starts with them. `Ctrl+Space` `Tab` goes from
-one to the other, and `q` in the files quits. The panel is at a side only if the programs still
-have 60 columns.
-
-The preview is then tab `0 view`, which cannot be closed. Moving in the files brings it in
-the place of the program, which goes on running; `Tab`, its number or a click on its tab
-brings the program back. On a divided tab it takes the place of the first half, and the lower or the right one stays. With `follow = no` the
-preview comes only with `0`, `Ctrl+Space` `0` or a click on its tab. In a window narrower
-than 80 columns one side is shown at a time.
-
-### The preview
-
-It shows the file or folder under the cursor, if the window has 80 columns.
-
-The wheel of the mouse scrolls it, and so do `J` and `K`; the right end of the line tells how
-far it is. At most the first 4 MB of a file are read.
-
-Of a file that git marks with `M`, the lines changed since the last commit are shown, with
-three lines around them. `m` changes to the whole file and back.
-
-Of a zip or tar package the files in it are listed, and nothing is unpacked. Many other
-files are zips inside, such as jar, docx and epub. tar packages are read with `tar`, which
-needs `gzip`, `xz` or `zstd` for the packed ones.
-
 ### The dc programs
 
 The dc programs are told apart from others by their names: they have the accent colors of
@@ -597,17 +370,16 @@ the theme, also in a shell (`shell: dctop`). A gleam goes over them when you cho
 and then every 10 seconds; it rests when you have not touched anything for a minute.
 `shine = no` leaves the names plain.
 
-### All at a glance
+### Programs that need root
 
-`w` in the files, or `Ctrl+Space` `w`, shows a part of every program, and it goes on
-living there. Choose one with the arrows and `Enter`, by its number, or with a click. `x`
-or the `×` closes it, and `Esc` goes back. After the name is the file that is open, or the
-command that runs in a shell. A tab with many programs has the names of all of them, and one in a
-group has its color and name.
+Only root may listen to the network, so dcos asks before it starts dcprobe: `y` opens its tab
+with `sudo`, which asks for the password there, and dcprobe starts at once. dcos does not
+keep the password. Without `sudo` it is `doas` or `su`. Nothing is asked when dcos itself
+runs as root, when dcprobe has got the right to listen with `setcap`, or when it opens a
+capture. dcprobe gives up the rights of root when it has started. In a layout the tab asks
+for the password without the question.
 
-This is also the place to put things in order: `<` and `>` move the chosen tab, `g` puts it into a
-group, `r` names it, and `m` moves its programs with [the same keys](#moving-programs-and-tabs) as elsewhere. With the
-mouse, drag a tab to the place of another one; it comes to the same group too.
+To start it in another way, give it a command in `~/.config/dcos/apps`.
 
 ### Many programs on a tab
 
@@ -637,6 +409,10 @@ round. The programs go on running, and the same key turns them back.
 you used before, so the same key brings it back. That is also how two programs that run on their own
 tabs come together.
 
+Four programs on one tab, which is the most:
+
+![dcedit and dctop above two shells, with lines and names between them](screenshots/four.png)
+
 ### Moving programs and tabs
 
 `Ctrl+Space` `m` takes hold of the program that has the keys. It has a yellow border, and the last
@@ -663,6 +439,37 @@ change places, onto a tab it goes there, and beside the tabs it gets one of its 
 the place is yellow and the last line tells what will happen. The rest of the line that has the
 name moves the line, as before.
 
+The shell has changed places with dcedit. The tabs are in the [groups](#groups-of-tabs) lantern and server:
+
+![A shell with a yellow border beside dcedit, and the keys for moving on the last line](screenshots/move.png)
+
+### Tabs as workspaces
+
+A tab with its [one to four programs](#many-programs-on-a-tab) is a workspace. Such as:
+
+```
+ 0 files  1 shell  2 dcwar·dctop  3 shell·dcrss·shell·dctop
+```
+
+Tab 2 is `Ctrl+Space` `a` `w` and `Ctrl+Space` `a` `T`. `Ctrl+Space` `2` goes there, and
+`Ctrl+Space` `w` shows [all of them at a glance](#all-at-a-glance). `Ctrl+Space` `r` gives one a name, and
+[a layout](#layouts) keeps them for the next time.
+
+### Names of tabs
+
+`Ctrl+Space` `r` gives a tab a name of its own, such as `server`, and an empty name takes it away. On the
+first line a tab with many programs then has only that name: `2 server`. The panel at a side has the
+name on a line above the programs of the tab, if there is room, and a click on it goes to the tab. The
+name is kept in a layout, and `dcos --do` finds the tab by it.
+
+### Names on the tabs
+
+The tab has the names of its programs: `1 dcedit·shell·dctop`. When there is no room for that, only the
+chosen tab has them all, and the others tell of one program and how many more there are: `1 dcedit +2`. So does one
+where something has happened. `r` gives the tab a name of its own, which is then shown instead of them. The cross of the tab closes all of its programs, and the
+one beside the name of a program closes only that. In a window that is too small, only the one that
+has the keys is shown.
+
 ### Groups of tabs
 
 A group is for many tabs that belong together. To name only the tab that you see, use
@@ -683,24 +490,63 @@ them. When something happens in one, the name turns yellow and has a `!`.
 A program that you start comes to the group you are in. `:` gives a group another name or color.
 There can be eight groups. They are kept in [layouts](#layouts).
 
-### Names on the tabs
+### All at a glance
 
-The tab has the names of its programs: `1 dcedit·shell·dctop`. When there is no room for that, only the
-chosen tab has them all, and the others tell of one program and how many more there are: `1 dcedit +2`. So does one
-where something has happened. `r` gives the tab a name of its own, which is then shown instead of them. The cross of the tab closes all of its programs, and the
-one beside the name of a program closes only that. In a window that is too small, only the one that
-has the keys is shown.
+`w` in the files, or `Ctrl+Space` `w`, shows a part of every program, and it goes on
+living there. Choose one with the arrows and `Enter`, by its number, or with a click. `x`
+or the `×` closes it, and `Esc` goes back. After the name is the file that is open, or the
+command that runs in a shell. A tab with many programs has the names of all of them, and one in a
+group has its color and name.
 
-### Borders
+This is also the place to put things in order: `<` and `>` move the chosen tab, `g` puts it into a
+group, `r` names it, and `m` moves its programs with [the same keys](#moving-programs-and-tabs) as elsewhere. With the
+mouse, drag a tab to the place of another one; it comes to the same group too.
 
-What is around the programs, and between the parts of the panel, is chosen with `Ctrl+Space` `B`, with `:` *Borders of the programs*, or in the
-settings:
+Three tabs with one, two and three programs. The last one has a name:
 
-| `borders =` | |
-|---|---|
-| `frame` | a frame around each program |
-| `line` | thin lines between them, which leaves a little more room |
-| `bar` | a bar with the name above each, and no lines. With less than 256 colors there are lines instead |
+![Three tabs at a glance: a shell, dcedit beside dctop, and dcjson with two shells](screenshots/workspaces.png)
+
+### Finding
+
+`:` opens a list of everything that can be done, and typing makes it shorter. Every
+word has to match, in any order: `plan docs` finds `docs/plan.md`. Some of the letters
+are enough too, so `lntrn` finds `lantern.c`, but better matches go first.
+
+![Actions, programs and files that match the letters la](screenshots/find.png)
+
+Before you type, the five actions and programs that you chose last are at the top, so `:` `Enter`
+does the last one again. Those that you use often are also higher when you type. What ends or removes
+something, such as closing a program or moving a file to the trash, is not remembered. When a program
+has the keys, the actions for programs are before those for files.
+
+Bookmarks, layouts and the folders used last are in the same list. A folder counts as
+used when a program was started or files were changed there, or you stayed for 10 seconds.
+`Del` removes a bookmark.
+
+`Enter` does the action, starts the program or opens the file. `Tab` shows the file in
+its folder instead. Hidden files are found when they are shown in the list. Links are
+not followed, other disks are left out, and in a very large folder the 50,000 nearest
+files are found.
+
+## The shell
+
+### Commands in a shell
+
+At the right end of the line of each command is how it ended: `✓`, or `✗` and the exit code,
+and the time if it took at least 0.1 seconds. There is no sign if the line has no room for it.
+
+Here the first command is chosen, and `y` copies what it wrote:
+
+![Three commands with their results at the right end, one of them highlighted](screenshots/shell.png)
+
+`Ctrl+Space` `[` chooses the last command and scrolls to it, and then `[` and `]` go to earlier
+and later ones. `y` copies what the command wrote, also what has scrolled away, and `Esc` goes
+back. With the mouse, a click on the sign chooses the command and another click copies. The
+terminal has to allow programs to use the clipboard (OSC 52), and 73 kB is the most it takes.
+
+bash 4.4 and later tells about its commands by itself, unless your `.bashrc` sets `PS0` or
+`PROMPT_COMMAND`. For zsh, see [What happened](#what-happened). `marks = no` leaves the
+signs out, but the keys work.
 
 ### What happened
 
@@ -739,38 +585,218 @@ the screen, its tab tells in yellow:
 
 What happens while dcos is detached is listed with the times when you come back.
 
-### Commands in a shell
+### The files and the shell
 
-At the right end of the line of each command is how it ended: `✓`, or `✗` and the exit code,
-and the time if it took at least 0.1 seconds. There is no sign if the line has no room for it.
+When you use `cd` in a shell, the files go to the same folder. They stay where they are if
+some are marked, or if the shell is not the program in use. `follow_shell = no` turns this
+off, and so does `:` "Files follow cd in the shell, or not".
 
-`Ctrl+Space` `[` chooses the last command and scrolls to it, and then `[` and `]` go to earlier
-and later ones. `y` copies what the command wrote, also what has scrolled away, and `Esc` goes
-back. With the mouse, a click on the sign chooses the command and another click copies. The
-terminal has to allow programs to use the clipboard (OSC 52), and 73 kB is the most it takes.
+The other way round, `g` takes a shell that waits for a command to the folder of the
+cursor, or starts one if there is none. What was typed there and not entered is wiped.
 
-bash 4.4 and later tells about its commands by itself, unless your `.bashrc` sets `PS0` or
-`PROMPT_COMMAND`. For zsh, see the lines above. `marks = no` leaves the
-signs out, but the keys work.
+### Names to the shell
 
-### Layouts
+Begin a command in a shell, such as `tar czf old.tgz `, go to the files, mark some and press `i`:
+their names are written to the command, in quotes if they need them, and the keys go to the
+shell. Nothing is run before you press `Enter`. The names are from the folder of the shell on, or
+whole paths if the files are elsewhere. It needs a shell that waits for a command.
 
-`Ctrl+Space` `L` lists the layouts, with their programs and folders. `s` in it saves a new one: it asks for a
-name, and keeps the folder, the programs with their files, how they are placed on the tabs, and the
-groups. `Enter` or a click opens a layout, and `Del` removes it. `dcos @name` opens one from the shell,
-and `:` finds them too. Programs that run already are used
-as they are. A shell opens in the folder where it was. If one of the dc programs ran in it, it is
-started again. Any other command, such as `ssh server`, is written to the shell and waits for your `Enter`.
-A pipe is left out, and what a command read from or wrote to a file with `<` or `>` is not kept. The
-command is in `~/.config/dcos/layouts/` as it was, also a password if you wrote one in it.
+`y` copies the whole paths to the clipboard, one on each line.
 
-### Git
+### Finding and copying what was written
 
-`M` changed, `A` added, `?` unknown to git, `U` in conflict; green when all of it goes to
-the next commit. A folder has the mark of what is in it. After the branch, `+1 -2` means
-one commit to push and two to pull. dcos only asks, with `git status`, and changes
-nothing. Changes made elsewhere are noticed when a file here changes, a command ends in
-a shell, or you press `r`.
+`Ctrl+Space` `/` finds text in what the program in use has written, also what has scrolled away. The last
+place is shown first, and all the places on the screen have a color. Small letters find capital ones
+too, and a capital letter finds only itself. A long line that goes on in the next row is one line.
+
+`Ctrl+Space` `c` starts without a search. In both, the program goes on running, but the keys are:
+
+| Key | Action |
+|---|---|
+| `n` `N` | the place before this one, the one after it |
+| `/` | find something else |
+| arrows, `h` `j` `k` `l` | move; `PgUp` and `PgDn` a screen |
+| `w` `b` | the next word, the one before |
+| `Home` `End`, `g` `G` | the ends of the line, the first line of all, the last one |
+| `Space` or `v`, `V`, `r` | begin to mark: letters, whole lines, a block |
+| `y`, `Enter` | copy what is marked, or else the line, and go back |
+| `Esc`, `q` | go back |
+
+What is copied goes to the clipboard of your computer, if the terminal allows it (OSC 52), and
+`Ctrl+Space` `P` pastes it to a program in dcos in any case. A shell does not run it before `Enter`.
+
+3000 lines are kept of each program. `history = 10000` in the settings keeps more, for the
+programs that are started after that.
+
+## Panel and messages
+
+### The panel
+
+`Ctrl+Space` `i` moves it. An arrow shows where it goes: to the right or the left side, below
+the programs, or above them. The arrow of the side where it is already hides it, and the same
+arrow once more brings it back. `Enter` accepts, and `Esc` puts the panel back where it was.
+
+dcos remembers the place, and the panel stays there on every tab, until you move it. It is there
+also when a program has the whole window (`z`), unless `zoom_panel = no`. If the window has no room
+for it, it is not seen until there is room again: at a side it needs a window of 90 columns, or
+102 when programs are side by side. The files at the side need their own columns besides that.
+
+With `panel = low`, in the theme nord:
+
+![dcedit, and below it the load and the song](screenshots/low.png)
+
+#### What is on it
+
+| Part | What it tells |
+|---|---|
+| `CPU` | the use of all processors together, with a graph of the last readings, one every 2 seconds |
+| `MEM` | the memory in use, without the caches that the system gives up when needed |
+| `DISK` | how full the disk of the folder is |
+| `NET` | bytes in a second from the network and to it |
+| `BAT` | the battery, if there is one; `+` when it is charged |
+| `PROGRAMS` | every program with its file, folder or command, how it is going, and its use of the processor; above those of a divided tab its [name](#names-of-tabs), if you have given one |
+| `DCDOCKER` | how many of the containers run, and those in trouble by name |
+| `DCBOARD` | the task that the clock of dcboard runs for, and how long it has run |
+| `DCZEN` | what is left of the work or the break in dczen, and when it ends |
+| `DCFOLIO` | the coins that you own, with the price and the change in 24 hours, and at the top the change of them all |
+| `DCWAR` | the regions of Ukraine under air alert, the Russian losses of personnel on the latest day and the average of 30 days, and the occupied area. At the top is the day of the losses |
+| `DCRSS` | how many articles are not read, and the newest ones of them |
+| `DCAMP` | the song in dcamp, also in one that runs elsewhere; `paused` when it does not play |
+| other names | what programs on the tabs tell of themselves: see [modules](#modules-on-the-panel) |
+
+The per cent of a program is that of one processor, as in dctop and top, so 200% is two of
+them. It has in it all that the program has started, such as the commands of a shell. `CPU`
+above is the share of all processors.
+
+The numbers turn yellow at 80% and red at 95%, those of the disk at 90% and 95%.
+
+A click on the name of a part folds it to one line, which still tells the most important
+number, and another click opens it. dcos remembers it (`panel_folded`), and `:` *Panel: fold or
+open* does the same without a mouse. This is for the panel at the side.
+
+#### Containers of Docker
+
+A container is in trouble when it has ended with an error in the last two days (`✗`), when it
+starts again and again (`↻`) and when its health check fails (`!`). The three worst ones are
+told by name. One that somebody has stopped is not in trouble, not even if it had to be killed
+(code 130, 137 or 143); so one that ran out of memory, which is 137 too, is not told. On the
+low panel the worst one takes the place of the last meter if there is no room for both.
+
+At the side the three busiest containers come after them, if there is room, with the per cent
+of one processor that they use; `docker_top` tells how many, and 0 leaves them out. The numbers
+come from the kernel (cgroup v2) and are no work for the daemon. They are not there when the
+daemon runs in another machine, as that of Docker Desktop does, or without root rights.
+
+A click below `DCDOCKER` opens dcdocker or goes to it. A click on a container opens a dcdocker
+that shows it, which needs dcdocker 0.4; an older one is opened as it is.
+
+When a container gets into trouble, dcos tells about it on a [card](#cards), or after you come
+back if you have detached. It does so without the panel too, and with `docker_news = no` not
+at all.
+
+dcos asks the daemon itself every 5 seconds while the panel is seen, and otherwise every 10
+seconds if it tells the news, so dcdocker need not run.
+The socket is the same that dcdocker takes: `$DOCKER_HOST`, or else the usual places. Without
+Docker, without the right to use it (the group `docker`) and without containers the part is
+not there. dcos does not start a daemon that has been stopped, and leaves out Podman.
+
+#### The clocks of dcboard and dczen
+
+The task comes from the file that dcboard keeps of its clock, so dcboard need not run. Without
+a clock the part is not there. A click opens dcboard, or goes to it. The time turns yellow and
+gets `?` when the machine has slept or been off with the clock running: dcboard asks then
+what to do with that time. On the low panel the task takes the place of the last meter if there
+is no room for both.
+
+What is left in dczen comes in the same way from the file that it keeps of its clock, so dczen need not
+be open. The minutes are rounded up, and the last one is told in seconds. When a period has ended and the
+next one has not begun, the part says `over` for ten minutes. Without a clock it is not there. A click opens
+dczen, or goes to it. On the low panel it takes the place of a meter in the same way as the task.
+
+#### Coins, the war and the news
+
+The coins are those that have `hold=` in the settings of dcfolio, or that were added in it with
+an amount, the most valuable ones first; `folio_top` tells how many. Its other assets are not
+there, and neither is how much you own. The pair, as in `$NIGHT/USDT`, is told when the panel is
+wide enough for it. dcos asks `dcfolio --json` once a minute while the panel is seen, and dcfolio
+gets the prices from the network; if you own nothing in it, it is not run. Prices that are over
+ten minutes old are dim. Leave `folio` out of `panel_parts` if you do not want this. A click opens
+dcfolio, or goes to it.
+
+`DCWAR` and `DCRSS` tell what those programs have fetched already: dcos asks them twice a minute
+while the panel is seen (`dcwar --offline --json summary` and `dcrss --list`), and the network is
+not used. New data comes when they are open, or from cron with `dcwar --update` and
+`dcrss --update`. The air alerts are there only if dcwar has fetched them in the last ten minutes,
+and otherwise it says `no new data`. The day of the losses turns yellow when it is over three days
+old. `rss_top` tells how many articles there are. When all is read, `DCRSS` is not there, and
+neither is `DCWAR` if you have not used dcwar. A click opens the program, or goes to it. Leave
+`war` or `rss` out of `panel_parts` if you do not want them.
+
+#### The song and the volume
+
+While a song plays, a title or an artist that is too long for the panel moves slowly to its
+end and back. The last line of the song is a visualizer, from the low sounds to the high
+ones; on the low panel it is after the buttons. It needs a dcamp that tells its levels; with
+an older one, in a small window and with `visualizer = no` it is left out. A radio station has no end, so it has no time line.
+
+With the mouse: `◂◂` `▪▪` `▸▸` go to the previous song, pause and go to the next one, a click
+on the line moves in the song, and the wheel over it, or over the volume in the bottom right corner, changes the volume. The name of the
+song goes to dcamp. A click on the load opens dcmon, one on a program goes to it, and the
+middle button closes it. The border can be dragged. Without a mouse, `:` finds the actions
+that begin with *Song*.
+
+The volume is that of the output in use, the same that the keys of the keyboard change, so
+it follows when headphones are plugged in. It comes from PipeWire (`wpctl`) or PulseAudio
+(`pactl`). Without them it is the volume of dcamp itself, which is a separate one and is
+otherwise changed in dcamp.
+
+#### The order of the parts, and the room
+
+`panel_parts` tells what there is and in which order. At a side the parts of the dc programs that
+follow each other are always in the order of the alphabet, from `DCAMP` to `DCZEN`; below and above
+the programs the first ones are those that are seen when there is no room for all. What comes from the
+dc programs and is after `programs` is at the bottom of the panel, and so are the programs when
+they are the last ones. The usual order until 0.36, with the programs last, is taken as the one
+of today, as it is in the settings that were made then. When the window is low, the parts
+get closer to each other and have no lines between them. At a side the panel needs a
+window of 90 columns, and below or above the programs 60 columns and 16 lines. Without it the load
+and the song are [on the last line](#the-load-on-the-last-line).
+
+If your settings have a
+`panel_parts`, a part that comes with a new version is added to it once, and a card tells it. Take
+it out if you do not want it, and it stays out. This began with `zen`: add `task`, `folio`, `war`
+and `rss` yourself if your line is older than they are.
+
+With the panel, the date and the time are at the right end of the first line. When there are
+many tabs, the date is the first to give room.
+
+### The load on the last line
+
+When there is no panel, `CPU` and `MEM` are on the last line of a window of 80 columns. One of
+100 columns or more has a graph of the last two minutes beside each; it gives its room to
+messages and questions. Hide them with `:` and *Show or hide the load*. If dcamp is
+playing, the song is there too.
+
+### Cards
+
+What you should not miss comes on a card at the upper right corner of the programs, blinks twice
+and is on the last line too:
+
+- a message of `dcos --do say` or `warn`, and how an action in the background ended
+- a command that took a while and got ready or failed in a tab you do not see
+- a bell in a tab you do not see, such as from a program that waits for your answer
+- a program that ended with an error there, and a container in trouble
+
+A click on it goes to the tab it tells of, and one on the cross only takes it away. It goes by
+itself in 8 seconds, but a red one stays after that until you press a key. The keys go to the
+program all the time. The same message again is counted on its card: `×3`. `notices = 20` in the settings keeps them longer, and with `notices = 0`
+there is only the last line.
+
+Here a command has failed in the other tab, and a script has told that it is ready:
+
+![Two cards at the upper right corner: a message, and a command that failed](screenshots/cards.png)
+
+## Sessions and layouts
 
 ### Leaving and coming back
 
@@ -784,6 +810,11 @@ was running then, dcos just ends.
 A session is shown in one terminal at a time: opening it in another one moves it there. Usually
 one is enough, but there can be [many with names](#many-sessions). `dcos --temp` starts a temporary dcos beside it instead, which
 cannot be detached and ends with its terminal. A dcos inside dcos cannot be either.
+
+Programs that run already do not hear of a new SSH agent or display; the ones that are
+started after coming back do.
+
+#### How much a session uses
 
 `dcos --status` tells what the session uses, also when it is detached:
 
@@ -825,6 +856,8 @@ of its numbers, and `tab` is what [`--do`](#orders-from-scripts) understands:
 dcos --status --json | jq .total.memory_bytes
 ```
 
+#### A new version of dcos
+
 A session goes on with the version of dcos it was started with, also when you update dcos
 and come back. A card then tells it, and `dcos 0.45.0 (0.46.0 is installed)` stays on the last
 line. `Ctrl+Space` `U`, a click on that line, or `dcos --do update` from a script takes the
@@ -837,9 +870,6 @@ is changed and a card tells so. Then quit with `Ctrl+Space` `q` and start dcos a
 [layout](#layouts) saved before that opens the same programs. It is the same for a session that is
 older than 0.45.0, as that does not know how to do this. While files are being copied or moved,
 an update has to wait. The other dc programs that run in tabs are not updated: start them again.
-
-Programs that run already do not hear of a new SSH agent or display; the ones that are
-started after coming back do.
 
 ### Many sessions
 
@@ -863,56 +893,20 @@ work                    detached              2
 letters `a`-`z`, numbers, `-` and `_`. To work with many projects by turns, [layouts](#layouts) or
 [groups](#groups-of-tabs) may be enough: they need no session of their own.
 
-### Finding
+### Layouts
 
-`:` opens a list of everything that can be done, and typing makes it shorter. Every
-word has to match, in any order: `plan docs` finds `docs/plan.md`. Some of the letters
-are enough too, so `lntrn` finds `lantern.c`, but better matches go first.
+`Ctrl+Space` `L` lists the layouts, with their programs and folders. `s` in it saves a new one: it asks for a
+name, and keeps the folder, the programs with their files, how they are placed on the tabs, and the
+groups. `Enter` or a click opens a layout, and `Del` removes it. `dcos @name` opens one from the shell,
+and `:` finds them too. Programs that run already are used
+as they are. A shell opens in the folder where it was. If one of the dc programs ran in it, it is
+started again. Any other command, such as `ssh server`, is written to the shell and waits for your `Enter`.
+A pipe is left out, and what a command read from or wrote to a file with `<` or `>` is not kept. The
+command is in `~/.config/dcos/layouts/` as it was, also a password if you wrote one in it.
 
-Before you type, the five actions and programs that you chose last are at the top, so `:` `Enter`
-does the last one again. Those that you use often are also higher when you type. What ends or removes
-something, such as closing a program or moving a file to the trash, is not remembered. When a program
-has the keys, the actions for programs are before those for files.
+## Settings and looks
 
-Bookmarks, layouts and the folders used last are in the same list. A folder counts as
-used when a program was started or files were changed there, or you stayed for 10 seconds.
-`Del` removes a bookmark.
-
-`Enter` does the action, starts the program or opens the file. `Tab` shows the file in
-its folder instead. Hidden files are found when they are shown in the list. Links are
-not followed, other disks are left out, and in a very large folder the 50,000 nearest
-files are found.
-
-### Cards
-
-What you should not miss comes on a card at the upper right corner of the programs, blinks twice
-and is on the last line too:
-
-- a message of `dcos --do say` or `warn`, and how an action in the background ended
-- a command that took a while and got ready or failed in a tab you do not see
-- a bell in a tab you do not see, such as from a program that waits for your answer
-- a program that ended with an error there, and a container in trouble
-
-A click on it goes to the tab it tells of, and one on the cross only takes it away. It goes by
-itself in 8 seconds, but a red one stays after that until you press a key. The keys go to the
-program all the time. The same message again is counted on its card: `×3`. `notices = 20` in the settings keeps them longer, and with `notices = 0`
-there is only the last line.
-
-### The load on the last line
-
-When there is no panel, `CPU` and `MEM` are on the last line of a window of 80 columns. One of
-100 columns or more has a graph of the last two minutes beside each; it gives its room to
-messages and questions. Hide them with `:` and *Show or hide the load*. If dcamp is
-playing, the song is there too.
-
-### Screensaver
-
-`:` and *Screensaver now* starts dcsaver in the whole window. *Screensaver after 10
-minutes* starts it when no key has been pressed; it is off until you turn it on. Any key
-or a click ends it, and `L` in dcsaver locks it. Leaving dcos ends it, also when it is locked, so do
-not rely on that lock alone.
-
-## Settings
+### Settings
 
 `Ctrl+Space` `,` opens the settings, and so does `,` in the files. They are in a list with an
 explanation of the one you are on, and only values that dcos understands can be chosen. A change
@@ -976,15 +970,33 @@ notices = 8           # seconds that a card is seen (0-3600), 0 only the last li
 saver = 0             # minutes without a key before dcsaver starts, 0 never
 ```
 
+### Themes
+
+`t` in the files, or `Ctrl+Space` `t`, lists the themes:
+
+![The list of themes over dcedit, in the gruvbox theme](screenshots/themes.png)
+
 `theme`, `background`, `color`, `mouse` and `ascii` in the shared
 `~/.config/dc/config` are followed. In the choice of themes (`t`) the first one, `shared`, is that
 theme, and what dcos uses if you choose nothing. `Enter` keeps another one for dcos only,
 and `s` makes it the shared theme of all dc programs, writing that file if needed.
 dcos asks the terminal whether it has 24 bit colors, as nothing else tells it over ssh. If yours has
 them and dcos still uses 256, write `color = true` in the shared file.
+
 A new shared theme is taken at once: when it is saved in dcos, a dcamp that is running changes
 too, and when it is saved in dcamp, so does dcos. The other dc programs do the same in their
 versions since dckit 0.4, except dcsaver. One that has a theme of its own keeps that.
+
+### Borders
+
+What is around the programs, and between the parts of the panel, is chosen with `Ctrl+Space` `B`, with `:` *Borders of the programs*, or in the
+settings:
+
+| `borders =` | |
+|---|---|
+| `frame` | a frame around each program |
+| `line` | thin lines between them, which leaves a little more room |
+| `bar` | a bar with the name above each, and no lines. With less than 256 colors there are lines instead |
 
 ### Icons
 
@@ -1007,7 +1019,12 @@ which has to be the font of your terminal; without one you see empty boxes. That
 they are off at first, and why dcos asks whether you see them. Without icons nothing is
 different.
 
+![Tabs with icons, the chosen one with round ends, above a shell](screenshots/icons.png)
+
 #### Installing a Nerd Font on Linux
+
+<details>
+<summary>The steps, from finding out if you need one to choosing it in the terminal</summary>
 
 A Nerd Font is a usual font with icons added to it. JetBrains Mono is the example here;
 any other from the [list](https://www.nerdfonts.com/font-downloads) will do.
@@ -1098,6 +1115,17 @@ Linux where dcos runs. With WSL, install it in Windows: extract
 select the files that begin with `JetBrainsMonoNerdFontMono-`, right-click them and choose
 *Install*. Then choose the font in Windows Terminal: Settings, Defaults, Appearance,
 Font face.
+
+</details>
+
+### Screensaver
+
+`:` and *Screensaver now* starts dcsaver in the whole window. *Screensaver after 10
+minutes* starts it when no key has been pressed; it is off until you turn it on. Any key
+or a click ends it, and `L` in dcsaver locks it. Leaving dcos ends it, also when it is locked, so do
+not rely on that lock alone.
+
+## Your own programs and scripts
 
 ### Your own programs
 
@@ -1234,7 +1262,7 @@ Try it in a shell of dcos: the shell is then the module, and `dcos --do panel cl
 - **It goes with its program.** When the program ends or its tab is closed, its part is gone too. If the
   command came from a script in a shell, the program is the shell: end the script with `panel clear`.
 - **Exit codes:** 0 when it is shown, 1 when it could not be, such as outside the tabs of dcos, and
-  2 when something in it was not understood. A dcos older than 0.59 gives 2 too.
+  2 when something in it was not understood. A dcos older than 0.63 gives 2 too.
 
 The commands of the buttons are run by `sh` in the background, in the folder of the module, one at a time.
 If one fails, a [card](#cards) tells the first line of its complaint. In them, and in all
@@ -1246,7 +1274,83 @@ click on the name folds one until it ends, and a click on the title goes to its 
 there is the title of the first one. Take `modules` out of `panel_parts` and none are shown; the programs
 go on as before.
 
-#### An example
+#### A simple example
+
+Paste this into a shell of dcos, and look at the panel:
+
+```sh
+for i in 1 2 3 4 5; do
+    dcos --do panel name=Copy title="Photos" text="$i of 5" state=busy percent=$((i * 20))
+    sleep 1                         # the real work is done here
+done
+dcos --do panel name=Copy title="Photos" text="All copied" state=good
+sleep 3
+dcos --do panel clear
+```
+
+That is all there is to it: tell when something has changed, and clear it at the end.
+
+#### In your own program
+
+There is no library to link. The program runs the same command, and only if it has `DCOS_PANE` in its
+environment, which means that it is on a tab of dcos. Elsewhere it works as before. The same copying in Python:
+
+```python
+#!/usr/bin/env python3
+import os, shutil, subprocess, time
+
+def panel(*words):
+    if "DCOS_PANE" in os.environ and shutil.which("dcos"):
+        subprocess.run(["dcos", "--do", "panel", *words], stderr=subprocess.DEVNULL)
+
+try:
+    for i in range(1, 6):
+        panel("name=Copy", "title=Photos", f"text={i} of 5", "state=busy", f"percent={i * 20}")
+        time.sleep(1)               # the real work is done here
+finally:
+    panel("clear")                  # also after Ctrl+C
+```
+
+And in C:
+
+```c
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+static void panel(char *const words[])
+{
+    if (!getenv("DCOS_PANE"))
+        return;
+    pid_t pid = fork();
+    if (pid == 0) {
+        int null = open("/dev/null", O_WRONLY);
+        dup2(null, STDERR_FILENO);  /* a complaint would spoil the screen */
+        execvp(words[0], words);
+        _exit(127);
+    }
+    if (pid > 0)
+        waitpid(pid, NULL, 0);
+}
+
+int main(void)
+{
+    for (int i = 1; i <= 5; i++) {
+        char text[32], percent[32];
+        snprintf(text, sizeof text, "text=%d of 5", i);
+        snprintf(percent, sizeof percent, "percent=%d", i * 20);
+        panel((char *[]){"dcos", "--do", "panel", "name=Copy", "title=Photos", text, "state=busy", percent, NULL});
+        sleep(1);                   /* the real work is done here */
+    }
+    panel((char *[]){"dcos", "--do", "panel", "clear", NULL});
+}
+```
+
+Both give the words to dcos without a shell, so a strange file name in `title` or `text` can do no harm.
+
+#### An example with a button
 
 A timer for tea. Save it as `~/.local/bin/tea`, and make it a program with `chmod +x ~/.local/bin/tea`:
 
@@ -1300,20 +1404,7 @@ dcos --do panel title="$song" pause="player --pause '$song'"   # wrong
 dcos --do panel title="$song" pause='player --pause'           # right
 ```
 
-### Files that dcos keeps
-
-| Path | Content |
-|---|---|
-| `~/.config/dcos/actions` | your own actions |
-| `~/.config/dcos/layouts/` | layouts, as text that can be edited |
-| `~/.config/dcos/bookmarks` | one folder on a line |
-| `~/.config/dcos/run` | the files that are run without asking, one on a line |
-| `~/.local/state/dcos/folders` | the folders used last |
-| `~/.local/state/dcos/used` | the actions and programs that you have chosen in the search |
-| `~/.local/state/dcos/parts` | the parts of the panel that you have been given |
-| `~/.cache/dcos/programs` | the programs that were found |
-
-### Videos and pictures
+## Videos and pictures
 
 In kitty and Ghostty a program can show real pictures in its own place, and a video plays in a
 shell:
@@ -1368,6 +1459,19 @@ kitty --start-as=fullscreen dcos
   them: press `r`.
 - To know the versions, dcos runs the dc programs with `--version`, again only when a
   program has changed. Your own programs are not run for this.
+
+### Files that dcos keeps
+
+| Path | Content |
+|---|---|
+| `~/.config/dcos/actions` | your own actions |
+| `~/.config/dcos/layouts/` | layouts, as text that can be edited |
+| `~/.config/dcos/bookmarks` | one folder on a line |
+| `~/.config/dcos/run` | the files that are run without asking, one on a line |
+| `~/.local/state/dcos/folders` | the folders used last |
+| `~/.local/state/dcos/used` | the actions and programs that you have chosen in the search |
+| `~/.local/state/dcos/parts` | the parts of the panel that you have been given |
+| `~/.cache/dcos/programs` | the programs that were found |
 
 ## Source
 

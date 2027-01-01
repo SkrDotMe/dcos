@@ -5703,6 +5703,34 @@ def test_example_of_a_module(t):
     t.gone("Green tea")
 
 
+def test_simple_examples_of_modules(t):
+    """The same in a shell, in Python and in C, as they are in the README."""
+    with open(os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + "/README.md") as f:
+        part = re.search(r"#### A simple example\n(.*?)\n#### An example with", f.read(), re.S)[1]
+    shell, python, c = (re.search(r"```%s\n(.*?)```" % kind, part, re.S)[1] for kind in ("sh", "python", "c"))
+    os.symlink(DCOS, t.bin + "/dcos")
+    t.program("copy1", "#!/bin/sh\n" + shell)
+    t.program("copy2", python)
+    subprocess.run(["cc", "-std=c11", "-D_GNU_SOURCE", "-Wall", "-Wextra", "-Werror", "-o", t.bin + "/copy3", "-x", "c", "-"],
+                   input=c, text=True, check=True)
+    t.window()
+    t.start(h=44)
+    assert do(t, "beside")[0] == 0                    # a shell, which stays when they end
+    for name in ("copy1", "copy2", "copy3"):
+        assert do(t, "send", ".", name)[0] == 0
+        t.see("2 of 5")
+        head(t, "COPY", "40%")
+        t.patience = 12
+        if name == "copy1":
+            t.see("All copied")
+        t.gone("Photos")
+    env = {k: v for k, v in t.env.items() if k != "DCOS_PANE"}
+    alone = [subprocess.Popen([t.bin + "/" + name], env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+             for name in ("copy2", "copy3")]          # not on a tab: they work as before
+    for p in alone:
+        assert p.communicate()[0] == "" and p.returncode == 0
+
+
 def test_visualizer_on_the_low_panel(t):
     s, now, done, asked = play(t, True, title="Evening Walk")
     t.window("panel = low\n")
