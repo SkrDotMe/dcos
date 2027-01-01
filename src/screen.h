@@ -4,6 +4,7 @@
 #define DCOS_SCREEN_H
 
 #include "dckit.h"
+#include "picture.h"
 #include "vt.h"
 
 typedef struct {
@@ -55,6 +56,12 @@ bool scr_fine(void);  /* there are so many that a panel differs from the backgro
 /* Gives text that has been drawn the accent colors of the theme, from one to the
  * other. at: the column under a gleam that moves over it, or a negative number. */
 void scr_shine(int x, int y, int w, bool selected, double at);
+/* A picture with its corner on cell x, y, of which w x h cells from left, top are seen. What is
+ * drawn on it later covers it. The picture has to be there until scr_flush. */
+void scr_picture(Picture *p, int x, int y, int left, int top, int w, int h);
+void scr_picture_cell(int w, int h); /* pixels */
+void scr_no_pictures(void);          /* the terminal forgets them */
+int scr_picture_wait(void);          /* ms until scr_flush can give one that it could not, or -1 */
 void scr_cursor(int x, int y, bool on);
 void scr_no_cursor(int x, int y, int w, int h); /* something is over it there */
 void scr_redraw(void); /* send everything the next time */

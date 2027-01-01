@@ -46,6 +46,9 @@ typedef struct {
 } Pane;
 
 extern int pane_history; /* lines that are kept of what new ones write */
+/* The pixels of a cell, for programs that show pictures, or 0: there are none. It is for new
+ * programs, and pane_size gives it to the others. */
+extern int pane_cell_w, pane_cell_h;
 
 /* Runs a command of the shell with a file as its last argument, or without one
  * if file is NULL. With args, which end in a NULL, the command is run as it is and they
@@ -63,6 +66,8 @@ void pane_close(Pane *p);
 bool pane_job_ended(Pane *p);
 /* Is it a shell that waits for a command? */
 bool pane_idle(const Pane *p);
+/* Is this the command that has the terminal? */
+bool pane_runs(const Pane *p, const char *name);
 /* Does it read keys and not lines now? */
 bool pane_reads_keys(const Pane *p);
 /* The words of the command that runs in a shell, each ending in a 0, and *size bytes in all.

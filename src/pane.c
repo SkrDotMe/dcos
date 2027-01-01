@@ -12,9 +12,11 @@
 #include <termios.h>
 #include <unistd.h>
 
+#include "picture.h"
 #include "term.h"
 
 int pane_history = 3000;
+int pane_cell_w, pane_cell_h;
 
 static pid_t *closed; /* still to be waited for */
 static int nclosed;
@@ -85,6 +87,12 @@ const char *login_shell(void)
 {
     const char *s = getenv("SHELL");
     return s && *s && access(s, X_OK) == 0 ? s : "/bin/sh";
+}
+
+static struct winsize window(int cols, int rows)
+{
+    return (struct winsize){(unsigned short)rows, (unsigned short)cols, (unsigned short)imin(cols * pane_cell_w, 65535),
+                            (unsigned short)imin(rows * pane_cell_h, 65535)};
 }
 
 static void child(const char *command, const char *file, char *const *args, const char *dir, const char *slave)
@@ -163,7 +171,7 @@ Pane *pane_open(const char *name, const char *command, const char *file, char *c
         close(m);
         return NULL;
     }
-    struct winsize ws = {(unsigned short)imax(rows, 1), (unsigned short)imax(cols, 2), 0, 0};
+    struct winsize ws = window(imax(cols, 2), imax(rows, 1));
     ioctl(m, TIOCSWINSZ, &ws); /* not in the child: it could undo a later change */
     pid_t pid = fork();
     if (pid == 0)
@@ -188,6 +196,8 @@ Pane *pane_open(const char *name, const char *command, const char *file, char *c
     p->fd = m;
     p->pid = pid;
     p->vt = vt_new(cols, rows, pane_history);
+    p->vt->cell_w = pane_cell_w;
+    p->vt->cell_h = pane_cell_h;
     p->vt->reply = to_program;
     p->vt->clipboard = to_clipboard;
     p->vt->ctx = p;
@@ -199,10 +209,16 @@ void pane_size(Pane *p, int cols, int rows)
 {
     cols = imax(cols, 2);
     rows = imax(rows, 1);
-    if (p->vt->cols == cols && p->vt->rows == rows)
+    bool same_cell = p->vt->cell_w == pane_cell_w && p->vt->cell_h == pane_cell_h;
+    if (p->vt->cols == cols && p->vt->rows == rows && same_cell)
         return;
+    p->vt->cell_w = pane_cell_w;
+    p->vt->cell_h = pane_cell_h;
+    if (!pane_cell_w)
+        pic_drop(p->vt);
     vt_resize(p->vt, cols, rows);
-    struct winsize ws = {(unsigned short)rows, (unsigned short)cols, 0, 0};
+    pic_fit(p->vt);
+    struct winsize ws = window(cols, rows);
     if (p->fd >= 0)
         ioctl(p->fd, TIOCSWINSZ, &ws);
     p->changed = true;
@@ -221,6 +237,8 @@ bool pane_ended(Pane *p)
     if (p->fd >= 0) /* the last words */
         readable(p);
     hang_up(p);
+    if (p->vt->picture && p->vt->picture->alt) /* it did not tidy up */
+        pic_drop(p->vt);
     return true;
 }
 
@@ -314,6 +332,14 @@ bool pane_job_ended(Pane *p)
 bool pane_idle(const Pane *p)
 {
     return p->fd >= 0 && p->home && !p->vt->on_alt && tcgetpgrp(p->fd) == p->home;
+}
+
+bool pane_runs(const Pane *p, const char *name)
+{
+    char is[32];
+    int parent, group;
+    pid_t pid = p->fd >= 0 ? tcgetpgrp(p->fd) : 0;
+    return pid > 0 && process(pid, is, &parent, &group) && strcmp(is, name) == 0;
 }
 
 /* A script is run as "/bin/sh /usr/bin/name", but was written as "name". Returns where that begins. */
@@ -461,6 +487,8 @@ bool pane_loaded(Pane *p, VtLoad *vt)
     if (!vt_loaded(vt) || !p->name[0])
         return false;
     p->vt = vt->vt;
+    p->vt->cell_w = pane_cell_w;
+    p->vt->cell_h = pane_cell_h;
     p->vt->reply = to_program;
     p->vt->clipboard = to_clipboard;
     p->vt->ctx = p;

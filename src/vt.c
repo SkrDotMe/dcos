@@ -4,6 +4,7 @@
  * as vim, less, htop, mc and nano. The program is told TERM=xterm-256color. */
 #include "vt.h"
 #include "dckit.h"
+#include "picture.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -141,6 +142,8 @@ static VLine *hist_at(const Vt *v, int i) { return &v->hist[(v->hfirst + i) % v-
 static void hist_push(Vt *v, VLine *l)
 {
     if (!v->hmax) {
+        if (v->picture && !v->picture->alt)
+            v->picture->line--;
         line_clear(v, l);
         return;
     }
@@ -196,6 +199,8 @@ const VLine *vt_line(const Vt *v, int y)
 static void scroll_up(Vt *v, int top, int bot, int n)
 {
     n = imin(n, bot - top + 1);
+    if (v->picture && v->on_alt && v->picture->alt && top == 0 && bot == v->rows - 1)
+        v->picture->line -= n;
     for (int k = 0; k < n; k++) {
         VLine first = v->lines[top];
         if (!v->on_alt && top == 0)
@@ -274,6 +279,8 @@ static void set_alt(Vt *v, bool on, bool clear)
     v->had_alt |= on;
     if (on == v->on_alt)
         return;
+    if (v->picture && v->picture->alt)
+        pic_drop(v);
     v->on_alt = on;
     v->lines = on ? v->alt : v->main;
     if (on && clear)
@@ -398,6 +405,8 @@ static void control(Vt *v, unsigned char c)
 static void erase_display(Vt *v, int how)
 {
     VCell b = blank(v);
+    if (v->picture && v->picture->alt == v->on_alt && (how == 2 || (how == 0 && !v->x && !v->y)))
+        pic_drop(v);
     if (how == 0) {
         unwide(v, &v->lines[v->y], v->x);
         line_fill(&v->lines[v->y], v->x, v->cols, b);
@@ -687,6 +696,12 @@ static void csi(Vt *v, char f)
     case 't':
         if (arg(v, 0, 0) == 18)
             reply(v, "\x1b[8;%d;%dt", v->rows, v->cols);
+        else if (arg(v, 0, 0) == 16 && v->cell_w)
+            reply(v, "\x1b[6;%d;%dt", v->cell_h, v->cell_w);
+        else if (arg(v, 0, 0) == 14 && v->cell_w)
+            reply(v, "\x1b[4;%d;%dt", v->rows * v->cell_h, v->cols * v->cell_w);
+        else if (arg(v, 0, 0) == 10 && v->cell_w && arg(v, 1, 0) < 2)
+            v->full = arg(v, 1, 0) ? 1 : -1;
         break;
     }
 }
@@ -695,6 +710,7 @@ static void csi(Vt *v, char f)
 
 void vt_reset(Vt *v)
 {
+    pic_drop(v);
     set_alt(v, false, false);
     v->pen = (VCell){' ', VC_DEFAULT, VC_DEFAULT, 0};
     for (int y = 0; y < v->rows; y++) {
@@ -902,6 +918,17 @@ static void question(Vt *v)
     reply(v, "\x1bP1$r0%sm\x1b\\", b);
 }
 
+static void picture(Vt *v)
+{
+    int cols = 0, rows = 0;
+    if (!pic_order(v, &cols, &rows))
+        return;
+    for (int i = 1; i < rows; i++)
+        index_down(v);
+    v->x = imin(v->x + cols, v->cols - 1);
+    v->wrapnext = false;
+}
+
 static void str_add(Vt *v, char c)
 {
     if (v->slen + 2 > v->scap) {
@@ -910,6 +937,17 @@ static void str_add(Vt *v, char c)
         v->str = xrealloc(v->str, v->scap = v->scap ? v->scap * 2 : 256);
     }
     v->str[v->slen++] = c;
+}
+
+static void str_add_all(Vt *v, const char *s, size_t n)
+{
+    if (v->slen + n + 2 > v->scap) {
+        if (v->slen + n + 2 > OSC_MAX)
+            return;
+        v->str = xrealloc(v->str, v->scap = (v->slen + n + 2) * 2);
+    }
+    memcpy(v->str + v->slen, s, n);
+    v->slen += n;
 }
 
 /* ---- the parser -------------------------------------------------------- */
@@ -932,7 +970,7 @@ static void byte(Vt *v, unsigned char c)
             if (v->state == S_OSC && c == 7)
                 osc(v);
             v->state = S_GROUND;
-        } else if (v->state == S_OSC || (v->asks && v->slen < 8)) {
+        } else if (v->state == S_OSC || v->order || (v->asks && v->slen < 8)) {
             str_add(v, (char)c);
         }
         return;
@@ -941,9 +979,13 @@ static void byte(Vt *v, unsigned char c)
             osc(v);
         else if (v->asks && c == '\\')
             question(v);
+        else if (v->order) /* mpv leaves out the end of its last one */
+            picture(v);
         v->state = S_GROUND;
-        if (c != '\\')
+        if (c != '\\') { /* it had no end, and the Esc began another one */
+            byte(v, 0x1b);
             byte(v, c);
+        }
         return;
     }
 
@@ -990,6 +1032,7 @@ static void byte(Vt *v, unsigned char c)
         } else if (c == 'P' || c == 'X' || c == '^' || c == '_') {
             v->state = S_STR;
             v->asks = c == 'P';
+            v->order = c == '_' && v->cell_w;
             v->slen = 0;
         } else if (c >= 0x20 && c <= 0x2F) {
             v->inter = (char)c;
@@ -1041,6 +1084,14 @@ void vt_write(Vt *v, const char *s, size_t n)
             print(v, c);
             continue;
         }
+        if (v->state == S_STR && v->order && c >= 0x20) { /* the data of a picture is long */
+            size_t k = i + 1;
+            while (k < n && (unsigned char)s[k] >= 0x20)
+                k++;
+            str_add_all(v, s + i, k - i);
+            i = k - 1;
+            continue;
+        }
         byte(v, c);
     }
 }
@@ -1071,6 +1122,7 @@ void vt_free(Vt *v)
         free(v->alt[i].c);
     }
     vt_clear_history(v);
+    pic_drop(v);
     free(v->hist);
     free(v->main);
     free(v->alt);
@@ -1114,6 +1166,8 @@ void vt_resize(Vt *v, int cols, int rows)
         *h = (VLine){0};
     }
     v->hn -= back;
+    if (v->picture && !v->picture->alt)
+        v->picture->line += back;
     for (int i = 0; i < v->rows; i++) {
         int to = i - drop + back;
         if (to >= 0 && to < rows && i < used)

@@ -351,6 +351,188 @@ void scr_no_cursor(int x, int y, int w, int h)
         cur_on = false;
 }
 
+/* ---- pictures ---------------------------------------------------------- */
+
+/* The cells of a picture have this and its number in the place of a letter, until they are sent. */
+enum { PICTURE_CELL = 0x120000, PICTURES = 4, PARTS = 24, FIRST_ID = 0x64636f00 };
+
+typedef struct { int x, y, w, h, from_x, from_y, from_w, from_h, cols, rows; } Part; /* cells; pixels */
+typedef struct {
+    uint64_t serial; /* 0: none */
+    const void *owner;
+    uint32_t id;     /* in the terminal */
+    Part part[PARTS];
+    int n;
+} Shown;
+
+static struct { Picture *p; int x, y; } pictures[PICTURES]; /* that are drawn now */
+static int npictures;
+static Shown on_terminal[PICTURES];
+static int cell_w, cell_h;
+static bool picture_waits;
+
+void scr_picture_cell(int w, int h) { cell_w = w, cell_h = h; }
+int scr_picture_wait(void) { return picture_waits ? 8 : -1; }
+
+void scr_picture(Picture *p, int x, int y, int left, int top, int w, int h)
+{
+    int cols, rows;
+    if (npictures == PICTURES || !cell_w)
+        return;
+    pic_cells(p, cell_w, cell_h, &cols, &rows);
+    for (int j = imax(y, top); j < imin(y + rows, top + h); j++)
+        for (int i = imax(x, left); i < imin(x + cols, left + w); i++)
+            put(i, j, (VCell){PICTURE_CELL + (uint32_t)npictures, role(DK_TEXT), role(DK_BG), 0});
+    pictures[npictures].p = p;
+    pictures[npictures].x = x;
+    pictures[npictures++].y = y;
+}
+
+/* The cells of a picture that are seen, as rectangles. They become spaces. */
+static int picture_parts(int k, Part part[PARTS])
+{
+    const Picture *p = pictures[k].p;
+    uint32_t is = PICTURE_CELL + (uint32_t)k;
+    int n = 0, cols, rows;
+    pic_cells(p, cell_w, cell_h, &cols, &rows);
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++) {
+            if (now[y * W + x].ch != is)
+                continue;
+            int w = 1, h = 1;
+            while (x + w < W && now[y * W + x + w].ch == is)
+                w++;
+            for (bool full = true; full && y + h < H;) {
+                for (int i = 0; i < w && full; i++)
+                    full = now[(y + h) * W + x + i].ch == is;
+                h += full;
+            }
+            for (int j = 0; j < h; j++)
+                for (int i = 0; i < w; i++)
+                    now[(y + j) * W + x + i].ch = ' ';
+            if (n == PARTS)
+                continue;
+            int cx = x - pictures[k].x, cy = y - pictures[k].y;
+            Part a = {.x = x, .y = y, .w = w, .h = h};
+            if (p->cols) { /* made to fill its cells */
+                a.from_x = (int)((int64_t)cx * p->from_w / cols);
+                a.from_y = (int)((int64_t)cy * p->from_h / rows);
+                a.from_w = imax((int)((int64_t)(cx + w) * p->from_w / cols) - a.from_x, 1);
+                a.from_h = imax((int)((int64_t)(cy + h) * p->from_h / rows) - a.from_y, 1);
+                a.cols = w;
+                a.rows = h;
+            } else {
+                a.from_x = cx * cell_w;
+                a.from_y = cy * cell_h;
+                a.from_w = imin(w * cell_w, p->from_w - a.from_x);
+                a.from_h = imin(h * cell_h, p->from_h - a.from_y);
+            }
+            a.from_x += p->from_x;
+            a.from_y += p->from_y;
+            part[n++] = a;
+        }
+    return n;
+}
+
+static void add(const char *s, size_t n);
+static void adds(const char *s);
+
+static void remove_picture(Shown *s)
+{
+    char b[64];
+    snprintf(b, sizeof b, "\x1b_Ga=d,d=I,i=%u,q=2\x1b\\", s->id);
+    if (s->serial)
+        adds(b);
+    s->serial = 0;
+}
+
+static void add_parts(Shown *s, const Part *part, int n)
+{
+    char b[240];
+    for (int i = 0; i < n; i++) {
+        const Part *a = &part[i];
+        snprintf(b, sizeof b, "\x1b[%d;%dH\x1b_Ga=p,i=%u,p=%d,x=%d,y=%d,w=%d,h=%d,", a->y + 1, a->x + 1, s->id, i + 1,
+                 a->from_x, a->from_y, a->from_w, a->from_h);
+        adds(b);
+        if (a->cols) {
+            snprintf(b, sizeof b, "c=%d,r=%d,", a->cols, a->rows);
+            adds(b);
+        }
+        adds("C=1,q=2\x1b\\");
+    }
+    for (int i = n; i < s->n; i++) {
+        snprintf(b, sizeof b, "\x1b_Ga=d,d=i,i=%u,p=%d,q=2\x1b\\", s->id, i + 1);
+        adds(b);
+    }
+    memcpy(s->part, part, (size_t)n * sizeof *part);
+    s->n = n;
+}
+
+static bool give_picture(Picture *p, Shown *to)
+{
+    static uint32_t ids;
+    char name[PIC_NAME], b[240];
+    if (!pic_give(p, name))
+        return false;
+    char *text = base64(name, strlen(name));
+    *to = (Shown){.serial = p->serial, .owner = p->owner, .id = FIRST_ID + ids++ % 128};
+    snprintf(b, sizeof b, "\x1b_Ga=t,t=s,f=%d,s=%d,v=%d,S=%zu,i=%u,q=2%s;%s\x1b\\", p->format, p->w, p->h, p->size, to->id,
+             p->packed ? ",o=z" : "", text);
+    adds(b);
+    free(text);
+    return true;
+}
+
+/* What is on the terminal becomes what was drawn. The new one comes before the old one goes. */
+static void add_pictures(void)
+{
+    Shown next[PICTURES] = {{0}};
+    picture_waits = false;
+    for (int i = 0; i < PICTURES && all; i++) /* the screen was emptied */
+        remove_picture(&on_terminal[i]);
+    for (int k = 0; k < npictures; k++) {
+        const Picture *p = pictures[k].p;
+        Part part[PARTS];
+        memset(part, 0, sizeof part);
+        int n = picture_parts(k, part), has = 0;
+        while (has < PICTURES && !(on_terminal[has].serial && on_terminal[has].owner == p->owner))
+            has++;
+        Shown *was = has < PICTURES ? &on_terminal[has] : NULL;
+        if (!n)
+            continue;
+        if (was && was->serial == p->serial) {
+            if (was->n != n || memcmp(was->part, part, (size_t)n * sizeof *part) != 0)
+                add_parts(was, part, n);
+            next[k] = *was;
+            was->serial = 0;
+        } else if (pic_busy()) { /* the terminal is behind: this one is left out, if another comes */
+            picture_waits = true;
+            if (was && was->n == n && memcmp(was->part, part, (size_t)n * sizeof *part) == 0) {
+                next[k] = *was;
+                was->serial = 0;
+            }
+        } else if (give_picture(pictures[k].p, &next[k])) {
+            add_parts(&next[k], part, n);
+        }
+    }
+    for (int i = 0; i < PICTURES; i++)
+        remove_picture(&on_terminal[i]);
+    memcpy(on_terminal, next, sizeof next);
+    npictures = 0;
+}
+
+void scr_no_pictures(void)
+{
+    out_len = 0;
+    for (int i = 0; i < PICTURES; i++)
+        remove_picture(&on_terminal[i]);
+    if (out_len)
+        term_write(out, out_len);
+    pic_forget();
+    npictures = 0;
+    picture_waits = false;
+}
+
 /* ---- sending ----------------------------------------------------------- */
 
 static void add(const char *s, size_t n)
@@ -444,6 +626,7 @@ void scr_flush(void)
     size_t start = out_len;
     if (all)
         adds("\x1b[0m\x1b[2J");
+    add_pictures();
     VCell pen = {0};
     bool have_pen = false;
     for (int y = 0; y < H; y++) {

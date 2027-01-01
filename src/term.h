@@ -13,7 +13,7 @@ enum { /* keys without a character live above the Unicode range */
     K_F1, K_F2, K_F3, K_F4, K_F5, K_F6, K_F7, K_F8, K_F9, K_F10, K_F11, K_F12
 };
 
-typedef enum { EV_NONE, EV_KEY, EV_MOUSE, EV_PASTE, EV_RESIZE, EV_GONE, EV_QUIT } EventType;
+typedef enum { EV_NONE, EV_KEY, EV_MOUSE, EV_PASTE, EV_RESIZE, EV_CELL, EV_GONE, EV_QUIT } EventType;
 typedef enum { MA_DOWN, MA_UP, MA_MOVE, MA_WHEEL } MouseAction;
 
 typedef struct Event {
@@ -32,6 +32,14 @@ typedef struct Event {
 bool term_init(bool background);
 /* Asks the terminal whether it has all the colors, before it is taken into use. */
 bool term_all_colors(void);
+/* The same about pictures: can it show one from the shared memory? Tells the pixels of a cell. */
+bool term_pictures(int *cell_w, int *cell_h);
+/* Is it worth asking? Not over ssh, where there is no shared memory, nor from those that would
+ * take the question for something else. */
+bool term_may_show_pictures(void);
+/* Asks for the pixels of a cell again, because the letters may be of another size now. When the
+ * answer comes, there is an EV_CELL with them in x and y. */
+void term_ask_cell(void);
 /* Takes a terminal into use, and gives it back as it was. In between there may be
  * none: then nothing is read and what is written is thrown away. */
 bool term_attach(int from, int to, bool mouse);

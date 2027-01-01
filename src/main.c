@@ -50,7 +50,7 @@
 #include "text.h"
 #include "zen.h"
 
-#define VERSION "0.59.0"
+#define VERSION "0.63.0"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -70,6 +70,9 @@ static const char usage[] =
     "      --config         print the settings file with every setting explained, and exit\n"
     "      --colors N       0, 16, 256 or 24bit; normally detected\n"
     "      --ascii          draw lines with ASCII characters\n"
+    "      --experimental-graphics\n"
+    "                       real pictures of programs, also with graphics = no in the settings;\n"
+    "                       dcos does not start in a terminal that cannot show them\n"
     "  -h, --help           show this help\n"
     "  -V, --version        show the version\n\n"
     "Without --temp, dcos goes back to the session that was left with Ctrl+Space d,\n"
@@ -146,6 +149,7 @@ static bool split_moved, panel_moved; /* which of the widths is to be saved */
 static uint64_t split_save_at; /* it was changed, and is saved then; or 0 */
 static Pane *previous;     /* the one that had the keys on another tab before, or NULL */
 static Pane *saver;        /* dcsaver over everything, or NULL */
+static Pane *film;         /* a video over everything, or NULL. It is one of the panes: see look_after_film */
 static int saver_after;    /* minutes without a key, or 0 */
 static uint64_t touched;   /* the last key */
 static uint64_t gleam_at;  /* when a gleam began to go over the names of dc programs */
@@ -333,6 +337,8 @@ static bool both(void)
 /* Where a program is, or would be if its tab were chosen. */
 static Area area(const Pane *p)
 {
+    if (film && p == film)
+        return (Area){0, 0, W, H};
     int was = cur_tab, i = tab_index(p);
     cur_tab = i < 0 ? cur_tab : i; /* the place of the panel depends on it */
     Area a = field();
@@ -2359,6 +2365,18 @@ static void draw_tabs(Span s)
     }
 }
 
+/* The picture of a program moves with its text. */
+static void draw_picture(const Pane *p, Area a)
+{
+    const Vt *v = p->vt;
+    Picture *pic = v->picture;
+    if (pic && pic->shown && pic->alt == v->on_alt) {
+        int64_t y = pic->alt ? pic->line : pic->line - (int64_t)v->pushed + p->view;
+        if (y > -2000 && y < a.h)
+            scr_picture(pic, a.x + pic->x, a.y + (int)y, a.x, a.y, a.w, a.h);
+    }
+}
+
 static void draw_cells(const Pane *p, Area a)
 {
     static const VCell empty = {' ', VC_DEFAULT, VC_DEFAULT, 0};
@@ -2917,6 +2935,7 @@ static void draw_program(Pane *p)
         draw_title(p);
     }
     draw_cells(p, a);
+    draw_picture(p, a);
     draw_signs(p, a);
     if (p->view) {
         char t[32];
@@ -4391,6 +4410,8 @@ static void draw_cards(void)
     }
 }
 
+static void look_after_film(void);
+
 static void draw(void)
 {
     icons_use(icons && !ascii_only);
@@ -4406,6 +4427,16 @@ static void draw(void)
     if (saver) {
         draw_cells(saver, (Area){0, 0, W, H});
         saver->changed = false;
+        scr_flush();
+        return;
+    }
+    look_after_film();
+    if (film) {
+        keys_box.n = 0;
+        draw_cells(film, area(film));
+        draw_picture(film, area(film));
+        film->changed = false;
+        draw_cards();
         scr_flush();
         return;
     }
@@ -5626,10 +5657,45 @@ static void scroll_back(int by)
         p->view = iclamp(p->view + by, 0, vt_history(p->vt));
 }
 
+/* ---- a video over everything ------------------------------------------- */
+
+static void set_film(Pane *p)
+{
+    film = p;
+    fit_panes();
+    dirty = true;
+}
+
+/* It ends when something else is to be seen, and when the video does. */
+static void look_after_film(void)
+{
+    for (int i = 0; i < npanes; i++) { /* ugtubes asks for it by itself */
+        Pane *p = panes[i];
+        if (p->vt->full > 0 && p == pane() && p->vt->on_alt && !film)
+            set_film(p);
+        else if (p->vt->full < 0 && p == film)
+            set_film(NULL);
+        p->vt->full = 0;
+    }
+    if (film && !(npanes && film == pane() && in_program && mode == M_MAIN && !prefixed && !reading.p && film->vt->on_alt
+                  && pane_cell_w && W >= MIN_W && H >= MIN_H))
+        set_film(NULL);
+}
+
+/* mpv has f for this, but can do nothing with it in a terminal. It gets the key too: it may be a
+ * letter of something that is written there. */
+static void film_key(const Event *ev, Pane *p)
+{
+    if (film ? ev->key == 'f' || ev->key == K_ESC : ev->key == 'f' && pane_cell_w && p->vt->on_alt && p->vt->picture && pane_runs(p, "mpv"))
+        set_film(film ? NULL : p);
+}
+
 static void send_key(const Event *ev)
 {
     char b[32];
     Pane *p = pane();
+    if (!ev->mods && !p->told)
+        film_key(ev, p);
     if (p->told) {
         if (ev->key == K_ENTER || ev->key == K_ESC || ev->key == 'q')
             close_current();
@@ -7942,6 +8008,13 @@ static void mouse(const Event *ev)
     }
     if (W < MIN_W || H < MIN_H || cards_mouse(ev) || mode == M_PROMPT)
         return;
+    look_after_film();
+    if (film) {
+        char b[32];
+        int n = vt_mouse(film->vt, ev->act, ev->btn, ev->wheel, ev->mods, iclamp(ev->x, 0, W - 1), iclamp(ev->y, 0, H - 1), b);
+        pane_send(film, b, (size_t)n);
+        return;
+    }
     if (mode == M_CONFIRM) {
         int x = ev->x - answers_x;
         for (int i = 0; ev->act == MA_DOWN && ev->y == H - 1 && x >= 0 && i < nanswers; x -= answer_width(i++))
@@ -8236,6 +8309,7 @@ static void leave_client(char what)
     close_sessions();
     close_saver(); /* it would draw for nobody */
     term_unwatch(client);
+    scr_no_pictures();
     term_detach();
     session_say(client, what);
     close(client);
@@ -8323,6 +8397,7 @@ static void go_to_session(const char *name)
     } else if (strcmp(to, session_called()) != 0) {
         close_saver();
         term_unwatch(client);
+        scr_no_pictures();
         term_detach();
         session_switch(client, to);
         close(client);
@@ -8885,6 +8960,73 @@ static void take_order(int fd, Order *o)
     dirty |= drawn;
 }
 
+/* The pixels of a cell in a terminal that shows pictures, or 0. */
+static bool graphics = true;  /* auto; false: never */
+static int can_w, can_h;      /* those of this terminal, also when the setting is no; or 0 */
+
+static void use_pictures(int cell_w, int cell_h)
+{
+    if (cell_w) {
+        can_w = cell_w;
+        can_h = cell_h;
+    }
+    pane_cell_w = cell_w;
+    pane_cell_h = cell_w ? cell_h : 0;
+    scr_picture_cell(pane_cell_w, pane_cell_h);
+}
+
+/* mpv 0.40 uses freed memory when its window changes: it crashes, in any terminal. 0.41 does not.
+ * It is asked behind the scenes, because mpv takes a while to start, and only when there is a video. */
+static int mpv_fd = -1;
+static pid_t mpv_pid;
+static char mpv_said[1024];
+
+static void mpv_told(void *ctx)
+{
+    size_t have = strlen(mpv_said);
+    char rest[512];
+    bool room = have < sizeof mpv_said - 1;
+    ssize_t n = read(mpv_fd, room ? mpv_said + have : rest, room ? sizeof mpv_said - 1 - have : sizeof rest);
+    (void)ctx;
+    if (n > 0 && room)
+        mpv_said[have + (size_t)n] = 0;
+    if (n > 0 || (n < 0 && (errno == EAGAIN || errno == EINTR)))
+        return;
+    term_unwatch(mpv_fd);
+    close(mpv_fd);
+    mpv_fd = -1;
+    child_left(mpv_pid);
+    const char *s = strstr(mpv_said, "mpv v0.40.");
+    if (!s)
+        s = strstr(mpv_said, "mpv 0.40.");
+    if (s && !strchr("-+", s[strcspn(s + 4, " \n-+") + 4])) /* what was made after it may be good */
+        notice(true, "mpv 0.40 crashes when its window changes size. Get mpv 0.41 or newer for videos");
+}
+
+static void check_mpv(void)
+{
+    static bool asked;
+    static uint64_t at;
+    const char *argv[] = {"mpv", "--no-config", "--version", NULL};
+    bool video = false;
+    if (!pane_cell_w || asked || now_ms() < at)
+        return;
+    for (int i = 0; i < npanes && !video; i++)
+        if (panes[i]->vt->picture && panes[i]->vt->on_alt) {
+            video = pane_runs(panes[i], "mpv") || pane_runs(panes[i], "ugtubes");
+            at = now_ms() + 1000;
+        }
+    if (!video)
+        return;
+    asked = true;
+    mpv_fd = child_start("/", argv, 1, &mpv_pid);
+    if (mpv_fd >= 0 && !term_watch(mpv_fd, mpv_told, NULL)) {
+        close(mpv_fd);
+        mpv_fd = -1;
+        child_left(mpv_pid);
+    }
+}
+
 static void new_client(void *ctx)
 {
     static Hello h;
@@ -8922,6 +9064,8 @@ static void new_client(void *ctx)
         }
     }
     color_bits = h.bits;
+    can_w = can_h = 0; /* another terminal */
+    use_pictures(h.cell_w, h.cell_h);
     scr_ascii(ascii_only = h.ascii);
     if (h.prefix[0])
         set_prefix(h.prefix);
@@ -9003,7 +9147,7 @@ static struct {
     int usual, least, most;
     char was[96];            /* what the file said the last time */
 } settings[] = {
-    {.key = "theme"}, {.key = "prefix"}, {.key = "tabs"}, {.key = "files"}, {.key = "panel"}, {.key = "panel_parts"}, {.key = "borders"}, {.key = "panel_folded"},
+    {.key = "theme"}, {.key = "prefix"}, {.key = "tabs"}, {.key = "files"}, {.key = "panel"}, {.key = "panel_parts"}, {.key = "borders"}, {.key = "panel_folded"}, {.key = "graphics"},
     {"panel_width", NULL, &panel_width, 26, 20, 60, ""}, {"zoom_panel", &zoom_panel, NULL, 1, 0, 1, ""}, {"split", NULL, &split, 40, 15, 80, ""},
     {"hidden", &files.hidden, NULL, 0, 0, 1, ""}, {"load", &show_load, NULL, 1, 0, 1, ""},
     {"song", &show_song, NULL, 1, 0, 1, ""}, {"visualizer", &visualizer, NULL, 1, 0, 1, ""},
@@ -9082,6 +9226,10 @@ static const char *read_settings(bool first)
                 panel_fold_choose("");
             panel_folded(after, sizeof after);
             old = to + (strcmp(before, after) != 0);
+        } else if (i == 8) {
+            old = graphics;
+            good = !v[0] || strcasecmp(v, "auto") == 0 || strcasecmp(v, "no") == 0;
+            to = graphics = strcasecmp(v, "no") != 0;
         } else if (i == 5) {
             good = panel_choose(v);
             if (!good)
@@ -9110,8 +9258,16 @@ static const char *read_settings(bool first)
 
 static void take_settings(void)
 {
-    bool git = show_git, hidden = files.hidden;
+    bool git = show_git, hidden = files.hidden, pictures = graphics;
     const char *problem = read_settings(false);
+    if (pictures != graphics) {
+        scr_no_pictures();
+        use_pictures(graphics ? can_w : 0, can_h);
+        if (pane_cell_w) /* the letters may be of another size now */
+            term_ask_cell();
+        fit_panes();
+        scr_redraw();
+    }
     if (applied) {
         use_theme(theme_pick);
         if (windowed)
@@ -9224,6 +9380,7 @@ static const struct {
     {"Panel", "docker_news", "Trouble in Docker", S_YES, NULL, NULL, NULL, 0, {"Tells when a container ends with an error, starts again and again or gets", "unhealthy."}},
     {"Last line", "load", "Load", S_YES, NULL, NULL, NULL, 0, {"The processor and the memory, when the panel does not tell them.", ""}},
     {"Last line", "song", "Song", S_YES, NULL, NULL, NULL, 0, {"What dcamp plays, when the panel does not tell it.", ""}},
+    {"Programs", "graphics", "Videos and pictures", S_ONE, "auto no", "auto", NULL, 0, {"Real pictures in kitty and Ghostty on this computer. If they do not come", "with auto, leave dcos with its key and d, and start it again."}},
     {"Programs", "quiet", "Tell of silence after", S_NUMBER, "seconds", NULL, "never", 5, {"The tab of a program that you do not see says quiet, when it has written", "something and then stopped."}},
     {"Programs", "saver", "Screensaver after", S_NUMBER, "minutes", NULL, "never", 5, {"dcsaver starts when no key has been pressed for so long.", ""}},
     {"Programs", "notices", "Cards stay for", S_NUMBER, "seconds", NULL, "no cards", 1, {"Messages, and commands that got ready in another tab. Without cards they", "are on the last line only."}},
@@ -9840,6 +9997,10 @@ static void save_session(State *s, int old)
     state_num(s, "W", W);
     state_num(s, "H", H);
     state_num(s, "color_bits", color_bits);
+    state_num(s, "cell_w", pane_cell_w);
+    state_num(s, "cell_h", pane_cell_h);
+    state_num(s, "can_w", can_w);
+    state_num(s, "can_h", can_h);
     state_num(s, "ascii", ascii_only);
     state_num(s, "painted", painted);
     state_str(s, "theme", theme_pick < 0 ? "shared" : dk_theme_get(theme_pick)->name);
@@ -10012,6 +10173,14 @@ static bool load_session(State *s, Taken *to)
             H = iclamp((int)f.num, 0, 20000);
         } else if (!strcmp(k, "color_bits")) {
             color_bits = (int)f.num;
+        } else if (!strcmp(k, "cell_w")) {
+            pane_cell_w = iclamp((int)f.num, 0, 1000);
+        } else if (!strcmp(k, "cell_h")) {
+            use_pictures(pane_cell_w, iclamp((int)f.num, 0, 1000));
+        } else if (!strcmp(k, "can_w")) {
+            can_w = iclamp((int)f.num, 0, 1000);
+        } else if (!strcmp(k, "can_h")) {
+            can_h = iclamp((int)f.num, 0, 1000);
         } else if (!strcmp(k, "ascii")) {
             ascii_only = f.num != 0;
         } else if (!strcmp(k, "painted")) {
@@ -10213,6 +10382,8 @@ static void update(void)
     } else {
         save_split();
         close_saver();
+        scr_no_pictures();
+        scr_redraw(); /* if this one goes on after all */
         if (reading.p)
             stop_reading();
         if (mouse_back)
@@ -10350,7 +10521,7 @@ static int take_over(const char *number, bool check, bool back)
 }
 
 /* What the command line asks for. */
-typedef struct { const char *folder, *layout, *theme, *prefix; bool mouse, check, only_list, temporary, named, guessed; } Start;
+typedef struct { const char *folder, *layout, *theme, *prefix; bool mouse, check, only_list, temporary, named, guessed, pictures; } Start;
 
 /* Goes to the session, or begins one. Returns -1 to go on in it, or an exit code. */
 /* The programs know where they are, so that dcos --do in them finds this session. */
@@ -10407,6 +10578,18 @@ static int begin(const Start *how, bool *changed)
     hello.mouse = how->mouse;
     hello.check = how->check;
     hello.ascii = ascii_only;
+    if (how->pictures || (graphics && term_may_show_pictures())) { /* the terminal itself is asked */
+        int w = 0, h = 0;
+        if (!term_pictures(&w, &h) && how->pictures) {
+            fputs("dcos: --experimental-graphics: this terminal cannot show pictures.\n"
+                  "It has to know the graphics protocol of kitty and be on this computer, not behind ssh:\n"
+                  "kitty and Ghostty do. Start dcos in one of them, or without the option.\n", stderr);
+            free(start_dir);
+            return 1;
+        }
+        hello.cell_w = (uint16_t)imin(w, 1000);
+        hello.cell_h = (uint16_t)imin(h, 1000);
+    }
     if (how->layout)
         snprintf(hello.layout, sizeof hello.layout, "%s", how->layout);
     if (how->theme)
@@ -10479,6 +10662,8 @@ static int begin(const Start *how, bool *changed)
         perror("dcos");
         return 1;
     }
+    if (listener < 0)
+        use_pictures(hello.cell_w, hello.cell_h);
     if (listener >= 0)
         term_watch(listener, new_client, NULL);
     else if (how->layout)
@@ -10506,7 +10691,7 @@ int main(int argc, char **argv)
     const char *folder = NULL, *layout = NULL, *theme = NULL, *prefix = NULL, *settings_problem = NULL;
     bool check = false, only_list = false, temporary = false;
     const char *take = NULL; /* from another version: see take_over */
-    bool take_check = false, take_back = false, named = false, status = false, json = false;
+    bool take_check = false, take_back = false, named = false, status = false, json = false, pictures = false;
     int bits = -1, ascii = -1;
 
     dk_load(&shared);
@@ -10556,6 +10741,9 @@ int main(int argc, char **argv)
             return 0;
         } else if (!strcmp(a, "--ascii")) {
             ascii = 1;
+            keep_arg(a);
+        } else if (!strcmp(a, "--experimental-graphics")) {
+            pictures = true;
             keep_arg(a);
         } else if (!strcmp(a, "-t") || !strcmp(a, "--theme") || !strcmp(a, "--prefix") || !strcmp(a, "--colors")) {
             if (!v)
@@ -10612,7 +10800,7 @@ int main(int argc, char **argv)
     scr_ascii(ascii_only = ascii == 1 || shared.ascii == 1);
 
     bool changed = false;
-    int code = take ? take_over(take, take_check, take_back) : begin(&(Start){folder, layout, theme, prefix, shared.mouse != 0, check, only_list, temporary, named, bits < 0 && shared.color < 0}, &changed);
+    int code = take ? take_over(take, take_check, take_back) : begin(&(Start){folder, layout, theme, prefix, shared.mouse != 0, check, only_list, temporary, named, bits < 0 && shared.color < 0, pictures}, &changed);
     if (code >= 0)
         return code;
     notify_fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
@@ -10640,6 +10828,7 @@ int main(int argc, char **argv)
 
     uint64_t drawn = 0, load_at = 0, turn_at = 0, levels_at = 0, theme_at = 0; /* when to read them next */
     uint64_t born = now_ms(), answer_at = 0; /* when a program began to answer a key, or 0 */
+    uint64_t picture_at = 0;                 /* when to try again to give one to the terminal */
     bool begun = false, asked = false;      /* a key has gone, and its answer has not been drawn */
     if (take)
         begun = true;
@@ -10655,6 +10844,8 @@ int main(int argc, char **argv)
         look_after_modules();
         tell_waiters(NULL, false);
         look_after_saver();
+        look_after_film();
+        check_mpv();
         tell_new_parts();
         if (update_asked)
             update();
@@ -10685,6 +10876,10 @@ int main(int argc, char **argv)
         if (turn_at && t >= turn_at) {
             dirty = true;
             turn_at = 0;
+        }
+        if (picture_at && t >= picture_at) {
+            dirty = true;
+            picture_at = 0;
         }
         int turn = turn_wait(t), gleam = gleam_wait(t), second = second_wait(t), clocks = modules_wait(t);
         if (clocks >= 0)
@@ -10795,6 +10990,7 @@ int main(int argc, char **argv)
             draw();
             dirty = false;
             drawn = t;
+            picture_at = scr_picture_wait() < 0 ? 0 : t + (uint64_t)scr_picture_wait();
             if (answer_at)
                 asked = false, answer_at = 0;
         } else if (dirty) {
@@ -10835,6 +11031,8 @@ int main(int argc, char **argv)
             wait = (int)(split_save_at - t);
         if (soon >= 0 && (wait < 0 || wait > soon))
             wait = soon;
+        if (picture_at && (wait < 0 || t + (uint64_t)wait > picture_at))
+            wait = (int)(picture_at - t);
         if (ncards && term_attached() && (wait < 0 || t + (uint64_t)wait > cards_at))
             wait = (int)(cards_at - t);
         if (turn_at && (wait < 0 || t + (uint64_t)wait > turn_at))
@@ -10877,9 +11075,19 @@ int main(int argc, char **argv)
         case EV_PASTE: pasted(&ev); dirty = asked = true; break;
         case EV_RESIZE:
             term_size(&W, &H);
+            if (pane_cell_w) /* the letters may be of another size too */
+                term_ask_cell();
             fit_panes();
             scr_redraw();
             dirty = true;
+            break;
+        case EV_CELL:
+            if (pane_cell_w && (ev.x != pane_cell_w || ev.y != pane_cell_h)) {
+                use_pictures(imin(ev.x, 1000), imin(ev.y, 1000));
+                fit_panes();
+                scr_redraw();
+                dirty = true;
+            }
             break;
         case EV_GONE:
             if (listener >= 0)
@@ -10907,6 +11115,7 @@ int main(int argc, char **argv)
     search_stop();
     sound_stop();
     leave_client(SAY_ENDED);
+    scr_no_pictures();
     term_detach();
     return 0;
 }
