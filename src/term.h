@@ -34,6 +34,9 @@ bool term_init(bool background);
 bool term_all_colors(void);
 /* The same about pictures: can it show one from the shared memory? Tells the pixels of a cell. */
 bool term_pictures(int *cell_w, int *cell_h);
+/* Is it worth asking? Not over ssh, where there is no shared memory, nor from those that would
+ * take the question for something else. */
+bool term_may_show_pictures(void);
 /* Asks for the pixels of a cell again, because the letters may be of another size now. When the
  * answer comes, there is an EV_CELL with them in x and y. */
 void term_ask_cell(void);

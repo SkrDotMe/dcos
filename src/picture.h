@@ -1,4 +1,4 @@
-/* picture.h - real pictures in a program, such as the video of mpv (--experimental-graphics).
+/* picture.h - real pictures in a program, such as the video of mpv (graphics = auto).
  *
  * A program sends them with the graphics protocol of kitty. They do not go through to the
  * terminal: dcos takes the picture, and the screen shows the parts of it that are not under

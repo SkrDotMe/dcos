@@ -223,6 +223,15 @@ bool term_all_colors(void)
            && (strstr(b, "8;2;1;2;3") || strstr(b, "8:2::1:2:3") || strstr(b, "8:2:1:2:3"));
 }
 
+bool term_may_show_pictures(void)
+{
+    const char *term = getenv("TERM");
+    if (!term || getenv("SSH_CONNECTION") || getenv("SSH_TTY") || getenv("TMUX") || getenv("STY"))
+        return false; /* to tmux the question is a title */
+    return strcmp(term, "linux") != 0 && strcmp(term, "dumb") != 0 && strncmp(term, "tmux", 4) != 0
+           && strncmp(term, "screen", 6) != 0;
+}
+
 bool term_pictures(int *cell_w, int *cell_h)
 {
     char name[PIC_NAME], ask[256], b[512], *text;

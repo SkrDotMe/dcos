@@ -786,7 +786,7 @@ cannot be detached and ends with its terminal. A dcos inside dcos cannot be eith
 
 ```
 $ dcos --status
-dcos 0.61.0, detached
+dcos 0.62.0, detached
 
 TAB  PROGRAM     CPU   MEMORY
 1    shell      0.0%    5.1 M
@@ -805,7 +805,7 @@ of its numbers, and `tab` is what [`--do`](#orders-from-scripts) understands:
 
 ```json
 {
-  "version": "0.61.0",
+  "version": "0.62.0",
   "session": "default",
   "detached": true,
   "seconds": 3.0,
@@ -967,6 +967,7 @@ marks = yes           # no leaves out how the commands in a shell ended
 follow_shell = yes    # no keeps the files where they are when you use cd in a shell
 shine = yes           # no leaves the names of the dc programs plain
 dim = yes             # no draws the sides without the keys as bright as the other
+graphics = auto       # videos and pictures, if the terminal can show them; or no
 quiet = 10            # seconds of silence before a tab says so, 0 never
 notices = 8           # seconds that a card is seen (0-3600), 0 only the last line
 saver = 0             # minutes without a key before dcsaver starts, 0 never
@@ -1204,13 +1205,9 @@ session. A `dcos --temp` has no session, so it does not get any.
 | `~/.local/state/dcos/parts` | the parts of the panel that you have been given |
 | `~/.cache/dcos/programs` | the programs that were found |
 
-### Videos and pictures (experimental)
+### Videos and pictures
 
-```sh
-dcos --experimental-graphics
-```
-
-With this option a program can show real pictures in its own place, and a video plays in a
+In kitty and Ghostty a program can show real pictures in its own place, and a video plays in a
 shell:
 
 ```sh
@@ -1229,22 +1226,25 @@ For the whole screen the window of the terminal has to fill it, and a program ca
 Press `Ctrl+Enter` in Ghostty or `Ctrl+Shift+F11` in kitty, or start it so:
 
 ```sh
-ghostty --fullscreen -e dcos --experimental-graphics
-kitty --start-as=fullscreen dcos --experimental-graphics
+ghostty --fullscreen -e dcos
+kitty --start-as=fullscreen dcos
 ```
 
 - The terminal has to know the graphics protocol of kitty, and be on the same computer: kitty and
-  Ghostty do. dcos asks the terminal when it starts, and in one that cannot, such as GNOME
-  Terminal, it tells so and does not start.
+  Ghostty do. dcos asks the terminal when it starts or comes back. In one that cannot, such as
+  GNOME Terminal, over ssh and in tmux, all is as without pictures.
+- `graphics = no` in the settings turns this off, and `graphics = auto` on again. If the pictures
+  do not come then, detach (`Ctrl+Space d`) and start dcos again.
+- `dcos --experimental-graphics` is for finding out why there are no pictures: it asks also with
+  `graphics = no`, over ssh and in tmux, and if the terminal cannot show them, it tells so and
+  does not start.
 - mpv has to be 0.41 or newer. 0.40, which Debian 13 has, crashes when its window changes size,
-  with or without dcos, and dcos warns of it when it starts. If there is no newer one, divide the
+  with or without dcos, and dcos warns of it when the first video starts. If there is no newer one, divide the
   tab first and then start the video so that it does not hear of new sizes. It is then cut, not
   made smaller, if its place gets smaller, and `f` does not make it larger:
   `env --block-signal=WINCH mpv --vo=kitty --vo-kitty-use-shm=yes video.mp4`
 - Without `--vo-kitty-use-shm=yes` all pixels are written as text, which is many times slower.
 - A program has one picture at a time. Animations and pictures from files are not shown.
-- The option is for the terminal that dcos is started in, so give it each time. Without it
-  nothing is different from before.
 
 ## Good to know
 
@@ -1293,7 +1293,7 @@ kitty --start-as=fullscreen dcos --experimental-graphics
 | `src/own.c` | the user's own actions |
 | `src/pane.c` | a program on a pseudo-terminal |
 | `src/vt.c` | the terminal emulator |
-| `src/picture.c` | pictures of programs, for `--experimental-graphics` |
+| `src/picture.c` | pictures of programs, for `graphics = auto` |
 | `src/text.c` | finding and copying in what a program has written |
 | `src/status.c` | what the session and its programs use |
 | `src/session.c` | the background process, its connection to a terminal, and orders to it |

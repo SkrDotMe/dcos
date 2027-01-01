@@ -1,4 +1,4 @@
-.TH DCOS 1 "January 2027" "dcos 0.61.0"
+.TH DCOS 1 "January 2027" "dcos 0.62.0"
 .SH NAME
 dcos \- the dc programs and your files in one terminal
 .SH SYNOPSIS
@@ -120,18 +120,9 @@ Normally detected.
 Draw lines with ASCII characters.
 .TP
 .B \-\-experimental\-graphics
-Show the pictures of programs in their own places, such as a video of
-.BR "mpv \-\-vo=kitty \-\-vo\-kitty\-use\-shm=yes" .
-The terminal has to know the graphics protocol of kitty and be on the same computer: kitty and
-Ghostty do. dcos asks it, and does not start if it cannot.
-mpv has to be 0.41 or newer, because 0.40 crashes when its window changes size. dcos warns of it.
-.B f
-in mpv gives the video the whole window, and
-.BR f ,
-.B Esc
-or Ctrl+Space brings the rest back. A program can ask for the same with CSI 10 ; 1 t, as
-.B f
-in ugtubes does.
+Show the pictures of programs also with
+.B graphics = no
+in the settings, and do not start if the terminal cannot show them. See PICTURES.
 .TP
 .BR \-h ", " \-\-help ", " \-V ", " \-\-version
 Show the help or the version.
@@ -269,7 +260,7 @@ The exit code is 0 when it was done, 1 when it could not be, and 2 when the orde
 .SH FILES
 .TP
 .I ~/.config/dcos/config
-.BR theme ", " prefix ", " files " (tab, window or side), " panel " (right, low, left, top or none), " split " (15\-80, per cent), " hidden ", " load ", " song ", " visualizer ", " docker_news " and " git " (yes or no), " docker_top " (0\-9), " quiet " (seconds), " history " (lines), " notices " (seconds) and " saver " (minutes),"
+.BR theme ", " prefix ", " files " (tab, window or side), " panel " (right, low, left, top or none), " split " (15\-80, per cent), " hidden ", " load ", " song ", " visualizer ", " docker_news " and " git " (yes or no), " docker_top " (0\-9), " graphics " (auto or no), " quiet " (seconds), " history " (lines), " notices " (seconds) and " saver " (minutes),"
 and others, as
 .IR "key = value" .
 .B dcos \-\-config
@@ -318,6 +309,25 @@ At the side the parts of the dc programs that follow each other are in the order
 At the side a click on the name of a part folds it to one line and opens it again.
 .B panel_folded
 keeps those that are folded: system, docker, task, zen, folio, war, rss, song and programs, or none.
+.SH PICTURES
+With
+.B graphics = auto
+in the settings, which is the default, programs show real pictures in their own places, such as a video of
+.BR "mpv \-\-vo=kitty \-\-vo\-kitty\-use\-shm=yes" .
+The terminal has to know the graphics protocol of kitty and be on the same computer: kitty and
+Ghostty do. dcos asks it when it starts or comes back, but not over ssh or in tmux.
+With
+.B no
+there are none.
+.PP
+mpv has to be 0.41 or newer, because 0.40 crashes when its window changes size. dcos warns of it.
+.B f
+in mpv gives the video the whole window, and
+.BR f ,
+.B Esc
+or Ctrl+Space brings the rest back. A program can ask for the same with CSI 10 ; 1 t, as
+.B f
+in ugtubes does.
 .SH BORDERS
 When a tab has many programs,
 .B borders

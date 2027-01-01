@@ -49,7 +49,7 @@
 #include "text.h"
 #include "zen.h"
 
-#define VERSION "0.61.0"
+#define VERSION "0.62.0"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -70,8 +70,8 @@ static const char usage[] =
     "      --colors N       0, 16, 256 or 24bit; normally detected\n"
     "      --ascii          draw lines with ASCII characters\n"
     "      --experimental-graphics\n"
-    "                       show the pictures of programs, such as a video of mpv --vo=kitty,\n"
-    "                       in kitty or Ghostty; dcos does not start in a terminal that cannot\n"
+    "                       real pictures of programs, also with graphics = no in the settings;\n"
+    "                       dcos does not start in a terminal that cannot show them\n"
     "  -h, --help           show this help\n"
     "  -V, --version        show the version\n\n"
     "Without --temp, dcos goes back to the session that was left with Ctrl+Space d,\n"
@@ -8840,15 +8840,22 @@ static void take_order(int fd, Order *o)
 }
 
 /* The pixels of a cell in a terminal that shows pictures, or 0. */
+static bool graphics = true;  /* auto; false: never */
+static int can_w, can_h;      /* those of this terminal, also when the setting is no; or 0 */
+
 static void use_pictures(int cell_w, int cell_h)
 {
+    if (cell_w) {
+        can_w = cell_w;
+        can_h = cell_h;
+    }
     pane_cell_w = cell_w;
     pane_cell_h = cell_w ? cell_h : 0;
     scr_picture_cell(pane_cell_w, pane_cell_h);
 }
 
 /* mpv 0.40 uses freed memory when its window changes: it crashes, in any terminal. 0.41 does not.
- * It is asked behind the scenes, because mpv takes a while to start. */
+ * It is asked behind the scenes, because mpv takes a while to start, and only when there is a video. */
 static int mpv_fd = -1;
 static pid_t mpv_pid;
 static char mpv_said[1024];
@@ -8878,8 +8885,17 @@ static void mpv_told(void *ctx)
 static void check_mpv(void)
 {
     static bool asked;
+    static uint64_t at;
     const char *argv[] = {"mpv", "--no-config", "--version", NULL};
-    if (!pane_cell_w || asked)
+    bool video = false;
+    if (!pane_cell_w || asked || now_ms() < at)
+        return;
+    for (int i = 0; i < npanes && !video; i++)
+        if (panes[i]->vt->picture && panes[i]->vt->on_alt) {
+            video = pane_runs(panes[i], "mpv") || pane_runs(panes[i], "ugtubes");
+            at = now_ms() + 1000;
+        }
+    if (!video)
         return;
     asked = true;
     mpv_fd = child_start("/", argv, 1, &mpv_pid);
@@ -8927,8 +8943,8 @@ static void new_client(void *ctx)
         }
     }
     color_bits = h.bits;
+    can_w = can_h = 0; /* another terminal */
     use_pictures(h.cell_w, h.cell_h);
-    check_mpv();
     scr_ascii(ascii_only = h.ascii);
     if (h.prefix[0])
         set_prefix(h.prefix);
@@ -9010,7 +9026,7 @@ static struct {
     int usual, least, most;
     char was[96];            /* what the file said the last time */
 } settings[] = {
-    {.key = "theme"}, {.key = "prefix"}, {.key = "tabs"}, {.key = "files"}, {.key = "panel"}, {.key = "panel_parts"}, {.key = "borders"}, {.key = "panel_folded"},
+    {.key = "theme"}, {.key = "prefix"}, {.key = "tabs"}, {.key = "files"}, {.key = "panel"}, {.key = "panel_parts"}, {.key = "borders"}, {.key = "panel_folded"}, {.key = "graphics"},
     {"panel_width", NULL, &panel_width, 26, 20, 60, ""}, {"zoom_panel", &zoom_panel, NULL, 1, 0, 1, ""}, {"split", NULL, &split, 40, 15, 80, ""},
     {"hidden", &files.hidden, NULL, 0, 0, 1, ""}, {"load", &show_load, NULL, 1, 0, 1, ""},
     {"song", &show_song, NULL, 1, 0, 1, ""}, {"visualizer", &visualizer, NULL, 1, 0, 1, ""},
@@ -9089,6 +9105,10 @@ static const char *read_settings(bool first)
                 panel_fold_choose("");
             panel_folded(after, sizeof after);
             old = to + (strcmp(before, after) != 0);
+        } else if (i == 8) {
+            old = graphics;
+            good = !v[0] || strcasecmp(v, "auto") == 0 || strcasecmp(v, "no") == 0;
+            to = graphics = strcasecmp(v, "no") != 0;
         } else if (i == 5) {
             good = panel_choose(v);
             if (!good)
@@ -9117,8 +9137,16 @@ static const char *read_settings(bool first)
 
 static void take_settings(void)
 {
-    bool git = show_git, hidden = files.hidden;
+    bool git = show_git, hidden = files.hidden, pictures = graphics;
     const char *problem = read_settings(false);
+    if (pictures != graphics) {
+        scr_no_pictures();
+        use_pictures(graphics ? can_w : 0, can_h);
+        if (pane_cell_w) /* the letters may be of another size now */
+            term_ask_cell();
+        fit_panes();
+        scr_redraw();
+    }
     if (applied) {
         use_theme(theme_pick);
         if (windowed)
@@ -9231,6 +9259,7 @@ static const struct {
     {"Panel", "docker_news", "Trouble in Docker", S_YES, NULL, NULL, NULL, 0, {"Tells when a container ends with an error, starts again and again or gets", "unhealthy."}},
     {"Last line", "load", "Load", S_YES, NULL, NULL, NULL, 0, {"The processor and the memory, when the panel does not tell them.", ""}},
     {"Last line", "song", "Song", S_YES, NULL, NULL, NULL, 0, {"What dcamp plays, when the panel does not tell it.", ""}},
+    {"Programs", "graphics", "Videos and pictures", S_ONE, "auto no", "auto", NULL, 0, {"Real pictures in kitty and Ghostty on this computer. If they do not come", "with auto, leave dcos with its key and d, and start it again."}},
     {"Programs", "quiet", "Tell of silence after", S_NUMBER, "seconds", NULL, "never", 5, {"The tab of a program that you do not see says quiet, when it has written", "something and then stopped."}},
     {"Programs", "saver", "Screensaver after", S_NUMBER, "minutes", NULL, "never", 5, {"dcsaver starts when no key has been pressed for so long.", ""}},
     {"Programs", "notices", "Cards stay for", S_NUMBER, "seconds", NULL, "no cards", 1, {"Messages, and commands that got ready in another tab. Without cards they", "are on the last line only."}},
@@ -9834,6 +9863,8 @@ static void save_session(State *s, int old)
     state_num(s, "color_bits", color_bits);
     state_num(s, "cell_w", pane_cell_w);
     state_num(s, "cell_h", pane_cell_h);
+    state_num(s, "can_w", can_w);
+    state_num(s, "can_h", can_h);
     state_num(s, "ascii", ascii_only);
     state_num(s, "painted", painted);
     state_str(s, "theme", theme_pick < 0 ? "shared" : dk_theme_get(theme_pick)->name);
@@ -10008,6 +10039,10 @@ static bool load_session(State *s, Taken *to)
             pane_cell_w = iclamp((int)f.num, 0, 1000);
         } else if (!strcmp(k, "cell_h")) {
             use_pictures(pane_cell_w, iclamp((int)f.num, 0, 1000));
+        } else if (!strcmp(k, "can_w")) {
+            can_w = iclamp((int)f.num, 0, 1000);
+        } else if (!strcmp(k, "can_h")) {
+            can_h = iclamp((int)f.num, 0, 1000);
         } else if (!strcmp(k, "ascii")) {
             ascii_only = f.num != 0;
         } else if (!strcmp(k, "painted")) {
@@ -10403,9 +10438,9 @@ static int begin(const Start *how, bool *changed)
     hello.mouse = how->mouse;
     hello.check = how->check;
     hello.ascii = ascii_only;
-    if (how->pictures) { /* the terminal itself is asked, whatever it is called */
+    if (how->pictures || (graphics && term_may_show_pictures())) { /* the terminal itself is asked */
         int w = 0, h = 0;
-        if (!term_pictures(&w, &h)) {
+        if (!term_pictures(&w, &h) && how->pictures) {
             fputs("dcos: --experimental-graphics: this terminal cannot show pictures.\n"
                   "It has to know the graphics protocol of kitty and be on this computer, not behind ssh:\n"
                   "kitty and Ghostty do. Start dcos in one of them, or without the option.\n", stderr);
@@ -10489,7 +10524,6 @@ static int begin(const Start *how, bool *changed)
     }
     if (listener < 0)
         use_pictures(hello.cell_w, hello.cell_h);
-    check_mpv();
     if (listener >= 0)
         term_watch(listener, new_client, NULL);
     else if (how->layout)
@@ -10670,6 +10704,7 @@ int main(int argc, char **argv)
         tell_waiters(NULL, false);
         look_after_saver();
         look_after_film();
+        check_mpv();
         tell_new_parts();
         if (update_asked)
             update();

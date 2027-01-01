@@ -2195,12 +2195,12 @@ def test_every_setting_is_told(t):
         listed = f.read().split("} set_rows[] = {")[1].split("\n};")[0]
     assert sorted(re.findall(r'^    \{"[^"]+", "(\w+)", ', listed, re.M)) == sorted(re.findall(r"^#?(\w+) = ", said, re.M))
     names = re.findall(r'\{(?:\.key = )?"(\w+)"', table)
-    assert len(names) == 30
+    assert len(names) == 31
     assert sorted(names) == sorted(re.findall(r"^#?(\w+) = ", said, re.M))
     # The values that are told to be the default ones are.
     usual = dict(re.findall(r'\{"(\w+)", \S+ \S+ (\d+)', table))
     for k, v in re.findall(r"^(\w+) = (\S+)", said, re.M):
-        if k not in ("prefix", "tabs", "files", "panel", "panel_parts", "borders", "panel_folded"):
+        if k not in ("prefix", "tabs", "files", "panel", "panel_parts", "borders", "panel_folded", "graphics"):
             assert {"yes": "1", "no": "0"}.get(v, v) == usual[k], k
 
 
@@ -7926,8 +7926,8 @@ def pictures_left():
     return [n for n in os.listdir("/dev/shm") if n.startswith(("dcos-picture-", "film-"))]
 
 
-def film(t, how="s", args="--experimental-graphics", **more):
-    t.window()
+def film(t, how="s", args="", config="", **more):
+    t.window(config)
     t.program("film", FILM)
     k = Kitty(t, args, **more)
     k.see("Press any key")
@@ -7998,9 +7998,9 @@ def test_graphics_come_back(t):
     k.wait(lambda: k.right_pixels() and k.box()[2] * 8 == k.images[next(iter(k.images))][0], "with other letters")
     k.send("\x00d")
     k.end()
-    k = Kitty(t)                    # and without the option there are none
+    k = Kitty(t, can=False)         # and in one that cannot there are none
     k.see("no pixels")
-    assert b"\x1b_G" not in k.raw and not k.places
+    assert b"a=T" not in k.raw and not k.places
     k.send("\x00d")
     k.end()
 
@@ -8101,11 +8101,14 @@ def test_graphics_slow_terminal(t):
     k.wait(lambda: k.images and next(iter(k.images.values()))[3][2] == 12, "the last one in the end")
 
 
-def test_graphics_only_when_asked(t):
-    t.program("asks", "#!/bin/sh\nstty -icanon -echo min 0 time 5\n"
-              "printf '\\033_Gi=7,s=1,v=1,a=q,t=d,f=24;AAAA\\033\\\\'\n"
-              "a=$(dd bs=100 count=1 2>/dev/null | tr -cd 'A-Za-z0-9;=')\nstty sane\necho \"answer<$a>\"\n")
-    k = film(t, args="")
+ASKS_PICTURES = ("#!/bin/sh\nstty -icanon -echo min 0 time 5\n"
+        "printf '\\033_Gi=7,s=1,v=1,a=q,t=d,f=24;AAAA\\033\\\\'\n"
+        "a=$(dd bs=100 count=1 2>/dev/null | tr -cd 'A-Za-z0-9;=')\nstty sane\necho \"answer<$a>\"\n")
+
+
+def test_graphics_no(t):
+    t.program("asks", ASKS_PICTURES)
+    k = film(t, config="graphics = no\n")
     k.see("no pixels")
     k.send("q")
     k.gone("no pixels")
@@ -8114,12 +8117,58 @@ def test_graphics_only_when_asked(t):
     assert b"\x1b_G" not in k.raw and b"\x1b[16t" not in k.raw
     k.send("\x00d")
     k.end()
-    k = Kitty(t, "--experimental-graphics")
+    k = Kitty(t, "--experimental-graphics")     # the option is stronger
     k.see("$ ")
     k.send("clear; asks\r")
     k.see("answer<Gi=7;OK>")
     k.send("\x00d")
     k.end()
+
+
+def test_graphics_setting_at_once(t):
+    def put(value):
+        t.file(".config/dcos/config", f"graphics = {value}\n", t.home)
+        k.send("\x00,")             # the list of the settings reads the file
+        k.see("Between programs")
+        k.send("\x1b")
+        k.gone("Between programs")
+    k = film(t)
+    k.wait(k.right_pixels, "the picture")
+    put("no")
+    k.see("no pixels")
+    k.wait(lambda: not k.places and not k.images, "the picture did not go")
+    put("auto")
+    k.wait(k.right_pixels, "the picture did not come back")
+    k.send("\x00z")                 # the same when it has the whole window
+    k.wait(k.right_pixels, "the whole window")
+    put("no")
+    k.see("no pixels")
+    k.send("\x00d")
+    k.end()
+    t.file(".config/dcos/config", "graphics = auto\n", t.home)
+    k = Kitty(t)                    # asked again when it comes back
+    k.wait(k.right_pixels, "the picture is not in the new terminal")
+    k.send("\x00d")
+    k.end()
+    k = Kitty(t, can=False)         # and this one cannot
+    k.see("no pixels")
+    k.send("\x00d")
+    k.end()
+
+
+def test_graphics_not_asked_in_vain(t):
+    """Over ssh there is no shared memory, and tmux takes the question for a title."""
+    for more in {"SSH_CONNECTION": "1 2 3 4"}, {"TMUX": "/tmp/x,1,0"}, {"TERM": "linux"}, {"TERM": "screen-256color"}:
+        was = dict(t.env)
+        t.env.update(more)
+        k = Kitty(t, "--temp")
+        k.see("~/work")
+        assert b"\x1b_G" not in k.raw, more
+        k = Kitty(t, "--temp --experimental-graphics")      # but when told to
+        k.see("~/work")
+        assert b"\x1b_G" in k.raw, more
+        t.env.clear()
+        t.env.update(was)
 
 
 def test_graphics_need_a_terminal_that_can(t):
@@ -8129,18 +8178,30 @@ def test_graphics_need_a_terminal_that_can(t):
         assert "this terminal cannot show pictures" in f.read()
     k.end()
     assert b"\x1b[?1049h" not in k.raw and not [n for n in os.listdir(t.home) if n.startswith("dcos-")]
-    k = Kitty(t, "", can=False)     # without the option it does
+    k = Kitty(t, "", can=False)     # without the option it does, and says nothing of it
     k.see("Press any key")
+    assert b"\x1b_G" in k.raw and "pictures" not in k.screen()
+    with open(t.home + "/err") as f:
+        assert "pictures" not in f.read()
+    assert not [n for n in pictures_left() if str(k.pid) in n]
 
 
 def test_graphics_warn_of_a_bad_mpv(t):
     warning = "mpv 0.40 crashes when"
     def mpv(version):
-        t.program("mpv", f"#!/bin/sh\necho asked >>{t.home}/asked\necho 'mpv {version} Copyright (c) 2000-2025'\nseq 2000\n")
+        t.program("mpv", FILM.replace("how = ", f"""if "--version" in sys.argv:
+    open("{t.home}/asked", "a").write("asked\\\\n")
+    print("mpv {version} Copyright (c) 2000-2025")
+    print("x\\\\n" * 2000)
+    sys.exit()
+how = """.replace("\\\\", "\\"), 1))
+    film(t, args="--temp")          # past the start-up check
     for version, bad in ("v0.40.0", True), ("0.40.0", True), ("v0.41.0", False), ("v0.40.0-123-gabc", False), ("v0.39.0", False):
         mpv(version)
-        k = Kitty(t, "--temp --experimental-graphics")
-        k.see("~/work")
+        k = Kitty(t, "--temp")
+        k.see("$ ")
+        assert not os.path.exists(t.home + "/asked")        # not before there is a video
+        k.send("mpv\r")
         if bad:
             k.see(warning)
         else:
@@ -8151,8 +8212,11 @@ def test_graphics_warn_of_a_bad_mpv(t):
             assert warning not in k.screen(), version
         os.unlink(t.home + "/asked")
     mpv("v0.40.0")
-    k = Kitty(t, "--temp")          # without the option it is not asked
-    k.see("~/work")
+    t.window("graphics = no\n")     # without pictures it is not asked
+    k = Kitty(t, "--temp")
+    k.see("$ ")
+    k.send("mpv\r")
+    k.see("no pixels")
     time.sleep(0.3)
     assert not os.path.exists(t.home + "/asked")
 
