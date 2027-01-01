@@ -84,6 +84,7 @@ typedef struct Vt {
     /* Pictures, see picture.h. cell_w and cell_h are the pixels of a cell, or 0: then there are
      * none, and what is said of them is skipped. */
     int cell_w, cell_h;
+    int full;                  /* it asked for the full screen: 1, or to leave it: -1. 0: nothing new */
     struct Picture *picture;   /* or NULL */
     struct PicParts *parts;    /* one that has not come as a whole */
 

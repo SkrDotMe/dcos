@@ -1,4 +1,4 @@
-.TH DCOS 1 "January 2027" "dcos 0.60.0"
+.TH DCOS 1 "January 2027" "dcos 0.61.0"
 .SH NAME
 dcos \- the dc programs and your files in one terminal
 .SH SYNOPSIS
@@ -129,7 +129,9 @@ mpv has to be 0.41 or newer, because 0.40 crashes when its window changes size. 
 in mpv gives the video the whole window, and
 .BR f ,
 .B Esc
-or Ctrl+Space brings the rest back.
+or Ctrl+Space brings the rest back. A program can ask for the same with CSI 10 ; 1 t, as
+.B f
+in ugtubes does.
 .TP
 .BR \-h ", " \-\-help ", " \-V ", " \-\-version
 Show the help or the version.

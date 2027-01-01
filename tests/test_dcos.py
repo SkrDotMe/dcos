@@ -8198,6 +8198,33 @@ def test_graphics_over_everything(t):
     k.see("alive")
 
 
+def test_graphics_program_asks_for_everything(t):
+    k = film(t)
+    k.wait(k.right_pixels, "the picture")
+    k.send("q")
+    k.wait(lambda: not k.places, "gone")
+    k.send("printf '\\033[10;1t'; echo nor''mal\r")     # not on the usual screen
+    k.see("normal")
+    time.sleep(0.1)
+    k.see("1 shell")
+    ask = "printf '\\033[?1049h\\033[10;1t'; echo fi''rst; read x; printf '\\033[10;0t'; echo sec''ond; read x; printf '\\033[10;1t'; read x; printf '\\033[?1049l'\r"
+    k.send(ask)
+    k.see("first")
+    k.gone("1 shell")
+    k.gone("PROGRAMS")
+    k.send("\r")
+    k.see("second")
+    k.see("1 shell")
+    k.send("\r")
+    k.gone("1 shell")
+    k.send("\x00")                   # the user has the last word
+    k.see("1 shell")
+    k.send("\x1b")
+    time.sleep(0.3)                  # or it would be Alt+Enter
+    k.send("\r")
+    k.see("normal")                  # the usual screen is back
+
+
 def test_graphics_bad_orders(t):
     t.program("bad", r'''#!/usr/bin/python3
 import base64, os, sys

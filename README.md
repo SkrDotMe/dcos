@@ -786,7 +786,7 @@ cannot be detached and ends with its terminal. A dcos inside dcos cannot be eith
 
 ```
 $ dcos --status
-dcos 0.60.0, detached
+dcos 0.61.0, detached
 
 TAB  PROGRAM     CPU   MEMORY
 1    shell      0.0%    5.1 M
@@ -805,7 +805,7 @@ of its numbers, and `tab` is what [`--do`](#orders-from-scripts) understands:
 
 ```json
 {
-  "version": "0.60.0",
+  "version": "0.61.0",
   "session": "default",
   "detached": true,
   "seconds": 3.0,
@@ -1221,7 +1221,9 @@ The picture stays where the program is: it moves with it, gets a new size with i
 its tab, and windows of dcos are drawn over it. When dcos is detached, the video goes on.
 
 In mpv `f` gives the video the whole window of the terminal, without the tabs, the panel and the
-last line. `f`, `Esc` or `Ctrl+Space` brings them back, and so does the end of the video.
+last line. `f`, `Esc` or `Ctrl+Space` brings them back, and so does the end of the video. In
+ugtubes 0.6 `f` does the same. Any program in the alternate screen can ask for it with the usual
+`CSI 10 ; 1 t`, and give it back with `CSI 10 ; 0 t`.
 
 For the whole screen the window of the terminal has to fill it, and a program cannot ask for that.
 Press `Ctrl+Enter` in Ghostty or `Ctrl+Shift+F11` in kitty, or start it so:

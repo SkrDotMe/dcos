@@ -700,6 +700,8 @@ static void csi(Vt *v, char f)
             reply(v, "\x1b[6;%d;%dt", v->cell_h, v->cell_w);
         else if (arg(v, 0, 0) == 14 && v->cell_w)
             reply(v, "\x1b[4;%d;%dt", v->rows * v->cell_h, v->cols * v->cell_w);
+        else if (arg(v, 0, 0) == 10 && v->cell_w && arg(v, 1, 0) < 2)
+            v->full = arg(v, 1, 0) ? 1 : -1;
         break;
     }
 }

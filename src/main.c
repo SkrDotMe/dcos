@@ -49,7 +49,7 @@
 #include "text.h"
 #include "zen.h"
 
-#define VERSION "0.60.0"
+#define VERSION "0.61.0"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -5664,6 +5664,14 @@ static void set_film(Pane *p)
 /* It ends when something else is to be seen, and when the video does. */
 static void look_after_film(void)
 {
+    for (int i = 0; i < npanes; i++) { /* ugtubes asks for it by itself */
+        Pane *p = panes[i];
+        if (p->vt->full > 0 && p == pane() && p->vt->on_alt && !film)
+            set_film(p);
+        else if (p->vt->full < 0 && p == film)
+            set_film(NULL);
+        p->vt->full = 0;
+    }
     if (film && !(npanes && film == pane() && in_program && mode == M_MAIN && !prefixed && !reading.p && film->vt->on_alt
                   && pane_cell_w && W >= MIN_W && H >= MIN_H))
         set_film(NULL);
