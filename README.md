@@ -786,7 +786,7 @@ cannot be detached and ends with its terminal. A dcos inside dcos cannot be eith
 
 ```
 $ dcos --status
-dcos 0.62.0, detached
+dcos 0.62.1, detached
 
 TAB  PROGRAM     CPU   MEMORY
 1    shell      0.0%    5.1 M
@@ -805,7 +805,7 @@ of its numbers, and `tab` is what [`--do`](#orders-from-scripts) understands:
 
 ```json
 {
-  "version": "0.62.0",
+  "version": "0.62.1",
   "session": "default",
   "detached": true,
   "seconds": 3.0,

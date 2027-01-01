@@ -8021,6 +8021,27 @@ def test_graphics_of_a_paused_video(t):
     k.wait(lambda: k.box() and k.box()[2] > w and k.box()[3] > h, "larger")
 
 
+def test_order_without_its_end(t):
+    """The Esc that ends it begins the next one. mpv leaves the end out when it closes."""
+    t.program("rude", r'''#!/usr/bin/python3
+import os
+os.write(1, b"\033[2J\033[H")
+for n, begin in enumerate((b"_Ga=d;", b"]0;a name", b"Pa question", b"^a secret", b"_Ga=d;\033"), 1):
+    os.write(1, b"\033" + begin + b"\033[%d;3Hline %d." % (2 * n, n) + b"\033" + begin + b"\033[?25h")
+os.write(1, b"\033[12;1H\033_Ga=d;\033\\the end")
+''')
+    t.start()
+    t.type("$")
+    t.see("1 shell")
+    t.type("rude")
+    t.keys("Enter")
+    t.see("the end")
+    s = t.screen()
+    assert "[" not in s.split("line 1.")[1].split("the end")[0] and "?25h" not in s and ";3H" not in s, s
+    at = [next((i, l.index(f"line {n}.")) for i, l in enumerate(s.split("\n")) if f"line {n}." in l) for n in range(1, 6)]
+    assert all(b == (a[0] + 2, a[1]) for a, b in zip(at, at[1:])), s
+
+
 def test_esc_while_a_program_writes(t):
     t.program("busy", "#!/usr/bin/python3\nimport time\nwhile True:\n    print(time.time(), flush=True)\n    time.sleep(0.004)\n")
     t.start()

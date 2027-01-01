@@ -982,8 +982,10 @@ static void byte(Vt *v, unsigned char c)
         else if (v->order) /* mpv leaves out the end of its last one */
             picture(v);
         v->state = S_GROUND;
-        if (c != '\\')
+        if (c != '\\') { /* it had no end, and the Esc began another one */
+            byte(v, 0x1b);
             byte(v, c);
+        }
         return;
     }
 
