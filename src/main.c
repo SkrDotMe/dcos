@@ -49,7 +49,7 @@
 #include "text.h"
 #include "zen.h"
 
-#define VERSION "0.59.0"
+#define VERSION "0.59.1"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -8790,6 +8790,49 @@ static void use_pictures(int cell_w, int cell_h)
     scr_picture_cell(pane_cell_w, pane_cell_h);
 }
 
+/* mpv 0.40 uses freed memory when its window changes: it crashes, in any terminal. 0.41 does not.
+ * It is asked behind the scenes, because mpv takes a while to start. */
+static int mpv_fd = -1;
+static pid_t mpv_pid;
+static char mpv_said[1024];
+
+static void mpv_told(void *ctx)
+{
+    size_t have = strlen(mpv_said);
+    char rest[512];
+    bool room = have < sizeof mpv_said - 1;
+    ssize_t n = read(mpv_fd, room ? mpv_said + have : rest, room ? sizeof mpv_said - 1 - have : sizeof rest);
+    (void)ctx;
+    if (n > 0 && room)
+        mpv_said[have + (size_t)n] = 0;
+    if (n > 0 || (n < 0 && (errno == EAGAIN || errno == EINTR)))
+        return;
+    term_unwatch(mpv_fd);
+    close(mpv_fd);
+    mpv_fd = -1;
+    child_left(mpv_pid);
+    const char *s = strstr(mpv_said, "mpv v0.40.");
+    if (!s)
+        s = strstr(mpv_said, "mpv 0.40.");
+    if (s && !strchr("-+", s[strcspn(s + 4, " \n-+") + 4])) /* what was made after it may be good */
+        notice(true, "mpv 0.40 crashes when its window changes size. Get mpv 0.41 or newer for videos");
+}
+
+static void check_mpv(void)
+{
+    static bool asked;
+    const char *argv[] = {"mpv", "--no-config", "--version", NULL};
+    if (!pane_cell_w || asked)
+        return;
+    asked = true;
+    mpv_fd = child_start("/", argv, 1, &mpv_pid);
+    if (mpv_fd >= 0 && !term_watch(mpv_fd, mpv_told, NULL)) {
+        close(mpv_fd);
+        mpv_fd = -1;
+        child_left(mpv_pid);
+    }
+}
+
 static void new_client(void *ctx)
 {
     static Hello h;
@@ -8828,6 +8871,7 @@ static void new_client(void *ctx)
     }
     color_bits = h.bits;
     use_pictures(h.cell_w, h.cell_h);
+    check_mpv();
     scr_ascii(ascii_only = h.ascii);
     if (h.prefix[0])
         set_prefix(h.prefix);
@@ -10388,6 +10432,7 @@ static int begin(const Start *how, bool *changed)
     }
     if (listener < 0)
         use_pictures(hello.cell_w, hello.cell_h);
+    check_mpv();
     if (listener >= 0)
         term_watch(listener, new_client, NULL);
     else if (how->layout)

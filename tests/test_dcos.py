@@ -8133,6 +8133,30 @@ def test_graphics_need_a_terminal_that_can(t):
     k.see("Press any key")
 
 
+def test_graphics_warn_of_a_bad_mpv(t):
+    warning = "mpv 0.40 crashes when"
+    def mpv(version):
+        t.program("mpv", f"#!/bin/sh\necho asked >>{t.home}/asked\necho 'mpv {version} Copyright (c) 2000-2025'\nseq 2000\n")
+    for version, bad in ("v0.40.0", True), ("0.40.0", True), ("v0.41.0", False), ("v0.40.0-123-gabc", False), ("v0.39.0", False):
+        mpv(version)
+        k = Kitty(t, "--temp --experimental-graphics")
+        k.see("~/work")
+        if bad:
+            k.see(warning)
+        else:
+            k.wait(lambda: os.path.exists(t.home + "/asked"), "mpv was not asked")
+            end = time.time() + 0.5
+            while time.time() < end:
+                k.read()
+            assert warning not in k.screen(), version
+        os.unlink(t.home + "/asked")
+    mpv("v0.40.0")
+    k = Kitty(t, "--temp")          # without the option it is not asked
+    k.see("~/work")
+    time.sleep(0.3)
+    assert not os.path.exists(t.home + "/asked")
+
+
 def test_graphics_bad_orders(t):
     t.program("bad", r'''#!/usr/bin/python3
 import base64, os, sys

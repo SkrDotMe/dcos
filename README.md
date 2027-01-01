@@ -786,7 +786,7 @@ cannot be detached and ends with its terminal. A dcos inside dcos cannot be eith
 
 ```
 $ dcos --status
-dcos 0.59.0, detached
+dcos 0.59.1, detached
 
 TAB  PROGRAM     CPU   MEMORY
 1    shell      0.0%    5.1 M
@@ -805,7 +805,7 @@ of its numbers, and `tab` is what [`--do`](#orders-from-scripts) understands:
 
 ```json
 {
-  "version": "0.59.0",
+  "version": "0.59.1",
   "session": "default",
   "detached": true,
   "seconds": 3.0,
@@ -1224,6 +1224,11 @@ its tab, and windows of dcos are drawn over it. `Ctrl+Space` `z` gives it the wh
 - The terminal has to know the graphics protocol of kitty, and be on the same computer: kitty and
   Ghostty do. dcos asks the terminal when it starts, and in one that cannot, such as GNOME
   Terminal, it tells so and does not start.
+- mpv has to be 0.41 or newer. 0.40, which Debian 13 has, crashes when its window changes size,
+  with or without dcos, and dcos warns of it when it starts. If there is no newer one, divide the
+  tab first and then start the video so that it does not hear of new sizes. It is then cut, not
+  made smaller, if its place gets smaller:
+  `env --block-signal=WINCH mpv --vo=kitty --vo-kitty-use-shm=yes video.mp4`
 - Without `--vo-kitty-use-shm=yes` all pixels are written as text, which is many times slower.
 - A program has one picture at a time. Animations and pictures from files are not shown.
 - The option is for the terminal that dcos is started in, so give it each time. Without it
