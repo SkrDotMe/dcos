@@ -1429,6 +1429,18 @@ ghostty --fullscreen -e dcos
 kitty --start-as=fullscreen dcos
 ```
 
+If kitty leaves an empty edge around dcos, put these at the end of `~/.config/kitty/kitty.conf` and
+press `Ctrl+Shift+F5`:
+
+```
+window_padding_width 0
+window_margin_width 0
+placement_strategy top-left
+```
+
+A terminal draws only whole characters, so a strip narrower than one may stay on the right and at the
+bottom. Another `font_size` makes it smaller.
+
 - The terminal has to know the graphics protocol of kitty, and be on the same computer: kitty and
   Ghostty do. dcos asks the terminal when it starts or comes back. In one that cannot, such as
   GNOME Terminal, over ssh and in tmux, all is as without pictures.
