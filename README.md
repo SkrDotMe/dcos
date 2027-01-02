@@ -1432,6 +1432,10 @@ kitty --start-as=fullscreen dcos
 - The terminal has to know the graphics protocol of kitty, and be on the same computer: kitty and
   Ghostty do. dcos asks the terminal when it starts or comes back. In one that cannot, such as
   GNOME Terminal, over ssh and in tmux, all is as without pictures.
+- kitty is the better one for videos: we have seen the same videos play smoothly in it and stutter a
+  little in Ghostty, with and without dcos. Ghostty copies every frame, converts its colors with the
+  processor and makes a new texture for it, while kitty gives it to the graphics card as it is.
+  This is only about videos.
 - `graphics = no` in the settings turns this off, and `graphics = auto` on again. If the pictures
   do not come then, detach (`Ctrl+Space d`) and start dcos again.
 - `dcos --experimental-graphics` is for finding out why there are no pictures: it asks also with
