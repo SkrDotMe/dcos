@@ -50,7 +50,7 @@
 #include "text.h"
 #include "zen.h"
 
-#define VERSION "0.63.0"
+#define VERSION "0.64.0"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -3774,15 +3774,38 @@ static void marked_text(char *out, size_t size, int marked)
 static int tile_at(int x, int y);
 static void group_done(const char *text);
 static Span told_version; /* on the last line when another one is installed: a click takes it into use */
+static Span told_zoom;    /* on the last line when a program has the whole window: a click gives it back */
+
+/* On the last line: that the program has the whole window, and how many of its tab are not seen.
+ * As much is told as there is room for. Returns the columns it took. */
+static int draw_zoom(int x, int y, int w)
+{
+    int hidden = tab_panes(&tab_list[cur_tab], NULL) - 1, badge = 6;
+    char text[2][48] = {"", ""};
+    if (w < badge)
+        return 0;
+    if (hidden > 0) {
+        snprintf(text[0], sizeof text[0], " %d hidden, z brings %s back", hidden, hidden > 1 ? "them" : "it");
+        snprintf(text[1], sizeof text[1], " %d hidden", hidden);
+    }
+    scr_text(x, y, badge, moved_style(), " ZOOM ");
+    for (int i = 0; i < 2; i++)
+        if (badge + scr_width(text[i]) <= w) {
+            badge += scr_text(x + badge, y, w - badge, scr_style(DK_WARN, DK_PANEL, 0), text[i]);
+            break;
+        }
+    told_zoom = (Span){x, badge};
+    return badge;
+}
 
 static void draw_status(void)
 {
-    static const Hint after[] = {{"f", "files"}, {"i", "panel"}, {"w", "all"}, {"z", "zoom"}, {"a", "programs"}, {":", "find"}, {"1-9", "choose"},
+    const Hint after[] = {{"f", "files"}, {"i", "panel"}, {"w", "all"}, {"z", zoom ? "unzoom" : "zoom"}, {"a", "programs"}, {":", "find"}, {"1-9", "choose"},
                                  {"s", "split"}, {"x", "close"}, {"d", "detach"}, {"?", "help"}, {"q", "quit"}, {"o", "other"}, {"/", "text"}, {"c", "copy"}, {"r", "name"}, {"<>+-", "borders"},
                                  {"Esc", "back"}};
     char t[300];
     int y = H - 1;
-    told_version.w = 0;
+    told_version.w = told_zoom.w = 0;
     scr_fill(0, y, W, 1, scr_style(DK_TEXT, DK_PANEL, 0));
     /* What there is to say needs the room more than the graphs do. */
     int width = W - draw_load(y, mode != M_PROMPT && mode != M_CONFIRM && !prefixed && !message[0] && !job_running());
@@ -3899,9 +3922,13 @@ static void draw_status(void)
             snprintf(other + k, sizeof other - (size_t)k, " (%s is installed)", installed);
         const char *name = fresh ? welcome : other;
         int n = scr_width(name), left = 1 + scr_width(prefix_name);
-        width -= draw_song(y, width, 60);
+        width -= draw_song(y, width, zoom ? imin(60, width - left - 9) : 60);
         scr_text(1, y, width - 2, scr_style(DK_ACCENT, DK_PANEL, VA_BOLD), prefix_name);
-        int x = imin((W - n) / 2, width - n - 2);
+        if (zoom) { /* it matters more than the name, which goes aside or away */
+            int room = width - left - 3, with_name = room - n - 2;
+            left += 2 + draw_zoom(left + 2, y, with_name >= 6 ? with_name : room) + 1;
+        }
+        int x = imin(imax((W - n) / 2, zoom ? left + 1 : 0), width - n - 2);
         if (x > left && installed[0] && !fresh)
             told_version = (Span){x, n};
         if (x > left)
@@ -8122,6 +8149,10 @@ static void mouse(const Event *ev)
         }
         if (ev->act == MA_DOWN && ev->btn == 1 && ev->y == H - 1 && ev->x >= told_version.x && ev->x < told_version.x + told_version.w) {
             update_asked = true;
+            return;
+        }
+        if (ev->act == MA_DOWN && ev->btn == 1 && ev->y == H - 1 && ev->x >= told_zoom.x && ev->x < told_zoom.x + told_zoom.w) {
+            toggle_zoom();
             return;
         }
         if (windowed && ev->act == MA_DOWN && ev->y == 0 && ev->x >= place_x) {

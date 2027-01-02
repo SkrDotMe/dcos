@@ -4141,6 +4141,34 @@ def test_panel(t):
     assert "CPU" in t.screen().split("\n")[29]
 
 
+def test_zoom_is_told(t):
+    last = lambda: t.screen().rstrip("\n").split("\n")[-1]
+    t.window()
+    t.start(w=130, h=40)
+    t.see("1 shell")
+    assert "ZOOM" not in last()
+    t.keys("C-Space", "s")
+    t.wait(lambda: len(names_seen(t)) == 2, "not two")
+    t.keys("C-Space", "v")
+    t.wait(lambda: len(names_seen(t)) == 3, "not three")
+    t.keys("C-Space", "z")
+    t.wait(lambda: re.search(r"Ctrl\+Space +ZOOM +2 hidden, z brings them back +dcos 0", last()), "not told")
+    t.keys("C-Space")
+    t.see("z unzoom")
+    t.keys("Escape")
+    t.gone("z unzoom")
+    for w, want in ((80, r"ZOOM +2 hidden +dcos 0"), (44, r"ZOOM"), (130, r"ZOOM +2 hidden, z brings them back")):
+        t.tmux("resize-window", "-t", "t", "-x", str(w), "-y", "40")
+        t.wait(lambda: re.search(r"Ctrl\+Space +" + want, last()), f"not told with {w} columns")
+    x, y = at(t, "ZOOM")
+    click(t, x, y)                       # as the key does
+    t.wait(lambda: len(names_seen(t)) == 3 and "ZOOM" not in last(), "not three again")
+    t.keys("C-Space", "z")
+    t.wait(lambda: "ZOOM" in last(), "not told again")
+    t.keys("C-Space", "z")
+    t.wait(lambda: "ZOOM" not in last(), "still told")
+
+
 def test_whole_window_without_the_panel(t):
     t.window("zoom_panel = no\n")
     with_top_in_window(t)

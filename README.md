@@ -399,7 +399,8 @@ tab when there are four already. A tab has at most two columns and two rows, so 
 The arrows after `Ctrl+Space` go to the program in that direction and `o` to the next one, and so
 does a click. From a wide one above or below two others the arrow goes to the left one, and from a high one
 beside two others to the upper one. The one that has the keys has a border in the accent color, and the cross that closes it. `z` gives it the
-whole window for a while. Drag the lines, or move them with `Ctrl+Space` `+` `-` (height) and `<` `>`
+whole window for a while: `ZOOM` on the last line tells so, and how many programs of the tab are
+hidden. The same key or a click on `ZOOM` brings them back. Drag the lines, or move them with `Ctrl+Space` `+` `-` (height) and `<` `>`
 (width). When a program is closed, the one next to it gets its room.
 
 `Ctrl+Space` `M` turns the tab: what is side by side comes one above the other, and the other way
@@ -820,7 +821,7 @@ started after coming back do.
 
 ```
 $ dcos --status
-dcos 0.63.0, detached
+dcos 0.64.0, detached
 
 TAB  PROGRAM     CPU   MEMORY
 1    shell      0.0%    5.1 M
@@ -839,7 +840,7 @@ of its numbers, and `tab` is what [`--do`](#orders-from-scripts) understands:
 
 ```json
 {
-  "version": "0.63.0",
+  "version": "0.64.0",
   "session": "default",
   "detached": true,
   "seconds": 3.0,
