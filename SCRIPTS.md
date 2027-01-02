@@ -21,15 +21,15 @@ dcos --do beside "tail -f server.log"
 
 | Command | |
 |---|---|
-| `say TEXT`, `warn TEXT` | a message on a [card](../README.md#cards), whichever tab is open. If nobody is there, it waits until you come back |
+| `say TEXT`, `warn TEXT` | a message on a [card](README.md#cards), whichever tab is open. If nobody is there, it waits until you come back |
 | `open FILE[:LINE]` | opens a file in its program, or shows a folder. It never runs the file |
 | `run COMMAND` | a program, or a command of the shell, in a new tab |
 | `start NAME COMMAND` | the same in the background: you stay where you are. The tab gets the name, and its number is printed |
 | `split [COMMAND]`, `beside [COMMAND]` | the same on this tab, below the program that is seen or at its right side. Without a command it is a shell, and a program that runs already is moved there |
 | `show TAB` | goes to a tab by its number or name, or to the `files` |
 | `zoom [TAB]`, `zoom off` | gives a program the whole window, and takes it back |
-| `layout NAME` | opens a [layout](../README.md#layouts) |
-| `action NAME` | an [action of your own](../README.md#your-own-actions) |
+| `layout NAME` | opens a [layout](README.md#layouts) |
+| `action NAME` | an [action of your own](README.md#your-own-actions) |
 | `ask QUESTION [CHOICE...]` | [asks the user](#asking-the-user) and waits for the answer |
 | `copy [TEXT]` | copies the text, or what comes through a pipe: `git diff \| dcos --do copy` |
 | `send TAB TEXT` | types the text and `Enter` to a program, such as a command to a shell |
@@ -40,8 +40,8 @@ dcos --do beside "tail -f server.log"
 | `name TAB NAME` | gives a name to a tab |
 | `group TAB [NAME]` | puts a tab into a group, or without a name takes it out |
 | `close TAB` | closes a tab, without asking |
-| `session NAME` | shows another [session](../README.md#many-sessions) in the same terminal, or makes a new one |
-| `panel KEY=VALUE...`, `panel clear` | what this program does, [on the panel](modules.md) |
+| `session NAME` | shows another [session](README.md#many-sessions) in the same terminal, or makes a new one |
+| `panel KEY=VALUE...`, `panel clear` | what this program does, [on the panel](MODULES.md) |
 | `list` | the programs: number, name, state (`idle`, `busy` or `ended`), folder and `*` for the chosen one, with tabs between them |
 | `list --json` | [the same and more](#what-there-is-list---json) as JSON |
 | `events` | [a line whenever something happens](#what-happens-events), until it is stopped |
@@ -67,6 +67,8 @@ With choices, at most 20, the chosen one is printed:
 ```sh
 where=$(dcos --do ask "Where to?" staging production) && ./deploy.sh "$where"
 ```
+
+![The question over the shell, with staging and production to choose from](screenshots/ask.png)
 
 | Exit code | |
 |---|---|
@@ -94,6 +96,8 @@ dcos --do wait server "Listening on" timeout=30 && npm test
 dcos --do keys server ctrl-c
 ```
 
+![The server in a tab of its own in the background, and the tests in the shell after it answered](screenshots/start.png)
+
 `wait` with a text is over with 0 when the text is there, 1 if the program or the command ended without
 it, and 124 if the time ran out. Capital and small letters are different.
 
@@ -102,7 +106,7 @@ it, and 124 if the time ran out. Capital and small letters are different.
 - Of another program it is what its screen had when the waiting began, and everything after that.
 
 `wait` tells the exit code only if the shell tells it, as bash does (see
-[Commands in a shell](../README.md#commands-in-a-shell)), and otherwise 0.
+[Commands in a shell](README.md#commands-in-a-shell)), and otherwise 0.
 
 ## What there is: `list --json`
 

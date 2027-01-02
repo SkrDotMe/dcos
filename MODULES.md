@@ -1,20 +1,15 @@
 # Modules on the panel
 
 A module is any program on a tab that tells dcos what it is doing, and dcos shows that on the
-[panel](../README.md#the-panel): a player its song, a backup how far it is, a test run how it went. It can be written
+[panel](README.md#the-panel): a player its song, a backup how far it is, a test run how it went. It can be written
 in any language, because all it does is run one command:
 
 ```sh
-dcos --do panel title="Winter evening" text="The Lanterns" state=playing position=42 duration=245
+dcos --do panel name=Tape title="Winter evening" text="The Lanterns" \
+    state=playing position=42 duration=245
 ```
 
-```text
-├▾ TAPE ──────────────────┤
-│ Winter evening          │
-│ The Lanterns            │
-│ ━━━━─────────────────── │
-│ ◂◂ ▪▪ ▸▸    0:42 / 4:05 │
-```
+![A shell where the command was given, and on the panel the part Tape with the song and its time line](screenshots/module.png)
 
 Try it in a shell of dcos: the shell is then the module, and `dcos --do panel clear` takes it away.
 
@@ -52,8 +47,8 @@ Try it in a shell of dcos: the shell is then the module, and `dcos --do panel cl
   2 when something in it was not understood. A dcos older than 0.63 gives 2 too.
 
 The commands of the buttons are run by `sh` in the background, in the folder of the module, one at a time.
-If one fails, a [card](../README.md#cards) tells the first line of its complaint. In them, and in all
-[orders](scripts.md), `me` is the tab of the module, so a button can press a key in it:
+If one fails, a [card](README.md#cards) tells the first line of its complaint. In them, and in all
+[orders](SCRIPTS.md), `me` is the tab of the module, so a button can press a key in it:
 `pause='dcos --do keys me space'`.
 
 The panel shows the first six modules, after the parts of dcos itself, and only if there is room. A
@@ -68,14 +63,9 @@ dcos --do panel name=Tests title="2 of 144 failed" state=bad row="Passed|142" ro
     value="38 s" button="Again:dcos --do send me 'make test'" button="Log:dcos --do open test.log"
 ```
 
-```text
-├▾ TESTS ───────── failed ┤
-│ 2 of 144 failed         │
-│ Passed              142 │
-│ Failed                2 │
-│ ▁▁▁▁▁▁▁▁▁▁▁▁▅▅▆▅▇█ 38 s │
-│ [Again] [Log]           │
-```
+![The tests on the panel: two of 144 failed, a red graph of how long they took, and the buttons Again and Log](screenshots/module-tests.png)
+
+The graph has the earlier runs too.
 
 ## Modules without a tab
 
@@ -105,6 +95,8 @@ else
     printf 'title=example.org does not answer\nstate=bad\n'
 fi
 ```
+
+![The file with the two modules, and on the panel how large the backup is and how fast the server answers](screenshots/module-timed.png)
 
 - `every` is a time from `2s` to `24h`, and `5m` if it is not told. There can be 12 modules.
 - The command is run by `sh` in your home folder, and **only while the panel is seen**: not when you are
@@ -217,7 +209,7 @@ done
 dcos --do say "The tea is ready"
 ```
 
-Start it with `tea` in a shell of dcos, or put it among [your own programs](../README.md#your-own-programs) in
+Start it with `tea` in a shell of dcos, or put it among [your own programs](README.md#your-own-programs) in
 `~/.config/dcos/apps`, and it is in the list of `Ctrl+Space` `a` `Tab`:
 
 ```ini
@@ -228,6 +220,8 @@ about = Tells when the tea is ready
 
 Go to another tab. The time goes on on the panel, `▪▪` pauses it there, and a card tells when it is ready.
 
+![Another tab, while the tea is on the panel with its time line and a button](screenshots/module-tea.png)
+
 ## What a module can do, and what it cannot
 
 A module is a program of its own, and none of its code is in dcos. If it crashes, its part goes away and
@@ -235,7 +229,7 @@ everything else goes on. With `panel` it can change only its own part: no keys, 
 other parts. Characters that would do something in a terminal are taken out of its texts.
 
 It is not shut in, though. Like every program that you start, it can read and change your files, and with
-the other [orders](scripts.md) it can type into your other tabs. Use only modules that you trust.
+the other [orders](SCRIPTS.md) it can type into your other tabs. Use only modules that you trust.
 
 If you write one: never put the name of a song, a file or a page into the command of a button. Somebody
 else wrote it, and the shell could run a part of it. As a `title` or `text`, in quotes, it is safe:

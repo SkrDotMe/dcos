@@ -663,7 +663,7 @@ With `panel = low`, in the theme nord:
 | `DCWAR` | the regions of Ukraine under air alert, the Russian losses of personnel on the latest day and the average of 30 days, and the occupied area. At the top is the day of the losses |
 | `DCRSS` | how many articles are not read, and the newest ones of them |
 | `DCAMP` | the song in dcamp, also in one that runs elsewhere; `paused` when it does not play |
-| other names | what programs on the tabs and [commands of your own](docs/modules.md#modules-without-a-tab) tell: see [modules](#modules-on-the-panel) |
+| other names | what programs on the tabs and [commands of your own](MODULES.md#modules-without-a-tab) tell: see [modules](#modules-on-the-panel) |
 
 The per cent of a program is that of one processor, as in dctop and top, so 200% is two of
 them. It has in it all that the program has started, such as the commands of a shell. `CPU`
@@ -1183,7 +1183,7 @@ dcos --do start server "npm start" && dcos --do wait server "Listening on" && np
 ```
 
 It can also type into programs and read what they wrote, list the tabs as JSON and tell what happens.
-**[All of the commands, with examples](docs/scripts.md)** are in a file of their own, and `dcos --do help`
+**[All of the commands, with examples](SCRIPTS.md)** are in a file of their own, and `dcos --do help`
 lists them.
 
 ### Modules on the panel
@@ -1192,16 +1192,11 @@ Any program on a tab can have a part of its own on the [panel](#the-panel), with
 buttons. It runs one command when something changes:
 
 ```sh
-dcos --do panel title="Winter evening" text="The Lanterns" state=playing position=42 duration=245
+dcos --do panel name=Tape title="Winter evening" text="The Lanterns" \
+    state=playing position=42 duration=245
 ```
 
-```text
-├▾ TAPE ──────────────────┤
-│ Winter evening          │
-│ The Lanterns            │
-│ ━━━━─────────────────── │
-│ ◂◂ ▪▪ ▸▸    0:42 / 4:05 │
-```
+![A shell where the command was given, and on the panel the part Tape with the song and its time line](screenshots/module.png)
 
 What needs no program of its own, such as the weather, is a command in `~/.config/dcos/modules` that dcos runs
 every now and then:
@@ -1212,7 +1207,7 @@ command = echo "title=$(uptime -p)"
 every = 1m
 ```
 
-**[How to make a module](docs/modules.md)** tells all of it, with examples for the shell, Python and C.
+**[How to make a module](MODULES.md)** tells all of it, with examples for the shell, Python and C.
 
 ## Videos and pictures
 

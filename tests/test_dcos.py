@@ -5715,8 +5715,8 @@ def test_very_many_words_of_a_module(t):
 
 
 def test_example_of_a_module(t):
-    """The program in docs/modules.md works as it is."""
-    with open(os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + "/docs/modules.md") as f:
+    """The program in MODULES.md works as it is."""
+    with open(os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + "/MODULES.md") as f:
         text = re.search(r"```bash\n(#!/bin/bash\n# tea .*?)```", f.read(), re.S)[1]
     t.program("tea", text)
     os.symlink(DCOS, t.bin + "/dcos")
@@ -5742,7 +5742,7 @@ def test_example_of_a_module(t):
 
 def test_simple_examples_of_modules(t):
     """The same in a shell, in Python and in C, as they are in the README."""
-    with open(os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + "/docs/modules.md") as f:
+    with open(os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + "/MODULES.md") as f:
         part = re.search(r"## A simple example\n(.*?)\n## An example with", f.read(), re.S)[1]
     shell, python, c = (re.search(r"```%s\n(.*?)```" % kind, part, re.S)[1] for kind in ("sh", "python", "c"))
     os.symlink(DCOS, t.bin + "/dcos")
@@ -8841,7 +8841,7 @@ def test_modules_without_a_tab(t):
 
 
 def test_example_of_modules_without_a_tab(t):
-    with open(os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + "/docs/modules.md") as f:
+    with open(os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + "/MODULES.md") as f:
         text = f.read()
     timed(t, re.search(r"```ini\n(\[Backup\].*?)```", text, re.S)[1])
     os.makedirs(t.home + "/backup")
