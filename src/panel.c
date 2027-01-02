@@ -890,6 +890,8 @@ int panel_volume(int right, int y)
     char t[24];
     bool muted;
     int v = sound_volume(&muted);
+    if (song_get()->output[0]) /* that is not the output that the system tells about */
+        v = song_get()->volume, muted = song_get()->muted;
     if (v == SOUND_ASKED)
         return 0;
     if (muted)
@@ -1087,7 +1089,9 @@ static void head(Part p, int x, int y, int w, bool line, bool foldable, const Fa
         right = rss_count(t);
     } else if (p == PART_SONG) {
         icon = I_SONG, hue = DK_ACCENT2, name = song_name;
-        if (!s->playing)
+        if (s->waiting)
+            snprintf(t, sizeof t, "no output"), right = DK_WARN;
+        else if (!s->playing)
             snprintf(t, sizeof t, "paused");
         else if (s->index && s->queue > 1)
             snprintf(t, sizeof t, "%d/%d", s->index, s->queue);
@@ -1128,6 +1132,48 @@ static void head(Part p, int x, int y, int w, bool line, bool foldable, const Fa
 
 static int text_w; /* the columns of the text */
 
+enum { OTHERS = 4 }; /* so many other players have a line */
+
+static int player_rows(int level) { return !song_others() || level == TIGHT ? 0 : 1 + imin(song_others(), OTHERS) + (song_others() > OTHERS); }
+static const char *player_of(const Song *s) { return s->player[0] ? s->player : "dcamp"; }
+
+/* The one whose song is shown: its name, where it plays and how loud. */
+static void player_line(int x, int y, int w, const Song *s)
+{
+    char v[16];
+    snprintf(v, sizeof v, s->muted ? "muted" : "%d%%", s->volume);
+    int room = w - scr_width(v) - 1, n = imin(scr_width(player_of(s)), room);
+    scr_text(x, y, n, scr_style(DK_ACCENT2, DK_BG, VA_BOLD), player_of(s));
+    if (s->output[0] && room - n > 4)
+        scr_text(x + n + 1, y, room - n - 1, scr_style(s->waiting ? DK_WARN : DK_DIM, DK_BG, 0), s->output);
+    at_right(x + room, y, w - room, scr_style(DK_DIM, DK_BG, 0), v);
+}
+
+/* The others, each on a line: whether it plays, its name, the song and how loud it is. */
+static void other_players(int x, int y, int w)
+{
+    int n = song_others();
+    for (int i = 0; i < imin(n, OTHERS); i++, y++) {
+        const Song *s = song_other(i);
+        char v[16];
+        snprintf(v, sizeof v, s->muted ? "muted" : "%d%%", s->volume);
+        int room = w - scr_width(v) - 1, used = 2 + imin(scr_width(player_of(s)), imax((room - 2) * 2 / 3, 6));
+        scr_text(x, y, 1, scr_style(s->waiting ? DK_WARN : s->playing ? DK_ACCENT2 : DK_DIM, DK_BG, 0),
+                 s->waiting ? "!" : s->playing ? plain ? ">" : icon_or(I_PLAY, "\u25b8") : plain ? "=" : icon_or(I_PAUSE, "\u2016"));
+        scr_text(x + 2, y, used - 2, scr_style(DK_TEXT, DK_BG, 0), player_of(s));
+        if (room - used > 3)
+            scr_text(x + used + 1, y, room - used - 1, scr_style(DK_DIM, DK_BG, 0), s->waiting ? "no output" : s->title);
+        at_right(x + room, y, w - room, scr_style(DK_DIM, DK_BG, 0), v);
+        spot(ON_PLAYER_TOGGLE, i, x - 1, y, 3, 1);
+        spot(ON_PLAYER, i, x + 2, y, w - 2, 1);
+    }
+    if (n > OTHERS) {
+        char t[24];
+        snprintf(t, sizeof t, "+%d more", n - OTHERS);
+        scr_text(x + 2, y, w - 2, scr_style(DK_DIM, DK_BG, 0), t);
+    }
+}
+
 /* Below the line that it begins with, if there is one. */
 static int rows_of(Part p, int level, int programs)
 {
@@ -1136,7 +1182,7 @@ static int rows_of(Part p, int level, int programs)
     if ((int)p >= PART_MODULE)
         return first ? 1 : module_rows(module_in(p), level);
     switch (p) {
-    case PART_SONG: return 2 + (s->duration > 0) + (level <= ROOMY) * ((s->artist[0] != 0) + (level_room && song_levels(&(int){0})));
+    case PART_SONG: return player_rows(level) + 2 + (s->duration > 0) + (level <= ROOMY) * ((s->artist[0] != 0) + (level_room && song_levels(&(int){0})));
     case PART_PROGRAMS: return programs + first;
     case PART_DOCKER: return first ? 1 : imax(imin(docker_get()->bad, WORST + 1) + (level <= ROOMY) * busy_rows, 1);
     case PART_TASK: return level <= ROOMY && task_get()->title[0] && !task_on_a_line(text_w) ? 2 : 1;
@@ -1188,15 +1234,19 @@ static void side_song(int x, int y, int w, int level)
 {
     const Song *s = song_get();
     int n, in = level != TIGHT ? 0 : scr_text(x, y, 2, scr_style(DK_ACCENT2, DK_BG, 0), plain ? "" : icon_or(I_SONG " ", "\u266a "));
-    bool artist = level <= ROOMY && s->artist[0];
-    spot(ON_SONG, 0, x, y, w, 1 + artist);
+    bool artist = level <= ROOMY && s->artist[0], others = player_rows(level) > 0;
+    spot(ON_SONG, 0, x, y, w, 1 + artist + others);
+    if (others)
+        player_line(x, y++, w, s);
     slide(x + in, y++, w - in, scr_style(s->playing ? DK_BRIGHT : DK_TEXT, DK_BG, VA_BOLD), s->title);
     if (artist)
         slide(x, y++, w, scr_style(DK_DIM, DK_BG, 0), s->artist);
     y += song_bar(x, y, w);
     controls(x, y, w);
     if (level <= ROOMY && level_room && song_levels(&n))
-        draw_levels(x, y + 1, w);
+        draw_levels(x, ++y, w);
+    if (others)
+        other_players(x, y + 1, w);
 }
 
 /* A graph and the rates after it, or the rates alone if there is no room. */
@@ -1434,11 +1484,18 @@ static void low_song(int x, int y, int w)
 {
     const Song *s = song_get();
     int bg = title_back(), at = x + title_in(), tw = w - 2 * title_in(), used = scr_width(s->title), in = plain ? 0 : 2;
+    /* Of several players the name of this one, and a click on it goes to the next. */
+    int name = song_others() ? imin(scr_width(player_of(s)), tw / 3) + 1 : 0;
+    in += name;
     int artist = s->artist[0] && tw - in - used > 5 ? scr_width(s->artist) + 2 : 0;
+    if (name)
+        spot(ON_PLAYER, -1, x, y, title_in() + in, 1);
     spot(ON_SONG, 0, x, y, w, 1);
     scr_fill(at - 1, y, imin(in + used + artist, tw) + 2, 1, scr_style(DK_TEXT, bg, 0));
-    if (in)
+    if (!plain)
         scr_text(at, y, 2, scr_style(DK_ACCENT2, bg, 0), icon_or(I_SONG " ", "\u266a "));
+    if (name)
+        scr_text(at + in - name, y, name - 1, scr_style(s->waiting ? DK_WARN : DK_ACCENT2, bg, VA_BOLD), player_of(s));
     slide(at + in, y, tw - in, scr_style(s->playing ? DK_BRIGHT : DK_TEXT, bg, VA_BOLD), s->title);
     if (artist)
         scr_text(at + in + used + 2, y, tw - in - used - 2, scr_style(DK_DIM, bg, 0), s->artist);

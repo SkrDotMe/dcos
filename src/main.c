@@ -51,7 +51,7 @@
 #include "timed.h"
 #include "zen.h"
 
-#define VERSION "0.65.0"
+#define VERSION "0.66.0"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -3414,7 +3414,7 @@ static void draw_help(void)
 typedef enum { P_TAB, P_LAYOUT, P_FOLDER, P_OWN, P_ACTION, P_APP, P_FILE } PickKind;
 typedef struct { PickKind kind; int ref, score; } Pick;
 
-enum { OWN_LOAD = 1, OWN_SAVE, OWN_SAVER, OWN_IDLE, OWN_SHELL, OWN_RUN, OWN_ICONS, OWN_WINDOW, OWN_ACTIONS, OWN_MODULES, OWN_PROGRAMS, OWN_SETTINGS, OWN_PLAY, OWN_NEXT, OWN_PREVIOUS, OWN_GROUP_NAME, OWN_GROUP_COLOR, OWN_FOLD /* and FOLDS of them */ };
+enum { OWN_LOAD = 1, OWN_SAVE, OWN_SAVER, OWN_IDLE, OWN_SHELL, OWN_RUN, OWN_ICONS, OWN_WINDOW, OWN_ACTIONS, OWN_MODULES, OWN_PROGRAMS, OWN_SETTINGS, OWN_PLAY, OWN_NEXT, OWN_PREVIOUS, OWN_PLAYER, OWN_GROUP_NAME, OWN_GROUP_COLOR, OWN_FOLD /* and FOLDS of them */ };
 
 static const struct {
     const char *name, *key;
@@ -3490,6 +3490,7 @@ static const struct {
     {"Song: play or pause", "", OWN, OWN_PLAY, I_PLAY},
     {"Song: the next one", "", OWN, OWN_NEXT, I_NEXT},
     {"Song: the previous one", "", OWN, OWN_PREVIOUS, I_PREVIOUS},
+    {"Song: that of another player, when several dcamps play", "", OWN, OWN_PLAYER, I_SONG},
     {"All programs at a glance", "w", IN_PROGRAM, 'w', I_LAYOUT},
     {"Zoom the program", "z", IN_PROGRAM, 'z', I_ZOOM},
     {"Divide the tab: a shell below", "s", IN_PROGRAM, 's', I_HEIGHT},
@@ -5899,6 +5900,12 @@ static void tell_dcamp(const char *command)
     song_at = now_ms() + 300; /* another song may take a moment to open */
 }
 
+static void next_player(void)
+{
+    if (!song_select_next(redraw))
+        complain("No other dcamp is playing");
+}
+
 /* In M_PANEL the arrows show the side of the window where the panel goes. */
 static struct { int panel; bool zoom_panel; } before_panel;
 
@@ -7470,6 +7477,7 @@ static void do_own(int what)
     case OWN_PLAY: tell_dcamp("toggle"); break;
     case OWN_NEXT: tell_dcamp("next"); break;
     case OWN_PREVIOUS: tell_dcamp("previous"); break;
+    case OWN_PLAYER: next_player(); break;
     case OWN_GROUP_NAME:
         if (own_group()) {
             grouped = pane();
@@ -7839,6 +7847,20 @@ static bool show_running(const char *name)
     return false;
 }
 
+/* The dcamp with this name, which it tells in its title. */
+static bool show_player(const char *name)
+{
+    char title[80];
+    snprintf(title, sizeof title, "dcamp%s%s", name[0] ? ": " : "", name);
+    for (int i = 0; i < npanes; i++)
+        if (panes[i]->vt && strcmp(panes[i]->vt->title, title) == 0
+            && ((panes[i]->pid && strcmp(panes[i]->name, "dcamp") == 0) || (panes[i]->job && strcmp(panes[i]->job_name, "dcamp") == 0))) {
+            show_pane(i);
+            return true;
+        }
+    return !name[0] && !song_others() && show_running("dcamp");
+}
+
 /* name: the container to go to, or NULL. dcdocker takes it as its file since version 0.4,
  * and one that runs cannot be told to go to another. */
 static void show_containers(const char *name)
@@ -7876,10 +7898,13 @@ static void panel_mouse(const Event *ev)
         if ((on >= ON_SONG && on <= ON_VOLUME) || (on == ON_FOLD && ref == FOLD_SONG)) {
             int step = ev->wheel < 0 ? 5 : -5;
             snprintf(t, sizeof t, "volume %+d", step);
-            if (sound_change(step, redraw))
+            if (!song_get()->output[0] && sound_change(step, redraw))
                 sound_at = now_ms() + 1000; /* the wheel may still turn */
             else
                 tell_dcamp(t);
+        } else if ((on == ON_PLAYER || on == ON_PLAYER_TOGGLE) && ref >= 0) {
+            snprintf(t, sizeof t, "volume %+d", ev->wheel < 0 ? 5 : -5);
+            song_tell(ref, t, redraw);
         }
         return;
     }
@@ -7927,9 +7952,16 @@ static void panel_mouse(const Event *ev)
             run_app(a, NULL);
         break;
     case ON_SONG:
-        if (!show_running("dcamp"))
+        if (!show_player(song_get()->player))
             say("dcamp runs outside this dcos");
         break;
+    case ON_PLAYER:
+        if (ref < 0)
+            next_player();
+        else
+            song_select(ref, redraw);
+        break;
+    case ON_PLAYER_TOGGLE: song_tell(ref, "toggle", redraw); break;
     case ON_TOGGLE: tell_dcamp("toggle"); break;
     case ON_PREVIOUS: tell_dcamp("previous"); break;
     case ON_NEXT: tell_dcamp("next"); break;

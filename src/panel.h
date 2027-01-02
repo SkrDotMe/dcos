@@ -54,9 +54,9 @@ void panel_low(int y, int w, const Facts *f, Borders how, bool closed);
 int panel_volume(int right, int y);
 
 /* What the mouse is on. */
-typedef enum { ON_NOTHING, ON_LOAD, ON_DOCKER, ON_TASK, ON_ZEN, ON_FOLIO, ON_WAR, ON_RSS, ON_SONG, ON_TOGGLE, ON_PREVIOUS, ON_NEXT, ON_TIME, ON_VOLUME, ON_PROGRAM, ON_FOLD,
+typedef enum { ON_NOTHING, ON_LOAD, ON_DOCKER, ON_TASK, ON_ZEN, ON_FOLIO, ON_WAR, ON_RSS, ON_SONG, ON_TOGGLE, ON_PREVIOUS, ON_NEXT, ON_TIME, ON_VOLUME, ON_PLAYER, ON_PLAYER_TOGGLE, ON_PROGRAM, ON_FOLD,
                ON_MODULE, ON_MODULE_FOLD, ON_MODULE_PREVIOUS, ON_MODULE_PAUSE, ON_MODULE_NEXT, ON_MODULE_TIME, ON_MODULE_BUTTON, ON_MODULE_BUTTON_2, ON_MODULE_BUTTON_3 } Spot;
-/* ref: a Fold, what the line of a program returned, the second of the song, or see panel_container.
+/* ref: a Fold, the number of another player as in song_other, what the line of a program returned, the second of the song, or see panel_container.
  * Of a module it is the owner, and panel_second the second of its time line. */
 Spot panel_at(int x, int y, int *ref);
 int panel_second(void);

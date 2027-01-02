@@ -749,7 +749,32 @@ that begin with *Song*.
 The volume is that of the output in use, the same that the keys of the keyboard change, so
 it follows when headphones are plugged in. It comes from PipeWire (`wpctl`) or PulseAudio
 (`pactl`). Without them it is the volume of dcamp itself, which is a separate one and is
-otherwise changed in dcamp.
+otherwise changed in dcamp. If an output of its own has been chosen for dcamp, the volume is that
+of this output.
+
+#### Several players
+
+With dcamp 1.11 or later several people can listen to their own music, each in a player with a
+name and headphones of its own: `dcamp --name Anna --dev "WH-1000XM4"`. The panel shows the song
+of the selected player with its name, its output and its volume, and below it a line for each of
+the others:
+
+```
+Anna WH-1000XM4     70%
+Evening Walk
+The Lanterns
+━━━━━━╸─────────────────
+◂◂  ▪▪  ▸▸   1:07 / 3:20
+▸ Ville Sandstorm    40%
+‖ Kitchen Night      25%
+```
+
+A click on a line selects that player, and one on its sign pauses it or lets it go on. The wheel
+changes the volume of the player that the mouse is on, whichever output it has. `!` and *no output*
+tell that the headphones of a player are not connected. On the low panel there is only the selected
+player, and a click on its name goes to the next one. Without a mouse, `:` and *Song: that of
+another player* does the same. The keys and the commands of dcamp without a name are for the
+selected player too.
 
 #### The order of the parts, and the room
 
@@ -821,7 +846,7 @@ started after coming back do.
 
 ```
 $ dcos --status
-dcos 0.65.0, detached
+dcos 0.66.0, detached
 
 TAB  PROGRAM     CPU   MEMORY
 1    shell      0.0%    5.1 M
@@ -840,7 +865,7 @@ of its numbers, and `tab` is what [`--do`](#orders-from-scripts) understands:
 
 ```json
 {
-  "version": "0.65.0",
+  "version": "0.66.0",
   "session": "default",
   "detached": true,
   "seconds": 3.0,

@@ -4909,10 +4909,10 @@ def test_panel_in_ascii_and_a_low_window(t):
         assert t.screen().isascii(), t.screen()
 
 
-def play(t, levels, **more):
-    """Something that answers as dcamp does."""
+def play(t, levels, player="", **more):
+    """Something that answers as dcamp does. player: the name of one that has a name."""
     import socket, threading
-    path = t.home + "/.local/state/dcamp"
+    path = t.home + "/.local/state/dcamp" + ("/players/" + player if player else "")
     os.makedirs(path)
     now = {"state": "playing", "title": "Evening Walk", "artist": "The Lanterns", "position": 65, "duration": 200,
            "volume": 70, "queue": 12, "index": 3, **more}
@@ -6012,6 +6012,60 @@ def test_song_on_the_panel(t):
     now["state"] = "stopped"
     t.gone("Night")
     s.close()
+
+
+def test_players_on_the_panel(t):
+    """Several dcamps, each with a name and an output of its own."""
+    on = {"repeat": "off", "muted": "no", "waiting": "no"}
+    s, now, done, asked = play(t, True, "Anna", output="WH-1000XM4", selected="yes", **on)
+    s2, now2, done2, asked2 = play(t, True, "Ville", title="Sandstorm", artist="Darude", output="JBL", volume=40, selected="no", **on)
+    row = lambda text: next((r for r in side(t) if text in r), "")
+    t.program("wpctl", '#!/bin/sh\ncase $1 in\nget-*) echo "Volume: 0.11";;\n*) echo "$*" >> ~/called;;\nesac\n')
+    t.window()
+    t.start(h=44)
+    t.see("Evening Walk")
+    t.see("Sandstorm")
+    assert re.search("Anna WH-1000XM4 +70%", row("Anna")) and re.search("\u25b8 Ville Sandstorm +40%", row("Ville")), t.screen()
+    at_y = lambda text: at(t, text)[1]
+    assert at_y("Anna") < at_y("Evening Walk") < at_y("The Lanterns") < at_y("\u25c2\u25c2") < at_y("Ville"), t.screen()
+    t.wait(lambda: asked and "\u2588" in side(t)[at_y("Ville") - 1], "no visualizer above the others")
+    assert t.screen().split("\n")[43].endswith("vol 70%"), t.screen()   # not that of the default output
+    x, y = at(t, "Ville")
+    click(t, x + 2, y, 64, up=False)     # the wheel is for the one below it
+    t.wait(lambda: done2 == ["volume +5"] and not done, "not the volume of Ville")
+    click(t, x - 2, y)
+    t.wait(lambda: done2[1:] == ["toggle"], "no pause")
+    t.wait(lambda: "\u2016 Ville" in row("Ville"), "not seen as paused")
+    click(t, *at(t, "Evening Walk"), 65, up=False)
+    t.wait(lambda: done == ["volume -5"] and not os.path.exists(t.home + "/called"), "not the volume of Anna")
+    now2["selected"], now["selected"] = "yes", "no"
+    click(t, x + 2, y)
+    t.wait(lambda: done2[2:] == ["select"] and at_y("Ville") < at_y("Sandstorm") < at_y("Anna"), "not chosen")
+    assert re.search("\u25b8 Anna Evening.* 70%", row("Anna")), t.screen()
+    t.keys("C-Space", ":")
+    t.type("play or pause")
+    t.keys("Enter")
+    t.wait(lambda: done2[3:] == ["toggle"] and len(done) == 1, "the keys are not for Ville")
+    now["state"], now["waiting"], now2["muted"] = "paused", "yes", "yes"
+    t.wait(lambda: re.search("! Anna no output", row("Anna")) and "muted" in row("Ville"), "nobody tells that the output is gone", 9)
+    now["selected"], now2["selected"] = "yes", "no"
+    t.keys("C-Space", ":")
+    t.type("another player")
+    t.keys("Enter")
+    t.wait(lambda: done[1:] == ["select"] and at_y("Anna") < at_y("Ville"), "the keys do not change the player")
+    t.see("no output \u2500")
+    now["state"], now["waiting"] = "playing", "no"
+    put_panel(t, "Down")
+    t.see("The panel is below")
+    t.type(" ")
+    t.see("Anna Evening Walk")
+    now["selected"], now2["selected"] = "no", "yes"
+    click(t, *at(t, "Anna"))
+    t.see("Ville Sandstorm")
+    s.close()                            # Anna goes home
+    t.wait(lambda: "Ville" not in t.screen() and "Sandstorm" in t.screen(), "one alone needs no name", 9)
+    s2.close()
+    t.gone("Sandstorm")
 
 
 def test_song(t):
