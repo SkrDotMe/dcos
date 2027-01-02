@@ -1091,6 +1091,7 @@ def test_move_with_the_mouse(t):
     x = lambda text: first_row(t).index(text)
     drag(t, (x("p3"), 0), (x("p1"), 0))  # a tab
     ordered(t, "shell", "p3", "p1", "p2")
+    t.see("2 p3 \u00d7  3 p1  4 p2")                  # the order is told before it is drawn
     drag(t, (x("p3"), 0), (120, 0), up=False)
     ordered(t, "shell", "p1", "p2", "p3")
     t.see("The tab goes with the mouse")
@@ -1107,6 +1108,7 @@ def test_move_with_the_mouse(t):
     t.see("Release: p3 and p1 change places")
     t.type("\x1b[<0;11;21m")
     ordered(t, "shell", "p3+p1", "p2")
+    t.wait(lambda: names()["p3"] < names()["p1"], "not drawn")
     drag(t, names()["p1"], (60, 39), up=False)
     t.see("Take p1 onto another program")
     t.keys("Escape")                     # lets go
@@ -1117,6 +1119,7 @@ def test_move_with_the_mouse(t):
     t.see("Release: to tab 3, p2")
     t.type(f"\x1b[<0;{x('p2') + 1};1m")
     ordered(t, "shell", "p3", "p2+p1")
+    t.wait(lambda: "p2" in names(), "not drawn")
     drag(t, names()["p2"], (90, 0), up=False)
     t.see("Release: to a tab of its own")
     t.see("new tab")
@@ -4397,6 +4400,7 @@ def test_programs_on_this_tab(t):
     add("T")                             # another one, though it runs on tab 2
     ordered(t, "shell+dctop", "dctop+dcrss")
     t.see("1 shell\u00b7dctop \u00d7 2 dctop\u00b7dcrss".replace(" 2", "  2"))
+    t.see("dctop <>")                    # it reads the keys now
     t.type("k")
     t.see("key k")
     t.keys("C-Space", "a")               # the one on this tab is shown
