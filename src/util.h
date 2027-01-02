@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 
 #define LEN(a) ((int)(sizeof(a) / sizeof((a)[0])))
 #define PATH_SIZE 4600 /* buffers for a path: PATH_MAX and a name on top */
@@ -36,6 +37,10 @@ void path_short(char *out, size_t size, const char *path);
 /* A file of dcos in the folder that a variable names, or in sub below the home. */
 void user_file(char *out, size_t size, const char *var, const char *sub, const char *file);
 bool make_dirs(const char *path); /* like mkdir -p, for the owner only */
+/* Makes a file with a text in it, and its folder, if it is not there. False and errno. */
+bool make_document(const char *path, const char *text);
+/* In quotes, as JSON wants it. */
+void json_string(FILE *f, const char *s);
 
 char *base64(const char *s, size_t n); /* for free() */
 void size_text(char out[16], uint64_t bytes);

@@ -1,12 +1,14 @@
 #include "util.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
+#include <unistd.h>
 
 static void *check(void *p)
 {
@@ -188,4 +190,39 @@ char *trim(char *s)
     while (n && strchr(" \t\r\n", s[n - 1]))
         s[--n] = 0;
     return s;
+}
+
+bool make_document(const char *path, const char *text)
+{
+    char dir[PATH_SIZE];
+    struct stat st;
+    if (stat(path, &st) == 0)
+        return true;
+    snprintf(dir, sizeof dir, "%.*s", (int)(strrchr(path, '/') - path), path);
+    if (!make_dirs(dir))
+        return false;
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+    if (fd < 0)
+        return false;
+    size_t n = strlen(text);
+    bool ok = write(fd, text, n) == (ssize_t)n;
+    return close(fd) == 0 && ok;
+}
+
+void json_string(FILE *f, const char *s)
+{
+    uint32_t cp;
+    fputc('"', f);
+    for (size_t n = strlen(s); n;) {
+        int k = utf8_decode(s, n, &cp);
+        if (cp < ' ' || cp == 0x7f)
+            fprintf(f, "\\u%04x", (unsigned)cp);
+        else if (cp >= 0xd800 && cp < 0xe000) /* not UTF-8 */
+            fputs("\\ufffd", f);
+        else
+            fprintf(f, "%s%.*s", cp == '"' || cp == '\\' ? "\\" : "", k, s);
+        s += k;
+        n -= (size_t)k;
+    }
+    fputc('"', f);
 }

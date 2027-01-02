@@ -5614,16 +5614,21 @@ def test_modules_in_small_windows(t):
     with_programs(t, "aaa", "bbb", "ccc", "ddd", h=44, w=130)
     for n in ("aaa", "bbb", "ccc", "ddd"):
         assert tell(t, n, "title=Song of " + n, "text=By " + n, "state=playing", "duration=100", "pause=true", "next=true", "previous=true")[0] == 0
-    t.see("Song of ccc")
-    assert "Song of ddd" not in t.screen()            # three at most
-    for w, h in ((130, 30), (92, 24), (90, 14), (100, 10), (200, 70), (130, 44)):
+    t.see("Song of ddd")
+    for w, h in ((130, 26), (92, 24), (90, 14), (100, 10)):
         t.tmux("resize-window", "-t", "t", "-x", str(w), "-y", str(h))
         time.sleep(.4)
         t.see("CPU")                                  # the parts of dcos go first
-        assert "DDD" not in t.screen()
-    t.see("Song of ccc")
+        t.gone("DDD")
+    for n in ("eee", "fff", "ggg"):
+        t.program(n)
+        assert do(t, "run", n)[0] == 0
+        assert tell(t, n, "title=Song of " + n)[0] == 0
+    t.tmux("resize-window", "-t", "t", "-x", "200", "-y", "70")
+    t.see("Song of fff")
+    assert "Song of ggg" not in t.screen()            # six at most
     assert do(t, "close", "aaa")[0] == 0
-    t.see("Song of ddd")
+    t.see("Song of ggg")
     t.tmux("kill-server")
     t.close_sessions()
     t.window("panel = low\n")
@@ -5710,8 +5715,8 @@ def test_very_many_words_of_a_module(t):
 
 
 def test_example_of_a_module(t):
-    """The program in the README works as it is."""
-    with open(os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + "/README.md") as f:
+    """The program in docs/modules.md works as it is."""
+    with open(os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + "/docs/modules.md") as f:
         text = re.search(r"```bash\n(#!/bin/bash\n# tea .*?)```", f.read(), re.S)[1]
     t.program("tea", text)
     os.symlink(DCOS, t.bin + "/dcos")
@@ -5737,8 +5742,8 @@ def test_example_of_a_module(t):
 
 def test_simple_examples_of_modules(t):
     """The same in a shell, in Python and in C, as they are in the README."""
-    with open(os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + "/README.md") as f:
-        part = re.search(r"#### A simple example\n(.*?)\n#### An example with", f.read(), re.S)[1]
+    with open(os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + "/docs/modules.md") as f:
+        part = re.search(r"## A simple example\n(.*?)\n## An example with", f.read(), re.S)[1]
     shell, python, c = (re.search(r"```%s\n(.*?)```" % kind, part, re.S)[1] for kind in ("sh", "python", "c"))
     os.symlink(DCOS, t.bin + "/dcos")
     t.program("copy1", "#!/bin/sh\n" + shell)
@@ -8740,6 +8745,463 @@ os.write(1, b"\033_Gm=0;" + base64.b64encode(d)[4096:] + b"\033\\\r\nbelow\r\n")
     k.send("\x00z")
     k.send("clear\r")
     k.wait(lambda: not k.places, "and it is not there after clear")
+
+
+def test_module_rows_buttons_and_graph(t):
+    t.window()
+    with_programs(t, "kasetti", h=44)
+    assert do(t, "show", "1")[0] == 0
+    said = ["title=Tests", "row=Passed|142", "row=Failed|3 of them", "row=Alone", "button=Again:echo again >> pressed",
+            "button=Log:echo log >> pressed", "button=Oh:echo no >&2; exit 2"]
+    for v in ("1", "2", "8"):
+        assert tell(t, "kasetti", *said, f"value={v} ms")[0] == 0
+    t.see("8 ms")
+    rows = side(t)
+    k = next(i for i, r in enumerate(rows) if "Tests" in r)
+    assert re.match(r" Passed +142$", rows[k + 1]) and re.match(r" Failed +3 of them$", rows[k + 2]) and rows[k + 3].strip() == "Alone", rows
+    assert re.search("\u2581\u2581\u2582\u2588 8 ms$", rows[k + 4]), rows[k + 4]
+    assert rows[k + 5].strip() == "[Again] [Log] [Oh]", rows
+    assert tell(t, "kasetti", *said, "value=-8", "range=-10..10")[0] == 0
+    t.wait(lambda: re.search("\u2585\u2585\u2587\u2581 -8$", "\n".join(side(t)), re.M) or re.search("[\u2584-\u2588]{3}\u2581 -8$", "\n".join(side(t)), re.M), "no range")
+    click(t, *at(t, "Log]"))
+    t.wait(lambda: os.path.exists(t.dir + "/pressed") and t.read("pressed") == "log\n", "not pressed")
+    time.sleep(.2)
+    click(t, *at(t, "Again]"))
+    t.wait(lambda: t.read("pressed") == "log\nagain\n", "not pressed")
+    time.sleep(.2)
+    click(t, *at(t, "Oh]"))
+    t.see("kasetti failed with code 2: no")
+    for bad, why in (("row=x", "there can be 5 rows"), ("button=x:true", "there can be 3 buttons")):
+        code, out, err = tell(t, "kasetti", "title=x", *[bad] * 9)
+        assert code == 2 and why in err, err
+    for bad, why in (("button=x", "button is NAME:COMMAND"), ("button=:true", "button is"), ("button=x: ", "button is"), ("value=x", "value is a number"),
+                     ("value=", "value is"), ("value=1e99999999", "value is"), ("value=nan", "value is"), ("range=5..1", "range is"), ("range=1", "range is"), ("range=1..2x", "range is")):
+        code, out, err = tell(t, "kasetti", "title=x", bad)
+        assert code == 2 and why in err, (bad, err)
+    for i in range(100):                              # more than it remembers
+        tell(t, "kasetti", "title=Tests", f"value={i}")
+    t.see("\u2588 99")
+    assert tell(t, "kasetti", "title=Tests")[0] == 0
+    t.gone("\u2588 99")
+    t.tmux("resize-window", "-t", "t", "-x", "100", "-y", "14")
+    time.sleep(.3)
+    t.see("CPU")
+
+
+def timed(t, text):
+    t.file(".config/dcos/modules", text, t.home)
+
+
+def test_modules_without_a_tab(t):
+    timed(t, "# mine\n[Weather]\ncommand = echo run >> runs; echo title=Sunny; echo 'text=21 degrees'; echo 'button=More:echo more > more'\nevery = 1h\n"
+             "[Empty]\ncommand = true\n[Broken]\ncommand = exit 3\n[Odd]\ncommand = echo hello\n")
+    t.window()
+    with_programs(t, "kasetti", h=48)
+    named(t, "WEATHER")
+    t.see("Sunny")
+    t.see("21 degrees")
+    head(t, "BROKEN", "failed")
+    t.see("It failed with code 3")
+    head(t, "ODD", "warning")
+    t.see("KEY=VALUE is expected")
+    assert "EMPTY" not in t.screen()
+    runs = lambda: open(t.home + "/runs").read().count("run")
+    assert runs() == 1
+    assert tell(t, "kasetti", "title=Mine")[0] == 0
+    t.see("Mine")
+    assert at(t, "Mine")[1] < at(t, "Sunny")[1]       # what is used now comes first
+    click(t, *at(t, "Sunny"))
+    t.wait(lambda: runs() == 2, "a click does not run it")
+    click(t, *at(t, "More]"))
+    t.wait(lambda: os.path.exists(t.home + "/more") and runs() == 3, "the button does nothing, or it is not run after it")
+    click(t, *at(t, "WEATHER"))
+    t.gone("Sunny")
+    timed(t, "[Clock]\ncommand = date +title=%s\nevery = 2s\n")   # in use at once
+    t.see("1 module of yours is in use")
+    t.gone("WEATHER")
+    named(t, "CLOCK")
+    first = re.search(r"\d{10}", t.screen())[0]
+    t.wait(lambda: re.search(r"\d{10}", t.screen())[0] != first, "it is not run again", 6)
+    timed(t, "[dcmon]\ncommand = true\n")
+    t.see("line 1: that name is taken")
+    t.gone("CLOCK")
+    t.see("Mine")
+    for bad, why in (("every = 1m\n", "line 1: a [name] has to come first"), ("[a]\nevery = 1s\n", "line 2: every is a time"), ("[a]\ncolour = x\n", "line 2: the keys are"),
+                     ("[a]\n", "a has no command")):
+        timed(t, bad)
+        t.see(why)
+    os.remove(t.home + "/.config/dcos/modules")
+    time.sleep(1.2)
+    t.keys("C-Space", ":")
+    t.type("own modules")
+    t.see("Your own modules on the panel")
+    t.keys("Enter")
+    t.wait(lambda: os.path.exists(t.home + "/.config/dcos/modules"), "no file")
+    assert "#[Uptime]" in open(t.home + "/.config/dcos/modules").read()
+
+
+def test_example_of_modules_without_a_tab(t):
+    with open(os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + "/docs/modules.md") as f:
+        text = f.read()
+    timed(t, re.search(r"```ini\n(\[Backup\].*?)```", text, re.S)[1])
+    os.makedirs(t.home + "/backup")
+    os.makedirs(t.home + "/bin", exist_ok=True)
+    t.file("bin/server-time", re.search(r"```sh\n(#!/bin/sh\nms=.*?)```", text, re.S)[1], t.home)
+    os.chmod(t.home + "/bin/server-time", 0o755)
+    t.program("curl", "#!/bin/sh\nprintf 0.037412\n")
+    t.window()
+    t.start(h=44)
+    named(t, "BACKUP")
+    t.see(time.strftime("%d.%m. "))
+    head(t, "SERVER", "ok")
+    t.see("37 ms")
+
+
+def test_modules_without_a_tab_rest(t):
+    """They are not run when nobody sees them."""
+    timed(t, "[Clock]\ncommand = echo run >> runs; echo title=x\nevery = 2s\n")
+    t.window("panel = none\n")
+    t.start(h=40)
+    t.see("1 shell")
+    time.sleep(2.5)
+    assert not os.path.exists(t.home + "/runs")
+    put_panel(t, "Right")
+    t.wait(lambda: os.path.exists(t.home + "/runs"), "not run")
+    t.keys("C-Space", "d")
+    t.see("code 0 done")
+    time.sleep(.3)
+    n = len(open(t.home + "/runs").read())
+    time.sleep(2.5)
+    assert len(open(t.home + "/runs").read()) == n
+
+
+def later(t, *a, **env):
+    """An order that is not answered at once."""
+    return subprocess.Popen([DCOS, "--do", *a], env={**t.env, **env}, cwd=t.dir, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+
+def answer(p, most=6):
+    out, err = p.communicate(timeout=most)
+    return p.returncode, out, err
+
+
+def test_ask(t):
+    t.window()
+    with_programs(t, "kasetti", w=110)
+    p = later(t, "ask", "Deploy to production?")
+    t.see("Deploy to production?  Ctrl+Space Space answers")
+    t.see("Question")                                 # a card
+    t.type("y")                                       # this is for the program
+    t.see("key y")
+    assert p.poll() is None
+    t.keys("C-Space", "Space")
+    t.see("Enter answer")
+    t.keys("C-Space")                                 # later
+    t.gone("Enter answer")
+    assert p.poll() is None
+    x, y = at(t, "answers")
+    click(t, x, y)
+    t.see("Enter answer")
+    t.type("y")
+    assert answer(p) == (0, "", "")
+    t.gone("Deploy to production?  Ctrl")
+    for key, code in (("n", 1), ("Escape", 1), ("Enter", 0), ("2", 1)):
+        p = later(t, "ask", "Again?")
+        t.see("Again?  Ctrl+Space")
+        t.keys("C-Space", "Space")
+        t.see("Enter answer")
+        t.keys(key)
+        assert answer(p) == (code, "", ""), key
+        t.gone("Enter answer")
+    p = later(t, "ask", "Where?", "staging", "production", "työ")
+    t.see("Where?  Ctrl+Space")
+    q = later(t, "ask", "And then?", "a", "b")        # they wait in a line
+    time.sleep(.3)
+    assert "And then?  Ctrl" not in t.screen()
+    t.keys("C-Space", "Space")
+    t.see("3  työ")
+    t.keys("Down", "Down", "Enter")
+    assert answer(p) == (0, "työ\n", "")
+    t.see("And then?  Ctrl+Space")
+    t.keys("C-Space", "Space")
+    t.see("2  b")
+    click(t, *at(t, "2  b"))
+    assert answer(q) == (0, "b\n", "")
+    p = later(t, "ask", "Which?", "a", "b")
+    t.see("Which?  Ctrl+Space")
+    t.keys("C-Space", "Space")
+    t.see("Esc none  Ctrl+Space later")
+    t.keys("Escape")
+    assert answer(p) == (1, "", "")
+    t.keys("C-Space", "Space")
+    t.see("Nobody asks anything")
+    p = later(t, "ask", "Is anybody there?", "timeout=1")
+    t.see("Is anybody there?")
+    assert answer(p) == (124, "", "")
+    t.gone("there?  Ctrl+Space")
+    p = later(t, "ask", "Gone soon?")
+    t.see("Gone soon?  Ctrl+Space")
+    t.keys("C-Space", "Space")
+    t.see("Enter answer")
+    p.kill()
+    p.communicate()
+    t.gone("Enter answer")
+    assert "Gone soon?  Ctrl" not in t.screen()
+    for bad in ((), ("",), ("x", " "), ("x", "timeout=y"), ("x", *"abcdefghijklmnopqrstu")):
+        assert do(t, "ask", *bad)[0] == 2, bad
+    long = "word " * 60 + "end?"
+    p = later(t, "ask", long)
+    t.see("word word")
+    t.keys("C-Space", "Space")
+    t.see("Enter answer")
+    for w, h in ((40, 10), (200, 50), (60, 12)):
+        t.tmux("resize-window", "-t", "t", "-x", str(w), "-y", str(h))
+        time.sleep(.2)
+        t.see("Question")
+    t.type("n")
+    assert answer(p)[0] == 1
+
+
+def test_ask_in_the_shell_that_asks(t):
+    """Then it opens by itself."""
+    os.symlink(DCOS, t.bin + "/dcos")
+    t.window()
+    t.start(w=100)
+    t.see("$")
+    t.type("dcos --do ask 'Really do it?' && echo did-it || echo did-not\n")
+    t.see("Enter answer")
+    t.type("y")
+    t.see("\ndid-it")
+    t.type("got=$(dcos --do ask 'Which one?' red green); echo \"<$got>\"\n")
+    t.see("2  green")
+    t.type("2")
+    t.see("<green>")
+
+
+def test_ask_when_nobody_is_there(t):
+    t.window()
+    t.start(w=100)
+    t.see("1 shell")
+    t.keys("C-Space", "d")
+    t.see("code 0 done")
+    p = later(t, "ask", "Are you back?")
+    time.sleep(.5)
+    assert p.poll() is None
+    t.tmux("kill-server")
+    t.start(w=100, boot=False)
+    t.see("A question: Are you back?")               # with the other news
+    t.keys("Escape")
+    t.gone("A question:")
+    t.see("Are you back?  Ctrl+Space")
+    t.keys("C-Space", "Space")
+    t.see("Enter answer")
+    t.type("y")
+    assert answer(p)[0] == 0
+
+
+def test_wait_for_a_text(t):
+    t.window()
+    with_programs(t, "kasetti", w=110)
+    p = later(t, "wait", "kasetti", "key w")
+    time.sleep(.3)
+    assert p.poll() is None
+    assert do(t, "keys", "kasetti", "w")[0] == 0
+    assert answer(p) == (0, "", "")
+    assert do(t, "wait", "kasetti", "key w")[0] == 0  # it is seen already
+    assert do(t, "wait", "kasetti", "never", "timeout=1") == (124, "", "")
+    assert do(t, "wait", "kasetti", "timeout=0")[0] == 124
+    p = later(t, "wait", "kasetti", "never")
+    assert do(t, "keys", "kasetti", "q")[0] == 0
+    code, out, err = answer(p)
+    assert code == 1 and "did not write never" in err, err
+    assert do(t, "run", "sh -c 'sleep 1; seq 30000; echo is ready; sleep 60'")[0] == 0
+    assert answer(later(t, "wait", ".", "is ready"), 15)[0] == 0    # also much text
+    assert do(t, "run", "sh -c 'sleep 1; printf %0300d 0; echo long-line; sleep 60'")[0] == 0
+    assert answer(later(t, "wait", ".", "0long-line"))[0] == 0      # on two lines
+    for bad in (("wait", "1", "a", "b"), ("wait", "1", "a", "timeout=x"), ("wait", "1", "timeout=-1")):
+        assert do(t, *bad)[0] == 2, bad
+
+
+def waits_in_a_shell(t):
+    """What the command itself has is not what it writes, and neither is that of the one before."""
+    t.window()
+    t.start(w=100)
+    t.see("$")
+    t.wait(lambda: tabs(t)[0][2] == "idle", "not idle")
+    assert do(t, "send", "1", "sleep 1; echo it-is-on")[0] == 0
+    began = time.time()
+    assert answer(later(t, "wait", "1", "it-is-on"))[0] == 0
+    assert time.time() - began > .6, "the command was taken for its output"
+    t.wait(lambda: tabs(t)[0][2] == "idle", "not idle")
+    time.sleep(.3)
+    assert do(t, "send", "1", "sleep 1; echo something else")[0] == 0
+    code, out, err = answer(later(t, "wait", "1", "it-is-on"))
+    assert code == 1, (code, out, err)
+    assert do(t, "send", "1", "echo quick-one")[0] == 0
+    assert answer(later(t, "wait", "1", "quick-one"))[0] == 0
+
+
+def test_wait_for_a_text_in_a_shell(t):
+    waits_in_a_shell(t)
+
+
+def test_wait_for_a_text_in_bash(t):
+    t.env["SHELL"] = "/bin/bash"
+    waits_in_a_shell(t)
+
+
+def test_start_behind(t):
+    t.window()
+    with_programs(t, "kasetti", w=110)
+    assert do(t, "start", "server", "echo up; sleep 60") == (0, "3\n", "")
+    assert [(r[1], r[4]) for r in tabs(t)] == [("shell", ""), ("kasetti", "*"), ("server", "")]
+    t.see("3 server")
+    t.type("k")
+    t.see("key k")                                    # the keys stay where they were
+    assert do(t, "wait", "server", "up", "timeout=5")[0] == 0
+    assert do(t, "start", "a b", "sleep", "60")[:2] == (0, "4\n")
+    assert do(t, "start", "again", "kasetti") == (0, "5\n", "")     # one more, also of a program that runs
+    assert do(t, "start", "me", "true")[0] == 2 and do(t, "start", "x")[0] == 2
+    t.keys("C-Space", "f")
+    t.see("An empty folder")
+    assert do(t, "start", "more", "sleep 60")[0] == 0
+    t.see("An empty folder")
+    assert not any(r[4] for r in tabs(t))
+    for i in range(3):
+        assert do(t, "start", f"x{i}", "sleep 60")[0] == 0
+    code, out, err = do(t, "start", "x", "sleep 60")
+    assert code == 1 and "are open already" in err
+
+
+def test_list_as_json(t):
+    t.env["SHELL"] = "/bin/bash"        # tells how a command ended
+    t.window()
+    with_programs(t, "kasetti", w=110)
+    assert do(t, "start", 'a "b" ö', "sleep 61")[0] == 0
+    assert do(t, "start", "over", "exit 3")[0] == 0
+    assert do(t, "group", "over", "work")[0] == 0
+    t.wait(lambda: json.loads(do(t, "list", "--json")[1])[3]["state"] == "ended", "it goes on")
+    assert do(t, "send", "1", "sleep 62")[0] == 0
+    t.wait(lambda: json.loads(do(t, "list", "--json")[1])[0]["command"] == "sleep 62", "no command")
+    j = json.loads(do(t, "list", "--json")[1])
+    assert [x["tab"] for x in j] == ["1", "2", "3", "4"] and [x["name"] for x in j] == ["shell", "kasetti", 'a "b" ö', "over"], j
+    assert list(j[0]) == ["tab", "name", "program", "group", "state", "chosen", "folder", "command", "exit_code", "pid"], j
+    assert j[0]["state"] == "busy" and j[1]["chosen"] and not j[0]["chosen"] and j[0]["folder"] == t.dir and "sleep 61" in j[2]["command"], j
+    assert j[3]["exit_code"] == 3 and j[3]["pid"] is None and j[3]["command"] is None and j[3]["group"] == "work" and j[0]["group"] is None, j
+    assert str(j[1]["pid"]) == pids(t)["kasetti"] and j[1]["exit_code"] is None, j
+    assert do(t, "keys", "1", "ctrl-c")[0] == 0
+    assert do(t, "wait", "1")[0] == 130
+    j = json.loads(do(t, "list", "--json")[1])[0]
+    assert (j["state"], j["exit_code"], j["command"]) == ("idle", 130, None), j
+    assert do(t, "list", "--xml")[0] == 2
+
+
+def test_events(t):
+    t.env["SHELL"] = "/bin/bash"        # tells how a command ended
+    t.window()
+    with_programs(t, "kasetti", w=110)
+    p = later(t, "events")
+    got = []
+    import threading
+    threading.Thread(target=lambda: [got.append(l.rstrip("\n").split("\t")) for l in p.stdout], daemon=True).start()
+    time.sleep(.4)
+    def comes(*want):
+        t.wait(lambda: list(want) in got, f"no {want} in {got}")
+    assert do(t, "show", "1")[0] == 0
+    comes("chosen", "1", "shell")
+    assert do(t, "send", "1", "sh -c 'sleep 1; exit 4'")[0] == 0
+    t.wait(lambda: any(g[:4] == ["done", "1", "shell", "4"] and g[5] == "sh" for g in got), f"no done in {got}")
+    assert do(t, "start", "job", "sleep 1; exit 5")[0] == 0
+    comes("opened", "3", "job")
+    comes("ended", "3", "job", "5")
+    assert do(t, "close", "job")[0] == 0
+    comes("closed", "3", "job")
+    assert p.poll() is None
+    p.kill()
+    p.wait()
+    time.sleep(.2)
+    assert do(t, "show", "2")[0] == 0
+    q = [later(t, "events") for _ in range(8)]
+    time.sleep(.5)
+    assert do(t, "events")[0] == 1                    # enough
+    t.keys("C-Space", "q")
+    t.see("Quit")
+    t.type("y")
+    for p in q:
+        assert p.wait(5) == 0
+
+
+def test_layout_zoom_and_copy(t):
+    t.window()
+    with_programs(t, "kasetti", w=110)
+    last = lambda: t.screen().rstrip("\n").split("\n")[-1]
+    assert do(t, "beside")[0] == 0
+    t.wait(lambda: len(names_seen(t)) == 2, "not two")
+    assert do(t, "zoom", "2.1")[0] == 0
+    t.wait(lambda: "ZOOM" in last(), "no zoom")
+    assert [r[0] for r in tabs(t) if r[4]] == ["2.1"]
+    assert do(t, "zoom", "2.1")[0] == 0               # it is so already
+    time.sleep(.2)
+    assert "ZOOM" in last()
+    assert do(t, "zoom", "off")[0] == 0 and do(t, "zoom", "off")[0] == 0
+    t.wait(lambda: len(names_seen(t)) == 2, "not two again")
+    assert do(t, "zoom")[0] == 0
+    t.wait(lambda: "ZOOM" in last(), "no zoom")
+    assert do(t, "zoom", "nothing")[0] == 1
+    assert do(t, "layout", "nothing") == (1, "", "dcos: There is no layout nothing\n")
+    assert do(t, "layout", "../config")[0] == 1
+    assert do(t, "close", "kasetti")[0] == 0 and do(t, "beside")[0] == 0
+    t.wait(lambda: len(names_seen(t)) == 2, "no two shells")
+    t.keys("C-Space", "L")
+    t.see("save this one")
+    t.type("s")
+    t.see("Name of the layout:")
+    t.type("work\n")
+    t.wait(lambda: os.path.isdir(t.home + "/.config/dcos") and subprocess.run(["grep", "-rlx", ".*shell.*", t.home, "--include=work*"], capture_output=True).stdout, "not saved")
+    assert do(t, "close", "2.2")[0] == 0
+    assert do(t, "layout", "work")[0] == 0
+    t.see("Layout work")
+    t.wait(lambda: len(names_seen(t)) == 2, "not two again")
+    assert do(t, "copy", "echo from-the-copy")[0] == 0
+    t.see("Copied 1 line")
+    assert do(t, "show", "1")[0] == 0
+    t.keys("C-Space", "P")
+    t.see("echo from-the-copy")
+    r = subprocess.run([DCOS, "--do", "copy"], input="a\nb\nc\n", env=t.env, text=True, capture_output=True)
+    assert r.returncode == 0, r
+    t.see("Copied 3 lines")
+    r = subprocess.run([DCOS, "--do", "copy"], input="", env=t.env, text=True, capture_output=True)
+    assert r.returncode == 1 and "nothing to copy" in r.stderr, r
+    r = subprocess.run([DCOS, "--do", "copy"], input="x" * 70000, env=t.env, text=True, capture_output=True)
+    assert r.returncode == 1 and "too long" in r.stderr, r
+
+
+def test_those_who_wait_stay_over_an_update(t):
+    timed(t, "[Weather]\ncommand = echo title=Sunny; echo value=$(date +%S)\nevery = 1h\n")
+    t.window()
+    with_programs(t, "kasetti", h=44, program=own_dcos(t))
+    t.see("Sunny")
+    assert tell(t, "kasetti", "title=Tests", "row=Passed|142", "button=Again:true", "value=4")[0] == 0
+    ask, wait, events = later(t, "ask", "Which?", "red", "green"), later(t, "wait", "kasetti", "key w"), later(t, "events")
+    t.see("Which?  Ctrl+Space")
+    time.sleep(.3)
+    another(t)
+    code, said = own_do(t, "update")
+    assert code == 0, said
+    t.see("[Again]")
+    t.see("142")
+    t.see("Sunny")
+    assert ask.poll() is None and wait.poll() is None and events.poll() is None
+    assert do(t, "keys", "kasetti", "w")[0] == 0
+    assert answer(wait)[0] == 0
+    t.keys("C-Space", "Space")
+    t.see("2  green")
+    t.type("2")
+    assert answer(ask) == (0, "green\n", "")
+    assert do(t, "show", "1")[0] == 0
+    assert events.stdout.readline() == "chosen\t1\tshell\n"
+    events.kill()
+    events.communicate()
 
 
 def test_options(t):

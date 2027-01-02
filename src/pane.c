@@ -41,6 +41,7 @@ void pane_send(Pane *p, const char *s, size_t n)
     p->on += n;
     if (p->home && !p->job && s[n - 1] == '\r') { /* the command may be over before it is seen */
         p->entered = true;
+        p->entered_at = (int64_t)p->vt->pushed + p->vt->y + 1 + (int64_t)((size_t)p->vt->x + n - 1) / imax(p->vt->cols, 1);
         p->look_at = now_ms() + 300;
     }
     pane_flush(p);

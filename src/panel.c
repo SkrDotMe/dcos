@@ -285,6 +285,27 @@ static void graph(int x, int y, int w, int h, bool net, double most, int role)
     }
 }
 
+/* The same of one line, for the values that a module has told, when it had told any. */
+static void value_graph(int x, int y, int w, const Module *m, int role)
+{
+    double low = m->low, high = m->high;
+    if (!m->ranged) {
+        low = high = 0;
+        for (int i = 0; i < m->npast; i++) {
+            low = m->past[i] < low ? m->past[i] : low;
+            high = m->past[i] > high ? m->past[i] : high;
+        }
+    }
+    for (int i = 0; i < w; i++) {
+        int k = m->npast - w + i;
+        double part = k < 0 || high <= low ? 0 : (m->past[k] - low) / (high - low);
+        int n = iclamp((int)((part < 0 ? 0 : part > 1 ? 1 : part) * 8 + 0.5), 1, 8);
+        char c[4] = "\u2581";
+        c[2] = (char)(c[2] + n - 1);
+        scr_text(x + i, y, 1, scr_style(k < 0 ? DK_LINE : role, DK_BG, 0), !plain ? c : k < 0 ? "_" : n < 3 ? "." : n < 6 ? ":" : "#");
+    }
+}
+
 static double most_net(int w)
 {
     double most = 10240; /* less than that is not made to look like much */
@@ -902,6 +923,8 @@ static int module_short(char out[48], const Module *m, bool alone)
         clock_of(t, module_position(m));
         snprintf(out, 48, "%s", t);
         runs |= module_runs(m);
+    } else if (alone && m->value[0] && m->state != MODULE_WARN && m->state != MODULE_BAD) {
+        snprintf(out, 48, "%s", m->value);
     } else {
         snprintf(out, 48, "%s", word[m->state]);
     }
@@ -921,7 +944,7 @@ static bool module_buttons(const Module *m) { return m->command[DO_PREVIOUS][0] 
 
 static int module_rows(const Module *m, int level)
 {
-    return 1 + (level <= ROOMY && m->text[0]) + (m->duration || m->percent >= 0) + (m->duration || module_buttons(m));
+    return 1 + (level <= ROOMY ? (m->text[0] != 0) + m->rows + (m->value[0] != 0) : 0) + (m->buttons > 0) + (m->duration || m->percent >= 0) + (m->duration || module_buttons(m));
 }
 
 /* The buttons that it has, and the time at the right end. */
@@ -956,6 +979,16 @@ static void side_module(int x, int y, int w, int level, const Module *m)
     shortened(x, y++, w, m->state == MODULE_BAD ? DK_BAD : m->state == MODULE_WARN ? DK_WARN : DK_BRIGHT, m->title);
     if (level <= ROOMY && m->text[0])
         shortened(x, y++, w, DK_DIM, m->text);
+    for (int i = 0; level <= ROOMY && i < m->rows; i++, y++) {
+        int n = imin(scr_width(m->row[i].right), w);
+        shortened(x, y, w - n - (n > 0), DK_TEXT, m->row[i].left);
+        at_right(x, y, w, scr_style(DK_BRIGHT, DK_BG, 0), m->row[i].right);
+    }
+    if (level <= ROOMY && m->value[0]) {
+        int n = scr_width(m->value);
+        value_graph(x, y, w - n - 1, m, module_hue(m));
+        at_right(x, y++, w, scr_style(DK_BRIGHT, DK_BG, 0), m->value);
+    }
     if (m->duration) {
         bar(x, y, w, (double)module_position(m) / m->duration, module_hue(m));
         if (m->command[DO_SEEK][0])
@@ -965,7 +998,17 @@ static void side_module(int x, int y, int w, int level, const Module *m)
         bar(x, y++, w, m->percent / 100.0, module_hue(m));
     }
     if (m->duration || module_buttons(m))
-        module_controls(x, y, w, m);
+        module_controls(x, y++, w, m);
+    for (int i = 0, at = 0; i < m->buttons; i++) {
+        char t[24];
+        int n = scr_width(m->label[i]) + 2;
+        if (at + n > w)
+            break;
+        snprintf(t, sizeof t, "[%s]", m->label[i]);
+        scr_text(x + at, y, n, scr_style(DK_ACCENT, DK_BG, 0), t);
+        spot(ON_MODULE_BUTTON + (Spot)i, owner, x + at, y, n, 1);
+        at += n + 1;
+    }
     runs |= module_runs(m);
 }
 
@@ -1210,6 +1253,8 @@ void panel_side(int x, int y, int w, int h, const Facts *f, const Programs *p, B
     int lines = p->programs + p->names;
     /* The parts of dcos go before those of others. */
     nmodules = imin(modules_count(), MODULES_SEEN);
+    while (nmodules > 3 && rows_all(f, CLOSE, imin(p->programs, 4)) > h) /* rather fewer than names alone */
+        nmodules--;
     while (nmodules && rows_all(f, TIGHT, imin(p->programs, 4)) > h)
         nmodules--;
     if (rows_all(f, ROOMY, lines) > h) /* the other parts do not get smaller for the names either */
@@ -1320,7 +1365,7 @@ static void low_part(Part p, int x, int y, int w, const Facts *f)
         const Module *of = module_get(0);
         char name[32];
         module_name(name, of);
-        int role = module_short(t, of, false);
+        int role = module_short(t, of, of->value[0] != 0);
         title(x, y, w, NULL, icons_on() ? I_MODULE : NULL, role, name, DK_DIM, t, role);
         shortened(in, y + 1, cw, DK_TEXT, of->title);
         spot(ON_MODULE, (int)of->owner, x, y, w, 2);

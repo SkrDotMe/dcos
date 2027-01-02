@@ -14,7 +14,7 @@ body { font-size: 7.3pt; line-height: 1.22; }
 </style>
 <main>
 <article class="sheet">
-<header><h1>dcos <small>all the keys</small></h1><span>Wait half a second after <kbd>Ctrl+Space</kbd> and the keys are shown &nbsp;·&nbsp; 0.59 &nbsp;·&nbsp; 1/2</span></header>
+<header><h1>dcos <small>all the keys</small></h1><span>Wait half a second after <kbd>Ctrl+Space</kbd> and the keys are shown &nbsp;·&nbsp; 0.65 &nbsp;·&nbsp; 1/2</span></header>
 <div class="columns">
 <div class="column">
 <script type="text/plain" class="go" title="`Ctrl+Space` and then: go and start">
@@ -212,7 +212,7 @@ DCAMP | the song that plays
 </article>
 
 <article class="sheet">
-<header><h1>dcos <small>examples, orders and settings</small></h1><span><kbd>C-S</kbd> is <kbd>Ctrl+Space</kbd> here &nbsp;·&nbsp; 0.59 &nbsp;·&nbsp; 2/2</span></header>
+<header><h1>dcos <small>examples, orders and settings</small></h1><span><kbd>C-S</kbd> is <kbd>Ctrl+Space</kbd> here &nbsp;·&nbsp; 0.65 &nbsp;·&nbsp; 2/2</span></header>
 <div class="columns">
 <div class="column">
 <script type="text/plain" class="go" title="Example: three workspaces" data-keys="23mm">
@@ -274,23 +274,27 @@ In a shell that had a dc program it starts again. Other commands, such as {ssh s
 </div>
 <div class="column">
 <script type="text/plain" class="shell" title="Orders from scripts: {dcos --do} …" data-keys="25mm">
-{say TEXT} | a message on a card
-{warn TEXT} | the same in red; stays until a key
+{say} {warn TEXT} | a message on a card
+{ask TEXT [CHOICE…]} | ask; `C-S` `Space` answers
 {open FILE[:LINE]} | the file in its program, or a folder
-{run COMMAND} | a program or a command, new tab
-{split [COMMAND]} | the same on this tab, below
-{beside [COMMAND]} | the same at the right side
+{run COMMAND} | a command, on a new tab
+{start NAME COMMAND} | the same in the background
+{split} {beside [COMMAND]} | on this tab: below, at the right side
 {show TAB} | go to a tab, or to the {files}
 {send TAB TEXT} | write the text and `Enter` there
 {keys TAB KEY…} | press keys: {a enter esc up f5 ctrl-c alt-x}
 {read TAB [LINES]} | what is on its screen; or {all}
 {wait TAB} | until its command is ready; its exit code
+{wait TAB TEXT} | until it has written that; {timeout=30}
 {name TAB NAME} | name a tab or a program
 {group TAB [NAME]} | into a group, or out of it
 {close TAB} | close it without asking
-{action NAME} | an action of your own
+{zoom [TAB]} | the whole window; {zoom off}
+{layout} {action NAME} | a layout, an action of your own
+{copy [TEXT]} | copy it, or from a pipe
 {panel title=TEXT …} | this program on the panel; {panel clear}
-{list} | number, name, state, folder, `*` chosen
+{list} | number, name, state, folder; or {--json}
+{events} | a line of all that happens
 {chosen} | the marked files, one on a line
 {session NAME} | go to another session
 {update} | a new version into use
@@ -304,11 +308,9 @@ An editor at a line, a log beside it:
 > dcos --do open src/main.c:120
 > dcos --do beside "tail -f server.log"
 A server, and tests when it answers:
-> dcos --do beside && dcos --do name . server
-> dcos --do send server "npm start"
-> until dcos --do read server | grep -q Ready
-> do sleep 1; done
-> npm test; dcos --do keys server ctrl-c
+> dcos --do start server "npm start"
+> dcos --do wait server Ready && npm test
+> dcos --do keys server ctrl-c
 Something for the files that are marked:
 > dcos --do chosen | while read -r f
 > do wc -l "$f"; done
@@ -384,6 +386,7 @@ What there is, and in which order (all on one line):
 </script>
 <script type="text/plain" class="shell" title="Files that dcos keeps" data-keys="35.5mm">
 {~/.config/dcos/layouts/} | layouts, as text
+{~/.config/dcos/modules} | your own, for the panel
 {~/.config/dcos/bookmarks} | one folder on a line
 {~/.config/dcos/run} | files that are run without asking
 {~/.config/dc/config} | theme of all dc programs

@@ -36,24 +36,6 @@ static void print_row(const char *tab, const char *name, int w, double cpu, uint
     printf("%-4s %s%*s %6.1f%% %8s\n", tab, name, w - width(name), "", cpu, size);
 }
 
-static void print_string(const char *s)
-{
-    uint32_t cp;
-    putchar('"');
-    for (size_t n = strlen(s); n;) {
-        int k = utf8_decode(s, n, &cp);
-        if (cp < ' ' || cp == 0x7f)
-            printf("\\u%04x", (unsigned)cp);
-        else if (cp >= 0xd800 && cp < 0xe000) /* not UTF-8 */
-            fputs("\\ufffd", stdout);
-        else
-            printf("%s%.*s", cp == '"' || cp == '\\' ? "\\" : "", k, s);
-        s += k;
-        n -= (size_t)k;
-    }
-    putchar('"');
-}
-
 /* Waits, and shows it on the terminal. It goes to stderr, so it is never in a report. */
 static void wait_measuring(bool ascii)
 {
@@ -128,7 +110,7 @@ int status_print(bool json, bool ascii)
                strcmp(rows[0].name, "detached") ? "false" : "true", took);
         for (int i = 1; i < n; i++) {
             printf("%s\n    {\"tab\": \"%s\", \"name\": ", i > 1 ? "," : "", rows[i].tab);
-            print_string(rows[i].name);
+            json_string(stdout, rows[i].name);
             if (of[i] < 0)
                 fputs(", \"running\": false, \"pid\": null, \"cpu_percent\": null, \"memory_bytes\": null}", stdout);
             else

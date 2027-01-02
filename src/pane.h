@@ -33,6 +33,7 @@ typedef struct {
     uint64_t wrote, writing_since; /* when it wrote the last time, and without a long pause */
     uint64_t look_at;              /* when to see which command has the terminal */
     bool entered;                  /* a line has been given to it, and it was not looked at yet */
+    int64_t entered_at;            /* the line after it, counted as in text.h */
     pid_t home, job;               /* the shell itself, and its command or 0 */
     uint64_t job_since;
     char job_name[32];
@@ -43,6 +44,7 @@ typedef struct {
     double used;                   /* seconds of processor time, as it was read the last time */
     int cpu;                       /* of one processor, in tenths of a per cent, or -1 */
     bool used_known;
+    bool heard;                    /* those who listen to events know that it is there */
 } Pane;
 
 extern int pane_history; /* lines that are kept of what new ones write */

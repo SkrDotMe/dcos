@@ -86,10 +86,10 @@ The files, the processes, the news and the prices in the pictures are made up.
 **Your own**
 
 - **Your own programs on the panel:** a script tells what it is doing with one command, and has its
-  own [part of the panel](#modules-on-the-panel) with a time line and buttons.
+  own [part of the panel](#modules-on-the-panel) with a time line, a graph and buttons. So can a command that dcos runs every now and then.
 - **Your own actions:** a name, a key and a command of the shell, for the marked files.
 - **Scripts can use it:** `dcos --do` shows a message, opens a file at a line, runs a command in a new tab,
-  waits for it and reads what it wrote.
+  waits for it and reads what it wrote, or asks you something.
 
 **The rest**
 
@@ -663,7 +663,7 @@ With `panel = low`, in the theme nord:
 | `DCWAR` | the regions of Ukraine under air alert, the Russian losses of personnel on the latest day and the average of 30 days, and the occupied area. At the top is the day of the losses |
 | `DCRSS` | how many articles are not read, and the newest ones of them |
 | `DCAMP` | the song in dcamp, also in one that runs elsewhere; `paused` when it does not play |
-| other names | what programs on the tabs tell of themselves: see [modules](#modules-on-the-panel) |
+| other names | what programs on the tabs and [commands of your own](docs/modules.md#modules-without-a-tab) tell: see [modules](#modules-on-the-panel) |
 
 The per cent of a program is that of one processor, as in dctop and top, so 200% is two of
 them. It has in it all that the program has started, such as the commands of a shell. `CPU`
@@ -821,7 +821,7 @@ started after coming back do.
 
 ```
 $ dcos --status
-dcos 0.64.0, detached
+dcos 0.65.0, detached
 
 TAB  PROGRAM     CPU   MEMORY
 1    shell      0.0%    5.1 M
@@ -840,7 +840,7 @@ of its numbers, and `tab` is what [`--do`](#orders-from-scripts) understands:
 
 ```json
 {
-  "version": "0.64.0",
+  "version": "0.65.0",
   "session": "default",
   "detached": true,
   "seconds": 3.0,
@@ -1172,64 +1172,24 @@ read only from there and never from the folder you are in, so what you download 
 
 ### Orders from scripts
 
-`dcos --do` tells the session that is running to do something. It works in a tab of the session, in
-another terminal, in a script and in a Makefile:
+`dcos --do` tells the session that is running to do something, from a tab, another terminal, a script or a
+Makefile:
 
 ```sh
 make && dcos --do say "The build is ready" || dcos --do warn "The build failed"
 dcos --do open src/main.c:120
-dcos --do beside "tail -f server.log"
+dcos --do ask "Deploy to production?" && ./deploy.sh
+dcos --do start server "npm start" && dcos --do wait server "Listening on" && npm test
 ```
 
-| Command | |
-|---|---|
-| `say TEXT`, `warn TEXT` | a message on a [card](#cards), whichever tab is open. If nobody is there, it waits until you come back |
-| `open FILE[:LINE]` | opens a file in its program, or shows a folder. It never runs the file |
-| `run COMMAND` | a program, or a command of the shell, in a new tab |
-| `split [COMMAND]`, `beside [COMMAND]` | the same on this tab, below the program that is seen or at its right side. Without a command it is a shell, and a program that runs already is moved there |
-| `show TAB` | goes to a tab by its number or name, or to the `files` |
-| `action NAME` | an action of your own |
-| `send TAB TEXT` | types the text and `Enter` to a program, such as a command to a shell |
-| `keys TAB KEY...` | presses keys: `a`, `enter`, `esc`, `up`, `f5`, `ctrl-c`, `alt-x` and so on |
-| `read TAB [LINES]` | prints what is on its screen, so many of its last lines, or `all` |
-| `wait TAB` | waits until the command in a shell is ready, or another program has ended. The exit code is the one of the command |
-| `name TAB NAME` | gives a name to a tab |
-| `group TAB [NAME]` | puts a tab into a group, or without a name takes it out |
-| `close TAB` | closes a tab, without asking |
-| `session NAME` | shows another [session](#many-sessions) in the same terminal, or makes a new one |
-| `panel KEY=VALUE...`, `panel clear` | what this program does, [on the panel](#modules-on-the-panel) |
-| `list` | the programs: number, name, state (`idle`, `busy` or `ended`), folder and `*` for the chosen one, with tabs between them |
-| `chosen` | the marked files, or else the one under the cursor, one on a line |
-| `update` | takes a new version of dcos into use when one is installed; the programs go on |
-
-`TAB` is the number or the name of a tab, `.` for the chosen one, or `me` for the program that asks. If there are many programs on a
-tab, `2.1` is the first one of tab 2, and `2` the one that had the keys. `name` can give each of them a
-name of its own. A script can start a server and
-run the tests when it answers:
-
-```sh
-dcos --do beside && dcos --do name . server
-dcos --do send server "npm start"
-until dcos --do read server | grep -q "Listening on"; do sleep 1; done
-npm test; dcos --do keys server ctrl-c
-```
-
-`wait` tells the exit code only if the shell tells it, as bash does (see
-[Commands in a shell](#commands-in-a-shell)), and otherwise 0.
-
-A command in quotes is read by the shell. Of many words each is taken as it is, as in
-`dcos --do run grep -n "two words" notes.txt`. The exit code is 0 when it was done, 1 when it could
-not be and 2 when the order was not understood. While a question or a list is open in dcos, only
-`say`, `warn`, `list`, `chosen`, `send`, `keys`, `read`, `wait` and `name` are done.
-
-Only programs of the same user can give orders, through the socket that also brings you back to the
-session. A `dcos --temp` has no session, so it does not get any.
+It can also type into programs and read what they wrote, list the tabs as JSON and tell what happens.
+**[All of the commands, with examples](docs/scripts.md)** are in a file of their own, and `dcos --do help`
+lists them.
 
 ### Modules on the panel
 
-A module is any program on a tab that tells dcos what it is doing, and dcos shows that on the
-[panel](#the-panel): a player its song, a backup how far it is, a test run how it went. It can be written
-in any language, because all it does is run one command:
+Any program on a tab can have a part of its own on the [panel](#the-panel), with a time line, a graph and
+buttons. It runs one command when something changes:
 
 ```sh
 dcos --do panel title="Winter evening" text="The Lanterns" state=playing position=42 duration=245
@@ -1243,167 +1203,16 @@ dcos --do panel title="Winter evening" text="The Lanterns" state=playing positio
 │ ◂◂ ▪▪ ▸▸    0:42 / 4:05 │
 ```
 
-Try it in a shell of dcos: the shell is then the module, and `dcos --do panel clear` takes it away.
-
-| Key | |
-|---|---|
-| `title=TEXT` | the first line. It is needed, the others are not |
-| `text=TEXT` | the second line, dim |
-| `name=TEXT` | the name of the part; without it that of the program. Those of the dc programs are taken |
-| `state=STATE` | `playing`, `paused`, `busy`, `good`, `warn` or `bad`: the color, and a word beside the name |
-| `position=N`, `duration=N` | a time line, in seconds |
-| `percent=N` | how much is ready, 0-100. It does not go together with `duration` |
-| `previous=COMMAND`, `pause=COMMAND`, `next=COMMAND` | what `◂◂`, `▪▪` and `▸▸` do. A button without a command is not there |
-| `seek=COMMAND` | what a click on the time line does; `"$1"` in the command is the second |
-
-- **Tell all of it each time.** What is not told again is gone.
-- **Tell only when something changes.** With `state=playing` dcos runs the clock itself, so there is nothing
-  to tell every second. A pause, a move in the song and a new song have to be told.
-- **One for each program.** A second `panel` from the same tab takes the place of the first one.
-- **It goes with its program.** When the program ends or its tab is closed, its part is gone too. If the
-  command came from a script in a shell, the program is the shell: end the script with `panel clear`.
-- **Exit codes:** 0 when it is shown, 1 when it could not be, such as outside the tabs of dcos, and
-  2 when something in it was not understood. A dcos older than 0.63 gives 2 too.
-
-The commands of the buttons are run by `sh` in the background, in the folder of the module, one at a time.
-If one fails, a [card](#cards) tells the first line of its complaint. In them, and in all
-[orders](#orders-from-scripts), `me` is the tab of the module, so a button can press a key in it:
-`pause='dcos --do keys me space'`.
-
-The panel shows the first three modules, after the parts of dcos itself, and only if there is room. A
-click on the name folds one until it ends, and a click on the title goes to its tab. On the low panel
-there is the title of the first one. Take `modules` out of `panel_parts` and none are shown; the programs
-go on as before.
-
-#### A simple example
-
-Paste this into a shell of dcos, and look at the panel:
-
-```sh
-for i in 1 2 3 4 5; do
-    dcos --do panel name=Copy title="Photos" text="$i of 5" state=busy percent=$((i * 20))
-    sleep 1                         # the real work is done here
-done
-dcos --do panel name=Copy title="Photos" text="All copied" state=good
-sleep 3
-dcos --do panel clear
-```
-
-That is all there is to it: tell when something has changed, and clear it at the end.
-
-#### In your own program
-
-There is no library to link. The program runs the same command, and only if it has `DCOS_PANE` in its
-environment, which means that it is on a tab of dcos. Elsewhere it works as before. The same copying in Python:
-
-```python
-#!/usr/bin/env python3
-import os, shutil, subprocess, time
-
-def panel(*words):
-    if "DCOS_PANE" in os.environ and shutil.which("dcos"):
-        subprocess.run(["dcos", "--do", "panel", *words], stderr=subprocess.DEVNULL)
-
-try:
-    for i in range(1, 6):
-        panel("name=Copy", "title=Photos", f"text={i} of 5", "state=busy", f"percent={i * 20}")
-        time.sleep(1)               # the real work is done here
-finally:
-    panel("clear")                  # also after Ctrl+C
-```
-
-And in C:
-
-```c
-#include <fcntl.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <sys/wait.h>
-#include <unistd.h>
-
-static void panel(char *const words[])
-{
-    if (!getenv("DCOS_PANE"))
-        return;
-    pid_t pid = fork();
-    if (pid == 0) {
-        int null = open("/dev/null", O_WRONLY);
-        dup2(null, STDERR_FILENO);  /* a complaint would spoil the screen */
-        execvp(words[0], words);
-        _exit(127);
-    }
-    if (pid > 0)
-        waitpid(pid, NULL, 0);
-}
-
-int main(void)
-{
-    for (int i = 1; i <= 5; i++) {
-        char text[32], percent[32];
-        snprintf(text, sizeof text, "text=%d of 5", i);
-        snprintf(percent, sizeof percent, "percent=%d", i * 20);
-        panel((char *[]){"dcos", "--do", "panel", "name=Copy", "title=Photos", text, "state=busy", percent, NULL});
-        sleep(1);                   /* the real work is done here */
-    }
-    panel((char *[]){"dcos", "--do", "panel", "clear", NULL});
-}
-```
-
-Both give the words to dcos without a shell, so a strange file name in `title` or `text` can do no harm.
-
-#### An example with a button
-
-A timer for tea. Save it as `~/.local/bin/tea`, and make it a program with `chmod +x ~/.local/bin/tea`:
-
-```bash
-#!/bin/bash
-# tea [SECONDS]: tells when the tea is ready. Space pauses it.
-all=${1:-180} gone=0 state=playing
-tell() {
-    dcos --do panel title="Green tea" text="Space pauses" state=$state \
-        position=$gone duration=$all pause='dcos --do keys me space'
-}
-trap 'dcos --do panel clear' EXIT
-tell
-while [ $gone -lt $all ]; do
-    if IFS= read -rsn1 -t1 key; then
-        [ "$key" = " " ] || continue
-        if [ $state = playing ]; then state=paused; else state=playing; fi
-        tell                        # only now: dcos runs the clock
-    elif [ $state = playing ]; then
-        gone=$((gone + 1))
-    fi
-done
-dcos --do say "The tea is ready"
-```
-
-Start it with `tea` in a shell of dcos, or put it among [your own programs](#your-own-programs) in
-`~/.config/dcos/apps`, and it is in the list of `Ctrl+Space` `a` `Tab`:
+What needs no program of its own, such as the weather, is a command in `~/.config/dcos/modules` that dcos runs
+every now and then:
 
 ```ini
-[tea]
-command = tea 180
-about = Tells when the tea is ready
+[Uptime]
+command = echo "title=$(uptime -p)"
+every = 1m
 ```
 
-Go to another tab. The time goes on on the panel, `▪▪` pauses it there, and a card tells when it is ready.
-
-#### What a module can do, and what it cannot
-
-A module is a program of its own, and none of its code is in dcos. If it crashes, its part goes away and
-everything else goes on. With `panel` it can change only its own part: no keys, colors, settings or
-other parts. Characters that would do something in a terminal are taken out of its texts.
-
-It is not shut in, though. Like every program that you start, it can read and change your files, and with
-the other [orders](#orders-from-scripts) it can type into your other tabs. Use only modules that you trust.
-
-If you write one: never put the name of a song, a file or a page into the command of a button. Somebody
-else wrote it, and the shell could run a part of it. As a `title` or `text`, in quotes, it is safe:
-
-```sh
-dcos --do panel title="$song" pause="player --pause '$song'"   # wrong
-dcos --do panel title="$song" pause='player --pause'           # right
-```
+**[How to make a module](docs/modules.md)** tells all of it, with examples for the shell, Python and C.
 
 ## Videos and pictures
 
@@ -1482,6 +1291,7 @@ bottom. Another `font_size` makes it smaller.
 | Path | Content |
 |---|---|
 | `~/.config/dcos/actions` | your own actions |
+| `~/.config/dcos/modules` | your own modules that have no tab |
 | `~/.config/dcos/layouts/` | layouts, as text that can be edited |
 | `~/.config/dcos/bookmarks` | one folder on a line |
 | `~/.config/dcos/run` | the files that are run without asking, one on a line |
@@ -1515,6 +1325,7 @@ bottom. Another `font_size` makes it smaller.
 | `src/zen.c` | the clock of dczen |
 | `src/song.c` | what dcamp plays |
 | `src/module.c` | what other programs tell of themselves for the panel |
+| `src/timed.c` | the commands that are run every now and then for it |
 | `src/syntax.c` | colors for the preview, from dcedit |
 | `src/settings.c` | the settings file with its explanations |
 | `src/places.c` | bookmarks, folders used last, layouts |

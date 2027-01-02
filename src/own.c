@@ -1,13 +1,10 @@
 #include "own.h"
 
-#include <errno.h>
-#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
-#include <unistd.h>
 
 OwnAction *own_actions;
 int nown;
@@ -157,18 +154,4 @@ bool own_load(const char *taken)
     return true;
 }
 
-bool own_document(const char *path)
-{
-    char dir[PATH_SIZE];
-    struct stat st;
-    if (stat(path, &st) == 0)
-        return true;
-    snprintf(dir, sizeof dir, "%.*s", (int)(strrchr(path, '/') - path), path);
-    if (!make_dirs(dir))
-        return false;
-    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
-    if (fd < 0)
-        return false;
-    bool ok = write(fd, text, sizeof text - 1) == (ssize_t)sizeof text - 1;
-    return close(fd) == 0 && ok;
-}
+bool own_document(const char *path) { return make_document(path, text); }

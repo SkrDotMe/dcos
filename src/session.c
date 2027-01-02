@@ -361,7 +361,9 @@ char order_ask(int n, char *const *arg, char **answer, size_t *len)
     to = stpcpy(to, cwd) + 1;
     for (int i = 0; i < n; i++)
         to = stpcpy(to, arg[i]) + 1;
-    struct timeval wait = {strcmp(arg[0], "wait") ? 10 : 0, 0}; /* that may take any time */
+    bool stream = strcmp(arg[0], "events") == 0; /* printed as it comes */
+    bool any_time = stream || strcmp(arg[0], "wait") == 0 || strcmp(arg[0], "ask") == 0;
+    struct timeval wait = {any_time ? 0 : 10, 0};
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof wait);
     send_all(fd, s, sizeof head + size);
     free(s);
@@ -374,6 +376,12 @@ char order_ask(int n, char *const *arg, char **answer, size_t *len)
         if (r <= 0)
             break;
         got += (size_t)r;
+        if (stream && all[0] == ORDER_DONE) {
+            size_t from = got == (size_t)r; /* the first letter tells how it went */
+            if (fwrite(all + got - (size_t)r + from, 1, (size_t)r - from, stdout) != (size_t)r - from || fflush(stdout) != 0)
+                break;
+            got = 1;
+        }
     }
     close(fd);
     all[got] = 0;
@@ -390,10 +398,27 @@ char order_ask(int n, char *const *arg, char **answer, size_t *len)
     return how;
 }
 
+/* What is to be copied, when it is not in the command but comes through a pipe. */
+static char *read_input(void)
+{
+    char *s = xmalloc(ORDER_MAX + 1);
+    size_t n = 0;
+    for (ssize_t r; n < ORDER_MAX && ((r = read(STDIN_FILENO, s + n, ORDER_MAX - n)) > 0 || (r < 0 && errno == EINTR));)
+        n += r > 0 ? (size_t)r : 0;
+    s[n] = 0;
+    return s;
+}
+
 int order_give(int n, char *const *arg)
 {
+    if (n == 1 && strcmp(arg[0], "copy") == 0 && !isatty(STDIN_FILENO)) {
+        char *s = read_input();
+        int code = order_give(2, (char *const[]){arg[0], s});
+        free(s);
+        return code;
+    }
     /* Which program asks: its place on the panel, and what "me" means. */
-    static const char *const of_tab[] = {"show", "send", "keys", "read", "wait", "name", "group", "close"};
+    static const char *const of_tab[] = {"show", "send", "keys", "read", "wait", "name", "group", "close", "zoom"};
     const char *own = getenv("DCOS_PANE");
     char me[32], who[24], **to = xcalloc((size_t)n + 2, sizeof *to), *text = NULL;
     size_t len = 0;
@@ -405,7 +430,7 @@ int order_give(int n, char *const *arg)
         for (int j = 0; j < LEN(of_tab) && i == 1 && own; j++)
             mine |= strcmp(arg[0], of_tab[j]) == 0 && strcmp(arg[1], "me") == 0;
         to[k++] = mine ? me : arg[i];
-        if (!i && strcmp(arg[0], "panel") == 0)
+        if (!i && (strcmp(arg[0], "panel") == 0 || strcmp(arg[0], "ask") == 0))
             to[k++] = who;
     }
     char how = order_ask(k, to, &text, &len);

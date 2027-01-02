@@ -48,9 +48,10 @@
 #include "status.h"
 #include "term.h"
 #include "text.h"
+#include "timed.h"
 #include "zen.h"
 
-#define VERSION "0.64.0"
+#define VERSION "0.65.0"
 
 static const char usage[] =
     "dcos " VERSION " - the dc programs and your files in one Linux terminal\n\n"
@@ -79,8 +80,8 @@ static const char usage[] =
     "and to the folder if one is given. @layout opens a folder and programs that were\n"
     "saved with that name, and @ alone lists the names.\n\n"
     "Settings are in ~/.config/dcos/config and the shared ones in ~/.config/dc/config.\n"
-    "Programs of your own are in ~/.config/dcos/apps, and actions of your own in\n"
-    "~/.config/dcos/actions. See man dcos.\n";
+    "Programs of your own are in ~/.config/dcos/apps, actions of your own in\n"
+    "~/.config/dcos/actions and modules of the panel in ~/.config/dcos/modules. See man dcos.\n";
 
 static const char do_usage[] =
     "Usage: dcos --do COMMAND, in a tab of the session or anywhere else\n\n"
@@ -88,6 +89,7 @@ static const char do_usage[] =
     "  warn TEXT            the same as something that went wrong\n"
     "  open FILE[:LINE]     open a file in its program, or show a folder\n"
     "  run COMMAND          run a program, or a command of the shell, in a new tab\n"
+    "  start NAME COMMAND   the same, but stay where you are; prints the number of the tab\n"
     "  split [COMMAND]      the same on this tab, below the program; without a command a shell\n"
     "  beside [COMMAND]     the same at its right side\n"
     "  show TAB             go to a tab by its number or name, or to the files\n"
@@ -97,14 +99,24 @@ static const char do_usage[] =
     "  read TAB [LINES]     print what is on its screen, or its last lines, or all\n"
     "  wait TAB             wait until the command of a shell or the program has ended; the\n"
     "                       exit code is that of it\n"
+    "  wait TAB TEXT        wait until it has written the text; 1 if it ends without that\n"
+    "  ask QUESTION         ask the user: the exit code is 0 for yes and 1 for no\n"
+    "  ask QUESTION CHOICE...   print what was chosen; 1 if nothing was\n"
+    "                       timeout=SECONDS at the end of ask and wait: give up, with code 124\n"
     "  name TAB NAME        give a name to a tab\n"
     "  group TAB [NAME]     put the tab into a group, or without a name take it out of its own\n"
     "  close TAB            close a tab without asking\n"
+    "  zoom [TAB], zoom off  give a program the whole window, or take it back\n"
+    "  layout NAME          open a layout\n"
+    "  copy [TEXT]          copy the text, or what comes through a pipe\n"
     "  session NAME         go to another session in the same terminal; a new one is made\n"
     "  panel KEY=VALUE...   show what this program does on the panel: title, text, name, state,\n"
-    "                       position, duration, percent, previous, pause, next and seek\n"
+    "                       position, duration, percent, value, range, row, button, previous,\n"
+    "                       pause, next and seek\n"
     "  panel clear          take it away\n"
     "  list                 print the programs: number, name, state, folder, and * for the chosen one\n"
+    "  list --json          the same and more as JSON\n"
+    "  events               print a line whenever something happens, until it is stopped\n"
     "  chosen               print the marked files, or else the one under the cursor\n"
     "  update               take a new version of dcos into use; the programs go on\n\n"
     "TAB is the number or the name of a tab, . for the chosen one, or me for\n"
@@ -113,7 +125,7 @@ static const char do_usage[] =
 
 enum { MAX_TABS = 9, MAX_PANES = MAX_TABS * TAB_PANES, WIDE = 80, MIN_W = 40, MIN_H = 10, UNDOS = 20 };
 
-typedef enum { M_MAIN, M_BOOT, M_NEWS, M_APPS, M_THEMES, M_SESSIONS, M_LAYOUTS, M_SETTINGS, M_HELP, M_PALETTE, M_GLANCE, M_MOVE, M_PANEL, M_PROMPT, M_CONFIRM } Mode;
+typedef enum { M_MAIN, M_BOOT, M_NEWS, M_APPS, M_THEMES, M_SESSIONS, M_LAYOUTS, M_SETTINGS, M_HELP, M_PALETTE, M_GLANCE, M_MOVE, M_PANEL, M_PROMPT, M_CONFIRM, M_ASKED } Mode;
 
 static Files files;
 /* The programs are on tabs, one to four on each, and panes has all of them in the same order.
@@ -1139,10 +1151,12 @@ static void open_current(void)
 static void list_picks(void);
 static bool names_dropped(const Pane *p);
 static void tell_waiters(const Pane *p, bool closed);
+static void happened(const char *what, const Pane *p, const char *f, ...) __attribute__((format(printf, 3, 4)));
 
 static void drop_pane(int i)
 {
     tell_waiters(panes[i], true);
+    happened("closed", panes[i], "%s", "");
     leave_cards_of(panes[i]);
     Pane *p = panes[i], *now = pane();
     bool files_next = names_dropped(p);
@@ -1225,6 +1239,8 @@ static void add_card(Pane *p, int role, const char *title, const char *icon, con
     cards_at = 0;
     dirty = true;
 }
+
+static bool is_question(const Card *c) { return strcmp(c->title, "Question") == 0; }
 
 /* Its tab was looked at. */
 static void drop_cards_of(const Pane *p)
@@ -1478,6 +1494,10 @@ static void look_after_panes(void)
         dirty |= keys != (p->job && p->takes_keys);
         if (ended) {
             stale = dirty = true;
+            char code[16] = "-"; /* not every shell tells it */
+            if (p->job_status >= 0)
+                snprintf(code, sizeof code, "%d", p->job_status);
+            happened("done", p, "%s\t%d\t%s", code, (int)(p->job_took / 1000), p->job_name);
             time_text(took, p->job_took);
             if (p->job_status == 128 + SIGINT || p->job_status == 128 + SIGTSTP)
                 p->job_took = 0; /* the user stopped it */
@@ -1494,6 +1514,7 @@ static void look_after_panes(void)
         }
         if (p->told || !pane_ended(p))
             continue;
+        happened("ended", p, "%d", WIFSIGNALED(p->status) ? 128 + WTERMSIG(p->status) : WEXITSTATUS(p->status));
         bool well = WIFEXITED(p->status) && WEXITSTATUS(p->status) == 0;
         char how[100];
         if (WIFSIGNALED(p->status))
@@ -3266,6 +3287,8 @@ static void draw_layouts(void)
     draw_hints(x, box.y + box.h - 2, w, nlayouts ? keys : keys + 1, nlayouts ? 4 : 1);
 }
 
+static void draw_question(void);
+
 static void draw_themes(void)
 {
     int n = dk_theme_count() + 1; /* the first is the shared one */
@@ -3335,6 +3358,7 @@ static const Hint help[] = {
     {"w", "all programs at a glance: choose or close one"},
     {"z", "the program in the whole window, and back"},
     {":", "find an action, a program or a file"},
+    {"Space", "answer what a script asks"},
     {"a  $", "start another program, a shell; in the list a capital"},
     {" ", "letter or Tab starts it on this tab"},
     {"Enter", "a new shell: on this tab, or on a new one if it is full"},
@@ -3390,7 +3414,7 @@ static void draw_help(void)
 typedef enum { P_TAB, P_LAYOUT, P_FOLDER, P_OWN, P_ACTION, P_APP, P_FILE } PickKind;
 typedef struct { PickKind kind; int ref, score; } Pick;
 
-enum { OWN_LOAD = 1, OWN_SAVE, OWN_SAVER, OWN_IDLE, OWN_SHELL, OWN_RUN, OWN_ICONS, OWN_WINDOW, OWN_ACTIONS, OWN_PROGRAMS, OWN_SETTINGS, OWN_PLAY, OWN_NEXT, OWN_PREVIOUS, OWN_GROUP_NAME, OWN_GROUP_COLOR, OWN_FOLD /* and FOLDS of them */ };
+enum { OWN_LOAD = 1, OWN_SAVE, OWN_SAVER, OWN_IDLE, OWN_SHELL, OWN_RUN, OWN_ICONS, OWN_WINDOW, OWN_ACTIONS, OWN_MODULES, OWN_PROGRAMS, OWN_SETTINGS, OWN_PLAY, OWN_NEXT, OWN_PREVIOUS, OWN_GROUP_NAME, OWN_GROUP_COLOR, OWN_FOLD /* and FOLDS of them */ };
 
 static const struct {
     const char *name, *key;
@@ -3433,6 +3457,7 @@ static const struct {
     {"Settings", ",", IN_FILES, ',', I_SETTINGS},
     {"Settings: edit the file as text", "", OWN, OWN_SETTINGS, I_SETTINGS},
     {"Your own actions: edit the file", "", OWN, OWN_ACTIONS, I_SETTINGS},
+    {"Your own modules on the panel: edit the file", "", OWN, OWN_MODULES, I_MODULE},
     {"Custom programs: start, add, remove", "", OWN, OWN_PROGRAMS, I_START},
     {"Bookmark this folder, or not", "b", IN_FILES, 'b', I_BOOKMARK},
     {"Save the layout: this folder and its programs", "", OWN, OWN_SAVE, I_SAVE},
@@ -3774,6 +3799,8 @@ static void marked_text(char *out, size_t size, int marked)
 static int tile_at(int x, int y);
 static void group_done(const char *text);
 static Span told_version; /* on the last line when another one is installed: a click takes it into use */
+static Span told_question; /* on the last line when a script asks: a click opens it */
+static const char *question_asked(void); /* the one that waits for an answer, or NULL */
 static Span told_zoom;    /* on the last line when a program has the whole window: a click gives it back */
 
 /* On the last line: that the program has the whole window, and how many of its tab are not seen.
@@ -3805,7 +3832,7 @@ static void draw_status(void)
                                  {"Esc", "back"}};
     char t[300];
     int y = H - 1;
-    told_version.w = told_zoom.w = 0;
+    told_version.w = told_zoom.w = told_question.w = 0;
     scr_fill(0, y, W, 1, scr_style(DK_TEXT, DK_PANEL, 0));
     /* What there is to say needs the room more than the graphs do. */
     int width = W - draw_load(y, mode != M_PROMPT && mode != M_CONFIRM && !prefixed && !message[0] && !job_running());
@@ -3911,6 +3938,18 @@ static void draw_status(void)
     if (message[0]) {
         int hue = message_bad ? DK_BAD : DK_GOOD, x = lead(y, message_bad ? I_WARN : I_INFO, hue);
         scr_text(x, y, width - x - 1, scr_style(hue, DK_PANEL, 0), message);
+        return;
+    }
+    if (question_asked()) {
+        char how[60];
+        int x = lead(y, I_ASK, DK_WARN);
+        snprintf(how, sizeof how, "%s Space", prefix_name);
+        int need = scr_width(how) + 9, n = imin(scr_width(question_asked()), imax(width - x - need - 3, 0));
+        told_question = (Span){0, x + n + 2 + need};
+        scr_text(x, y, n, scr_style(DK_WARN, DK_PANEL, VA_BOLD), question_asked());
+        x += n + (n ? 2 : 0);
+        x += scr_text(x, y, width - x - 1, scr_style(DK_ACCENT, DK_PANEL, VA_BOLD), how) + 1;
+        scr_text(x, y, imax(width - x - 1, 0), scr_style(DK_DIM, DK_PANEL, 0), "answers");
         return;
     }
     if (in_program) {
@@ -4507,6 +4546,7 @@ static void draw(void)
     case M_THEMES: draw_themes(); break;
     case M_SESSIONS: draw_sessions(); break;
     case M_LAYOUTS: draw_layouts(); break;
+    case M_ASKED: draw_question(); break;
     case M_SETTINGS: draw_settings(); break;
     case M_HELP: draw_help(); break;
     case M_PALETTE: draw_palette(); break;
@@ -5951,6 +5991,8 @@ static void next_borders(void)
         say("%s%s", told[borders], npanes && tab_panes(&tab_list[cur_tab], NULL) > 1 ? "" : ", when there are many on a tab");
 }
 
+static void open_question(void);
+
 static void prefix_command(const Event *ev)
 {
     bool keep = false;
@@ -5986,6 +6028,7 @@ static void prefix_command(const Event *ev)
         replaced = pane(); /* without one it is the list as usual */
         break;
     case ':': open_palette(); break;
+    case ' ': open_question(); break;
     case '$': open_shell(); break;
     case K_ENTER: one_more_shell(); break;
     case 'n': next_tab(1); break;
@@ -6363,6 +6406,25 @@ static bool load_own(void)
 
 static void edit_own(void) { open_settings_file(own_file, own_document); }
 
+static void load_timed(void)
+{
+    static bool before;
+    if (!timed_load())
+        return;
+    dirty = true;
+    if (timed_problem[0])
+        complain("%s", timed_problem);
+    else if (before)
+        say(timed_count() == 1 ? "%d module of yours is in use" : "%d modules of yours are in use", timed_count());
+    before = true;
+}
+
+static void edit_timed(void)
+{
+    load_timed(); /* which knows where the file is */
+    open_settings_file(timed_file, timed_document);
+}
+
 static void own_said(void *ctx)
 {
     int i = (int)(intptr_t)ctx;
@@ -6406,7 +6468,8 @@ static void look_after_own(void)
             stale = true;
         char *why = behind_us[i].said;
         why[strcspn(why, "\r\n")] = 0; /* the first line tells enough */
-        if (owner && (!module_owner(owner) || (WIFEXITED(status) && !WEXITSTATUS(status))))
+        timed_again(owner); /* it may have something else to tell now */
+        if (owner && ((!module_owner(owner) && !timed_is(owner)) || (WIFEXITED(status) && !WEXITSTATUS(status))))
             continue; /* its tab was closed, or what it did is seen on the panel */
         if (WIFSIGNALED(status))
             notice(true, "%s was ended by signal %d", behind_us[i].name, WTERMSIG(status));
@@ -6472,7 +6535,7 @@ static void press_module(pid_t owner, ModuleDo what, int second)
 {
     Module *m = module_of(owner);
     Pane *p = module_owner(owner);
-    if (!m || !p || !m->command[what][0])
+    if (!m || (!p && !timed_is(owner)) || !m->command[what][0])
         return;
     for (int i = 0; i < LEN(behind_us); i++)
         if (behind_us[i].pid && behind_us[i].owner == owner) {
@@ -6485,8 +6548,12 @@ static void press_module(pid_t owner, ModuleDo what, int second)
         return;
     }
     char dir[PATH_SIZE], own[40], at[16];
-    pane_dir(p, dir, sizeof dir);
-    snprintf(own, sizeof own, "DCOS_PANE=%d", (int)owner); /* so that "me" means the same in it */
+    const char *home = getenv("HOME");
+    if (p)
+        pane_dir(p, dir, sizeof dir);
+    else
+        snprintf(dir, sizeof dir, "%s", home && *home ? home : "/");
+    snprintf(own, sizeof own, "DCOS_PANE=%d", p ? (int)owner : 0); /* so that "me" means the same in it */
     snprintf(at, sizeof at, "%d", second);
     const char *argv[] = {"env", own, "sh", "-c", m->command[what], "dcos", what == DO_SEEK ? at : NULL, NULL};
     int fd = child_start(dir, argv, 2, &behind_us[i].pid);
@@ -6503,13 +6570,13 @@ static void look_after_modules(void)
 {
     for (int i = modules_count() - 1; i >= 0; i--) {
         pid_t owner = module_get(i)->owner;
-        if (module_owner(owner))
+        if (module_owner(owner) || timed_is(owner))
             continue;
         module_clear(owner);
         dirty = true;
     }
     for (int i = 0; i < LEN(behind_us); i++)
-        if (behind_us[i].pid && behind_us[i].owner && !module_owner(behind_us[i].owner))
+        if (behind_us[i].pid && behind_us[i].owner && !module_owner(behind_us[i].owner) && !timed_is(behind_us[i].owner))
             kill(behind_us[i].pid, SIGTERM);
 }
 
@@ -7397,6 +7464,7 @@ static void do_own(int what)
     case OWN_ICONS: toggle_icons(); break;
     case OWN_WINDOW: next_files_place(); break;
     case OWN_ACTIONS: edit_own(); break;
+    case OWN_MODULES: edit_timed(); break;
     case OWN_PROGRAMS: open_apps(NULL); own_apps = true; break;
     case OWN_SETTINGS: edit_settings(); break;
     case OWN_PLAY: tell_dcamp("toggle"); break;
@@ -7572,6 +7640,9 @@ static void follow_files(bool before)
 
 static void take_key(const Event *ev);
 
+static void question_key(const Event *ev);
+static void question_click(int x, int y);
+
 static void key(const Event *ev)
 {
     bool in_files = !saver && (mode == M_MAIN || mode == M_PROMPT || (mode == M_PALETTE && ev->key == K_TAB));
@@ -7603,6 +7674,7 @@ static void take_key(const Event *ev)
     case M_THEMES: themes_key(ev); return;
     case M_SESSIONS: sessions_key(ev); return;
     case M_LAYOUTS: layouts_key(ev); return;
+    case M_ASKED: question_key(ev); return;
     case M_SETTINGS: settings_key(ev); return;
     case M_PALETTE: palette_key(ev); return;
     case M_GLANCE: glance_key(ev); return;
@@ -7657,6 +7729,10 @@ static void take_key(const Event *ev)
 
 static void box_mouse(const Event *ev)
 {
+    if (mode == M_ASKED && ev->act == MA_DOWN) {
+        question_click(ev->x, ev->y);
+        return;
+    }
     if (ev->act == MA_WHEEL && mode == M_HELP) {
         help_top += ev->wheel * 3;
     } else if (ev->act == MA_WHEEL) {
@@ -7866,6 +7942,7 @@ static void panel_mouse(const Event *ev)
     case ON_MODULE:
         if (module_owner(ref))
             show_pane(index_of(module_owner(ref)));
+        timed_again(ref);
         break;
     case ON_MODULE_FOLD: /* only as long as it is there: the settings do not know its name */
         if (module_of(ref))
@@ -7876,6 +7953,9 @@ static void panel_mouse(const Event *ev)
     case ON_MODULE_PAUSE: press_module(ref, DO_PAUSE, 0); break;
     case ON_MODULE_NEXT: press_module(ref, DO_NEXT, 0); break;
     case ON_MODULE_TIME: press_module(ref, DO_SEEK, panel_second()); break;
+    case ON_MODULE_BUTTON: case ON_MODULE_BUTTON_2: case ON_MODULE_BUTTON_3:
+        press_module(ref, DO_BUTTON + (ModuleDo)(on - ON_MODULE_BUTTON), 0);
+        break;
     case ON_VOLUME: case ON_NOTHING: break;
     }
 }
@@ -7944,7 +8024,10 @@ static bool cards_mouse(const Event *ev)
         if (ev->x < c->x || ev->x >= c->x + c->w || ev->y < c->y || ev->y >= c->y + c->h)
             continue;
         int to = c->p && mode == M_MAIN && !(ev->y == c->y && ev->x >= c->x + c->w - 4) ? index_of(c->p) : -1;
+        bool question = is_question(c) && mode == M_MAIN && !(ev->y == c->y && ev->x >= c->x + c->w - 4);
         drop_card(i);
+        if (question)
+            open_question();
         if (to >= 0)
             show_pane(to);
         return pressed = true;
@@ -8149,6 +8232,10 @@ static void mouse(const Event *ev)
         }
         if (ev->act == MA_DOWN && ev->btn == 1 && ev->y == H - 1 && ev->x >= told_version.x && ev->x < told_version.x + told_version.w) {
             update_asked = true;
+            return;
+        }
+        if (ev->act == MA_DOWN && ev->btn == 1 && ev->y == H - 1 && ev->x >= told_question.x && ev->x < told_question.x + told_question.w) {
+            open_question();
             return;
         }
         if (ev->act == MA_DOWN && ev->btn == 1 && ev->y == H - 1 && ev->x >= told_zoom.x && ev->x < told_zoom.x + told_zoom.w) {
@@ -8732,43 +8819,112 @@ static bool is_over(const Pane *p, int *code)
     return true;
 }
 
-static struct { int fd; const Pane *p; } waiters[16]; /* those who wait; p NULL: not in use */
+/* Those who wait; p NULL: not in use. text: what the program has to write, or NULL for its end. */
+enum { LOOK_AGAIN = 50 }; /* milliseconds */
+static struct { int fd; const Pane *p; char *text; uint64_t end, looked; int64_t from; } waiters[16];
+
+static void forget_waiter(int i)
+{
+    term_unwatch(waiters[i].fd);
+    free(waiters[i].text);
+    waiters[i].text = NULL;
+    waiters[i].p = NULL;
+}
+
+/* Has the one who waits gone? It has nothing more to tell. */
+static bool has_gone(int fd)
+{
+    char b[16];
+    ssize_t n = recv(fd, b, sizeof b, MSG_DONTWAIT);
+    return n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR);
+}
 
 static void waiter_gone(void *ctx)
 {
     int i = (int)(intptr_t)ctx;
-    char b[16];
-    ssize_t n = recv(waiters[i].fd, b, sizeof b, MSG_DONTWAIT);
-    if (n > 0 || (n < 0 && (errno == EAGAIN || errno == EINTR)))
+    if (!has_gone(waiters[i].fd))
         return;
-    term_unwatch(waiters[i].fd);
+    forget_waiter(i);
     close(waiters[i].fd);
-    waiters[i].p = NULL;
+}
+
+static void answer_waiter(int i, char how, const char *text)
+{
+    forget_waiter(i);
+    order_answer(waiters[i].fd, &(Order){0}, how, text);
+}
+
+/* Is the text there? In a shell that tells its commands, only what the last one wrote counts, and
+ * not the command itself. Elsewhere it is what was seen when the waiting began, and after it. */
+static bool text_came(int i)
+{
+    const Pane *p = waiters[i].p;
+    const Vt *v = p->vt;
+    int64_t from = waiters[i].from, last = text_last(v);
+    if (is_shell(p) && v->prompts && !v->on_alt) {
+        const VCommand *c = vt_command(v, v->prompts);
+        int y, end;
+        bool running_now = c && c->state == VT_RUNS;
+        uint32_t id = running_now ? v->prompts : v->prompts - 1;
+        if (!id || !vt_find(v, id, true, &y))
+            return false;
+        from = from > (int64_t)v->pushed + y ? from : (int64_t)v->pushed + y;
+        if (!running_now && vt_find(v, v->prompts, false, &end))
+            last = (int64_t)v->pushed + end - 1;
+    } else if (is_shell(p) && !v->on_alt) {
+        from = from > p->entered_at ? from : p->entered_at;
+    }
+    from = from > text_first(v) ? from : text_first(v);
+    if (from > last)
+        return false;
+    size_t n;
+    int count;
+    char *s = text_copy(v, (TextSpot){from, 0}, (TextSpot){last, v->cols - 1}, TEXT_LINES, &n, &count);
+    bool there = memmem(s, n, waiters[i].text, strlen(waiters[i].text)) != NULL;
+    free(s);
+    /* What is above the screen does not change any more. A long line may go on. */
+    if (!v->on_alt && (int64_t)v->pushed - 20 > waiters[i].from)
+        waiters[i].from = (int64_t)v->pushed - 20;
+    return there;
 }
 
 /* p: only those who wait for it, or NULL for all. */
 static void tell_waiters(const Pane *p, bool closed)
 {
+    uint64_t t = now_ms();
     for (int i = 0; i < LEN(waiters); i++) {
         int code = 0;
         const Pane *q = waiters[i].p;
         if (!q || (p && q != p))
             continue;
         bool over = closed ? !q->pid : is_over(q, &code);
-        if (!over && !closed)
-            continue;
         if (closed && over)
             code = ended_code(q);
-        char t[16];
-        snprintf(t, sizeof t, "%d", code);
-        term_unwatch(waiters[i].fd);
-        order_answer(waiters[i].fd, &(Order){0}, over ? ORDER_CODE : ORDER_FAILED, over ? t : "the tab was closed");
-        waiters[i].p = NULL;
+        char s[200];
+        if (waiters[i].text && !q->later && !q->entered
+            && (over || closed || !waiters[i].looked || (q->wrote >= waiters[i].looked && t - waiters[i].looked >= LOOK_AGAIN))) {
+            waiters[i].looked = t;
+            if (text_came(i)) {
+                answer_waiter(i, ORDER_DONE, "");
+                continue;
+            }
+        }
+        if (waiters[i].text && (over || closed)) {
+            snprintf(s, sizeof s, "%s ended and did not write %.100s", called(q), waiters[i].text);
+            answer_waiter(i, ORDER_FAILED, s);
+        } else if (over) {
+            snprintf(s, sizeof s, "%d", code);
+            answer_waiter(i, ORDER_CODE, s);
+        } else if (closed) {
+            answer_waiter(i, ORDER_FAILED, "the tab was closed");
+        } else if (waiters[i].end && t >= waiters[i].end) {
+            answer_waiter(i, ORDER_CODE, "124"); /* as timeout(1) */
+        }
     }
 }
 
-/* The answer comes later. */
-static bool order_wait(int fd, const Pane *p)
+/* The answer comes later. end: when to give up, or 0. */
+static bool order_wait(int fd, const Pane *p, const char *text, uint64_t end)
 {
     for (int i = 0; i < LEN(waiters); i++)
         if (!waiters[i].p) {
@@ -8776,9 +8932,320 @@ static bool order_wait(int fd, const Pane *p)
                 return false;
             waiters[i].fd = fd;
             waiters[i].p = p;
+            waiters[i].text = text ? xstrdup(text) : NULL;
+            waiters[i].end = end;
+            waiters[i].looked = 0;
+            waiters[i].from = (int64_t)p->vt->pushed;
             return true;
         }
     return false;
+}
+
+static void pane_number(char out[24], int i);
+
+/* ---- questions of scripts ---------------------------------------------- */
+
+/* They wait in a line, and the first one is told on the last line of the window. It takes the
+ * keys only when the user goes to it, as what is being typed to a program would answer it. Only
+ * when the one who asks is the program that has the keys, it opens by itself. */
+enum { QUESTIONS = 8, CHOICES = 20 };
+typedef struct {
+    int fd;
+    char *text, *choice[CHOICES];
+    int n;          /* choices, or 0: yes or no */
+    uint64_t end;   /* when it gives up, or 0 */
+    bool told, here; /* here: it may open by itself */
+} Question;
+static Question questions[QUESTIONS];
+static int nquestions;
+static int question_top; /* the first choice that is seen */
+
+static const char *question_asked(void) { return nquestions ? questions[0].text : NULL; }
+
+static void forget_question(int i)
+{
+    Question *q = &questions[i];
+    term_unwatch(q->fd);
+    for (int k = ncards - 1; k >= 0; k--)
+        if (is_question(&cards[k]) && strncmp(cards[k].text, q->text, sizeof cards[k].text - 1) == 0)
+            drop_card(k);
+    free(q->text);
+    for (int k = 0; k < q->n; k++)
+        free(q->choice[k]);
+    memmove(q, q + 1, (size_t)(--nquestions - i) * sizeof *q);
+    if (!i && mode == M_ASKED)
+        mode = M_MAIN;
+    dirty = true;
+}
+
+static void asker_gone(void *ctx)
+{
+    int fd = (int)(intptr_t)ctx;
+    for (int i = 0; i < nquestions; i++)
+        if (questions[i].fd == fd && has_gone(fd)) {
+            forget_question(i);
+            close(fd);
+            return;
+        }
+}
+
+/* at: the choice, or below 0 for none. */
+static void answer_question(int at)
+{
+    Question *q = &questions[0];
+    int fd = q->fd, n = q->n;
+    const char *said = at >= 0 && at < n ? q->choice[at] : "";
+    char *line = xmalloc(strlen(said) + 2);
+    sprintf(line, "%s\n", said);
+    forget_question(0);
+    if (n && at >= 0)
+        order_answer(fd, &(Order){0}, ORDER_DONE, line);
+    else
+        order_answer(fd, &(Order){0}, ORDER_CODE, !n && at == 0 ? "0" : "1");
+    free(line);
+}
+
+static void open_question(void)
+{
+    if (!nquestions) {
+        say("Nobody asks anything");
+        return;
+    }
+    message[0] = 0;
+    pick = question_top = 0;
+    questions[0].here = false; /* after Esc it does not come again by itself */
+    mode = M_ASKED;
+}
+
+static int question_choices(void) { return questions[0].n ? questions[0].n : 2; }
+
+static void question_key(const Event *ev)
+{
+    int n = question_choices();
+    if (ev->key == prefix_key && ev->mods == prefix_mods) { /* later */
+        mode = M_MAIN;
+        return;
+    }
+    if (ev->mods & MOD_CTRL)
+        return;
+    if (!questions[0].n && (ev->key == 'y' || ev->key == 'Y' || ev->key == 'n' || ev->key == 'N')) {
+        answer_question((ev->key | 32) == 'n');
+        return;
+    }
+    if (ev->key >= '1' && ev->key <= '9') {
+        if (ev->key - '1' < n)
+            answer_question(ev->key - '1');
+        return;
+    }
+    switch (ev->key) {
+    case K_ENTER: answer_question(pick); break;
+    case K_ESC: answer_question(-1); break;
+    case K_UP: case 'k': pick = (pick + n - 1) % n; break;
+    case K_DOWN: case 'j': pick = (pick + 1) % n; break;
+    case K_HOME: pick = 0; break;
+    case K_END: pick = n - 1; break;
+    }
+}
+
+static int question_lines; /* of the question, above the choices */
+
+static void question_click(int x, int y)
+{
+    int row = y - box.y - 2 - question_lines;
+    if (x < box.x || x >= box.x + box.w || y < box.y || y >= box.y + box.h)
+        mode = M_MAIN; /* it goes on waiting */
+    else if (row >= 0 && row < box.n && question_top + row < question_choices())
+        answer_question(question_top + row);
+}
+
+/* A part of a text that fits on a line: cut at a space if there is one. Returns its bytes. */
+static size_t line_of(const char *s, int w)
+{
+    size_t n = strlen(s), at = 0, space = 0;
+    char t[1200];
+    while (at < n) {
+        uint32_t cp;
+        size_t k = (size_t)utf8_decode(s + at, n - at, &cp);
+        snprintf(t, sizeof t, "%.*s", (int)(at + k), s);
+        if (scr_width(t) > w)
+            return space ? space : at ? at : k;
+        at += k;
+        if (cp == ' ')
+            space = at;
+    }
+    return n;
+}
+
+static void draw_question(void)
+{
+    static const char *const yes_no[] = {"Yes", "No"};
+    const Question *q = &questions[0];
+    int n = question_choices(), w = scr_width(q->text);
+    for (int i = 0; i < n; i++)
+        w = imax(w, 4 + scr_width(q->n ? q->choice[i] : yes_no[i]));
+    w = imin(imax(w, 44), imin(W - 6, 76));
+    question_lines = 0;
+    for (const char *s = q->text; *s && question_lines < 5; s += line_of(s, w))
+        question_lines++;
+    question_lines = imin(question_lines, imax(H - 2 - 7, 1));
+    open_box(w + 4, n + question_lines + 5, titled(I_ASK, "Question"));
+    const char *s = q->text;
+    for (int i = 0; i < question_lines; i++) {
+        size_t k = line_of(s, w);
+        char t[1200];
+        snprintf(t, sizeof t, "%.*s", (int)k, s);
+        scr_text(box.x + 2, box.y + 1 + i, w, scr_style(DK_BRIGHT, DK_PANEL, VA_BOLD), t);
+        s += k;
+    }
+    box.n = imax(imin(n, box.h - question_lines - 5), 1);
+    question_top = iclamp(iclamp(question_top, pick - box.n + 1, pick), 0, imax(n - box.n, 0));
+    int from = box.y + 2 + question_lines;
+    for (int i = 0; i < box.n && question_top + i < n; i++) {
+        int k = question_top + i;
+        Style st = k == pick ? scr_selected() : scr_style(DK_TEXT, DK_PANEL, 0);
+        char number[16] = "";
+        if (k == pick)
+            scr_fill(box.x + 1, from + i, box.w - 2, 1, st);
+        if (k < 9)
+            snprintf(number, sizeof number, "%d", k + 1);
+        scr_text(box.x + 2, from + i, 2, k == pick ? st : scr_style(DK_ACCENT, DK_PANEL, 0), q->n ? number : k ? "n" : "y");
+        scr_text(box.x + 5, from + i, box.w - 7, st, q->n ? q->choice[k] : yes_no[k]);
+    }
+    box_bar(from, n, question_top, box.n);
+    draw_hints(box.x + 2, box.y + box.h - 2, box.w - 4, (Hint[]){{"Enter", "answer"}, {"Esc", q->n ? "none" : "no"}, {prefix_name, "later"}}, 3);
+}
+
+/* who: the program that asks, or 0. */
+static bool order_question(int fd, pid_t who, char **arg, int n, uint64_t end)
+{
+    if (nquestions == QUESTIONS || !term_watch(fd, asker_gone, (void *)(intptr_t)fd))
+        return false;
+    Pane *p = module_owner(who);
+    Question *q = &questions[nquestions++];
+    *q = (Question){.fd = fd, .text = xstrdup(arg[0]), .n = n - 1, .end = end, .here = p && p == pane() && in_program};
+    for (int i = 1; i < n; i++)
+        q->choice[i - 1] = xstrdup(arg[i]);
+    return true;
+}
+
+static void look_after_questions(void)
+{
+    uint64_t t = now_ms();
+    for (int i = nquestions - 1; i >= 0; i--)
+        if (questions[i].end && t >= questions[i].end) {
+            int fd = questions[i].fd;
+            forget_question(i);
+            order_answer(fd, &(Order){0}, ORDER_CODE, "124");
+        }
+    if (!nquestions || !W)
+        return;
+    Question *q = &questions[0];
+    bool free_now = term_attached() && !saver && !film && mode == M_MAIN && !prefixed && !reading.p && !carry.p;
+    if (q->here && free_now && in_program) {
+        q->told = true;
+        open_question();
+        dirty = true;
+    } else if (!q->told) {
+        q->told = true;
+        message[0] = 0; /* it would be over the question */
+        if (term_attached() && !saver) {
+            add_card(NULL, DK_WARN, "Question", I_ASK, q->text);
+            term_write("\a", 1);
+        } else {
+            tell(NULL, NOTE_NONE, "A question: %s", q->text);
+        }
+        dirty = true;
+    }
+}
+
+/* ---- events ------------------------------------------------------------- */
+
+static int listeners[8]; /* those who are told what happens */
+static int nlisteners;
+static pid_t was_chosen;  /* what the last one of them was */
+
+static void listener_gone(void *ctx)
+{
+    int fd = (int)(intptr_t)ctx;
+    for (int i = 0; i < nlisteners; i++)
+        if (listeners[i] == fd && has_gone(fd)) {
+            term_unwatch(fd);
+            close(fd);
+            listeners[i] = listeners[--nlisteners];
+            return;
+        }
+}
+
+/* WHAT, the tab, its name and the rest, with tabs between them. One that does not read is let go. */
+static void happened(const char *what, const Pane *p, const char *f, ...)
+{
+    char more[120], number[24], line[260];
+    if (!nlisteners || index_of(p) < 0 || !p->heard)
+        return;
+    va_list ap;
+    va_start(ap, f);
+    vsnprintf(more, sizeof more, f, ap);
+    va_end(ap);
+    pane_number(number, index_of(p));
+    int n = snprintf(line, sizeof line, "%s\t%s\t%s%s%s", what, number, called(p), more[0] ? "\t" : "", more);
+    n = imin(n, (int)sizeof line - 2);
+    for (int i = 0; i < n; i++)
+        if (line[i] == '\n')
+            line[i] = ' ';
+    line[n++] = '\n';
+    for (int i = nlisteners - 1; i >= 0; i--)
+        if (send(listeners[i], line, (size_t)n, MSG_NOSIGNAL | MSG_DONTWAIT) != n) {
+            term_unwatch(listeners[i]);
+            close(listeners[i]);
+            listeners[i] = listeners[--nlisteners];
+        }
+}
+
+/* What is new, and which one is used now. */
+static void tell_news_of_tabs(void)
+{
+    if (!nlisteners)
+        return;
+    for (int i = 0; i < npanes; i++)
+        if (!panes[i]->heard) {
+            panes[i]->heard = true;
+            happened("opened", panes[i], "%s", "");
+        }
+    pid_t now = in_program && pane() ? pane()->pid : 0;
+    if (now != was_chosen && now)
+        happened("chosen", pane(), "%s", "");
+    was_chosen = now;
+}
+
+static bool order_events(int fd)
+{
+    char how = ORDER_DONE;
+    if (nlisteners == LEN(listeners) || !term_watch(fd, listener_gone, (void *)(intptr_t)fd))
+        return false;
+    if (!nlisteners) {
+        for (int i = 0; i < npanes; i++)
+            panes[i]->heard = true;
+        was_chosen = in_program && pane() ? pane()->pid : 0;
+    }
+    listeners[nlisteners++] = fd;
+    send(fd, &how, 1, MSG_NOSIGNAL | MSG_DONTWAIT); /* and then it is open */
+    return true;
+}
+
+/* Milliseconds until somebody who waits has to be looked at, or -1. */
+static int orders_wait(uint64_t t)
+{
+    uint64_t at = 0;
+    for (int i = 0; i < LEN(waiters); i++) {
+        if (!waiters[i].p)
+            continue;
+        uint64_t a = waiters[i].end, b = waiters[i].text && waiters[i].p->wrote >= waiters[i].looked ? waiters[i].looked + LOOK_AGAIN : 0;
+        at = a && (!at || a < at) ? a : at;
+        at = b && (!at || b < at) ? b : at;
+    }
+    for (int i = 0; i < nquestions; i++)
+        at = questions[i].end && (!at || questions[i].end < at) ? questions[i].end : at;
+    return !at ? -1 : at <= t ? 0 : (int)(at - t);
 }
 
 static void order_show(const char *what)
@@ -8803,6 +9270,81 @@ static void pane_number(char out[24], int i)
         snprintf(out, 24, "%d", tab + 1);
 }
 
+static bool shell_waits(const Pane *p) { return strcmp(p->name, "shell") == 0 && pane_idle(p); }
+
+/* What was started, in the words of the one who started it, or "". */
+static void command_of(const Pane *p, char *out, size_t size)
+{
+    size_t n = 0;
+    char *words = NULL, path[64];
+    out[0] = 0;
+    if (p->told || shell_waits(p))
+        return;
+    if (p->home) {
+        words = pane_command(p, &n);
+        if (!words) { /* many, such as a pipe */
+            snprintf(out, size, "%s", p->job ? p->job_name : "");
+            return;
+        }
+    } else {
+        snprintf(path, sizeof path, "/proc/%d/cmdline", (int)p->pid);
+        int fd = open(path, O_RDONLY | O_CLOEXEC);
+        words = xmalloc(4096);
+        ssize_t r = fd < 0 ? 0 : read(fd, words, 4095);
+        if (fd >= 0)
+            close(fd);
+        n = r > 0 ? (size_t)r : 0;
+        words[n] = 0;
+    }
+    n = imin((int)n, (int)size - 1);
+    memcpy(out, words, n);
+    while (n && !out[n - 1])
+        n--;
+    out[n] = 0;
+    for (size_t i = 0; i < n; i++)
+        out[i] = out[i] ? out[i] : ' ';
+    free(words);
+}
+
+static void order_list_json(FILE *f)
+{
+    char number[24], dir[PATH_SIZE], command[4096];
+    fputs("[", f);
+    for (int i = 0; i < npanes; i++) {
+        const Pane *p = panes[i];
+        const Group *g = &groups[tab_list[tab_index(p)].group];
+        int code = p->told || !p->pid ? ended_code(p) : is_shell(p) && shell_waits(p) && p->vt->prompts > 1 && p->vt->prompt_told ? p->vt->prompt_status : -1;
+        pane_number(number, i);
+        pane_dir(p, dir, sizeof dir);
+        command_of(p, command, sizeof command);
+        fprintf(f, "%s\n  {\"tab\": \"%s\", \"name\": ", i ? "," : "", number);
+        json_string(f, called(p));
+        fputs(", \"program\": ", f);
+        json_string(f, p->name);
+        fputs(", \"group\": ", f);
+        if (g->name[0])
+            json_string(f, g->name);
+        else
+            fputs("null", f);
+        fprintf(f, ", \"state\": \"%s\", \"chosen\": %s, \"folder\": ", p->told ? "ended" : shell_waits(p) ? "idle" : "busy", in_program && p == pane() ? "true" : "false");
+        json_string(f, dir);
+        fputs(", \"command\": ", f);
+        if (command[0])
+            json_string(f, command);
+        else
+            fputs("null", f);
+        if (code >= 0)
+            fprintf(f, ", \"exit_code\": %d", code);
+        else
+            fputs(", \"exit_code\": null", f);
+        if (p->pid)
+            fprintf(f, ", \"pid\": %d}", (int)p->pid);
+        else
+            fputs(", \"pid\": null}", f);
+    }
+    fputs(npanes ? "\n]\n" : "]\n", f);
+}
+
 static void order_list(FILE *f)
 {
     char dir[PATH_SIZE];
@@ -8815,9 +9357,71 @@ static void order_list(FILE *f)
         char number[24];
         pane_number(number, i);
         fprintf(f, "%s\t%s\t%s\t%s\t%s\n", number, called(p),
-                p->told ? "ended" : strcmp(p->name, "shell") == 0 && pane_idle(p) ? "idle" : "busy", dir,
+                p->told ? "ended" : shell_waits(p) ? "idle" : "busy", dir,
                 in_program && p == pane() ? "*" : "");
     }
+}
+
+/* A new tab with a name, and everything else stays as it was. */
+static bool order_start(FILE *f, const char *cwd, char **arg, int n)
+{
+    Pane *old = pane(), *before = previous;
+    bool in = in_program, view = viewing, zoomed = zoom;
+    App *a = n == 2 ? app_named(arg[1]) : NULL;
+    if (a && a->path[0] && app_needs_root(a)) {
+        complain("%s needs the rights of root. run asks for them", a->name);
+        return false;
+    }
+    bool well = a && a->path[0] ? start_pane(a->name, a->command, NULL, NULL, cwd) : order_run(cwd, arg + 1, n - 1);
+    Pane *p = pane();
+    if (!well || !p)
+        return false;
+    set_label(p->label, arg[0]);
+    if (old) {
+        show_pane(index_of(old));
+        previous = before;
+        focus(in);
+        viewing = view;
+        zoom = zoomed;
+        fit_panes();
+    } else {
+        focus(windowed);
+    }
+    char number[24];
+    pane_number(number, index_of(p));
+    fprintf(f, "%s\n", number);
+    return true;
+}
+
+static void order_zoom(const char *what)
+{
+    if (what && strcmp(what, "off") == 0) {
+        if (zoom)
+            toggle_zoom();
+        return;
+    }
+    int i = what ? tab_named(what) : npanes ? cur : -1;
+    if (i < 0) {
+        complain(what ? "There is no tab %s" : "There is no program", what);
+        return;
+    }
+    show_pane(i);
+    if (!zoom)
+        toggle_zoom();
+}
+
+/* timeout=SECONDS at the end is taken away. False if it is not understood. */
+static bool take_timeout(char **arg, int *n, uint64_t *end)
+{
+    const char *s = *n > 1 && strncmp(arg[*n - 1], "timeout=", 8) == 0 ? arg[*n - 1] + 8 : NULL;
+    *end = 0;
+    if (!s)
+        return true;
+    if (!*s || s[strspn(s, "0123456789")] || strlen(s) > 7)
+        return false;
+    *end = now_ms() + (uint64_t)atoi(s) * 1000 + 1; /* 0 is not never */
+    (*n)--;
+    return true;
 }
 
 /* Does an order. What it prints goes to f, and what goes wrong to the message, as when the
@@ -8825,11 +9429,12 @@ static void order_list(FILE *f)
 /* drawn: is there something new to draw? */
 static char obey(int fd, FILE *f, const Order *o, bool *drawn)
 {
-    enum { SAY, WARN, OPEN, RUN, SPLIT, BESIDE, SHOW, ACTION, LIST, CHOSEN, UPDATE, PIDS, SESSION, PANEL, SEND, KEYS, READ, WAIT, NAME, GROUP, CLOSE };
+    enum { SAY, WARN, OPEN, RUN, SPLIT, BESIDE, SHOW, ACTION, LIST, CHOSEN, UPDATE, PIDS, SESSION, PANEL, ASK, EVENTS, START, LAYOUT, ZOOM, COPY, SEND, KEYS, READ, WAIT, NAME, GROUP, CLOSE };
     static const struct { const char *name; int least, most; } orders[] = {
         {"say", 1, 9999}, {"warn", 1, 9999}, {"open", 1, 1}, {"run", 1, 9999}, {"split", 0, 9999}, {"beside", 0, 9999},
-        {"show", 1, 1}, {"action", 1, 1}, {"list", 0, 0}, {"chosen", 0, 0}, {"update", 0, 0}, {"pids", 0, 0}, {"session", 1, 1}, {"panel", 2, 60}, {"send", 2, 9999}, {"keys", 2, 9999},
-        {"read", 1, 2}, {"wait", 1, 1}, {"name", 2, 2}, {"group", 1, 2}, {"close", 1, 1},
+        {"show", 1, 1}, {"action", 1, 1}, {"list", 0, 1}, {"chosen", 0, 0}, {"update", 0, 0}, {"pids", 0, 0}, {"session", 1, 1}, {"panel", 2, 60}, {"ask", 2, CHOICES + 3}, {"events", 0, 0},
+        {"start", 2, 9999}, {"layout", 1, 1}, {"zoom", 0, 1}, {"copy", 1, 1}, {"send", 2, 9999}, {"keys", 2, 9999},
+        {"read", 1, 2}, {"wait", 1, 3}, {"name", 2, 2}, {"group", 1, 2}, {"close", 1, 1},
     };
     const char *cwd = o->arg[0], *name = o->n > 1 ? o->arg[1] : "";
     char **arg = o->arg + 2;
@@ -8841,8 +9446,18 @@ static char obey(int fd, FILE *f, const Order *o, bool *drawn)
         fprintf(f, what == LEN(orders) ? "there is no command %s. Try dcos --do help" : "%s is not used like that. Try dcos --do help", name);
         return ORDER_WRONG;
     }
+    uint64_t end = 0;
+    if ((what == WAIT || what == ASK) && !take_timeout(arg, &n, &end)) {
+        fputs("timeout is a number of seconds", f);
+        return ORDER_WRONG;
+    }
+    if ((what == WAIT && n > 2) || (what == ASK && (n < 2 || n > CHOICES + 2)) || (what == LIST && n && strcmp(arg[0], "--json") != 0)) {
+        *drawn = false;
+        fprintf(f, "%s is not used like that. Try dcos --do help", name);
+        return ORDER_WRONG;
+    }
     if (what == LIST) {
-        order_list(f);
+        (n ? order_list_json : order_list)(f);
         return ORDER_DONE;
     }
     if (what == PIDS) { /* only for dcos --status, which reads it: see status.c */
@@ -8885,6 +9500,35 @@ static char obey(int fd, FILE *f, const Order *o, bool *drawn)
         fputs(why, f);
         return ORDER_WRONG;
     }
+    if (what == ASK) {
+        for (int i = 1; i < n; i++)
+            if (!arg[i][strspn(arg[i], " ")]) {
+                fputs("the question and the choices cannot be empty", f);
+                return ORDER_WRONG;
+            }
+        if (order_question(fd, atoi(arg[0]), arg + 1, n - 1, end))
+            return 0;
+        fputs("too many questions are waiting already", f);
+        return ORDER_FAILED;
+    }
+    if (what == EVENTS) {
+        if (order_events(fd))
+            return 0;
+        fputs("too many are listening already", f);
+        return ORDER_FAILED;
+    }
+    if (what == COPY) {
+        size_t size = strlen(arg[0]);
+        int lines = size && arg[0][size - 1] != '\n';
+        for (const char *s = arg[0]; *s; s++)
+            lines += *s == '\n';
+        if (!size) {
+            fputs("there is nothing to copy", f);
+            return ORDER_FAILED;
+        }
+        copy(xstrdup(arg[0]), size, lines);
+        return ORDER_DONE;
+    }
     if (what == SAY || what == WARN) {
         char t[sizeof message] = "";
         for (int i = 0; i < n; i++) {
@@ -8904,6 +9548,10 @@ static char obey(int fd, FILE *f, const Order *o, bool *drawn)
         return 0;
     }
     Pane *p = NULL;
+    if (what == START && !good_label(arg[0])) {
+        fprintf(f, "a tab cannot be called %s", arg[0]);
+        return ORDER_WRONG;
+    }
     if (what >= SEND) {
         int i = tab_named(arg[0]);
         if (i < 0) {
@@ -8921,7 +9569,7 @@ static char obey(int fd, FILE *f, const Order *o, bool *drawn)
     case KEYS: return order_keys(f, p, arg + 1, n - 1);
     case READ: return order_read(f, p, n > 1 ? arg[1] : NULL);
     case WAIT:
-        if (order_wait(fd, p))
+        if (order_wait(fd, p, n > 1 ? arg[1] : NULL, end))
             return 0;
         fputs("too many are waiting already", f);
         return ORDER_FAILED;
@@ -8948,6 +9596,14 @@ static char obey(int fd, FILE *f, const Order *o, bool *drawn)
     case GROUP: group_tab(tab_index(p), n > 1 ? arg[1] : ""); break;
     case OPEN: order_open(cwd, arg[0]); break;
     case RUN: order_run(cwd, arg, n); break;
+    case START: order_start(f, cwd, arg, n); break;
+    case ZOOM: order_zoom(n ? arg[0] : NULL); break;
+    case LAYOUT:
+        if (layout_exists(arg[0]))
+            open_layout(arg[0]);
+        else
+            complain("There is no layout %s", arg[0]);
+        break;
     case SPLIT: case BESIDE: order_split(cwd, arg, n, what == BESIDE); break;
     case SHOW: order_show(arg[0]); break;
     case SESSION: go_to_session(arg[0]); break;
@@ -10104,7 +10760,19 @@ static void save_session(State *s, int old)
             continue;
         state_num(s, "waiter.fd", waiters[i].fd);
         state_num(s, "waiter.pane", index_of(waiters[i].p));
+        state_str(s, "waiter.text", waiters[i].text);
+        state_num(s, "waiter.end", (int64_t)waiters[i].end);
+        state_num(s, "waiter.from", waiters[i].from);
     }
+    for (int i = 0; i < nquestions; i++) {
+        state_num(s, "question.fd", questions[i].fd);
+        state_str(s, "question.text", questions[i].text);
+        for (int k = 0; k < questions[i].n; k++)
+            state_str(s, "question.choice", questions[i].choice[k]);
+        state_num(s, "question.end", (int64_t)questions[i].end);
+    }
+    for (int i = 0; i < nlisteners; i++)
+        state_num(s, "events.fd", listeners[i]);
 }
 
 typedef struct {
@@ -10309,6 +10977,24 @@ static bool load_session(State *s, Taken *to)
                 waiters[waiter].fd = (int)f.num;
         } else if (waiter >= 0 && waiter < LEN(waiters) && !strcmp(k, "waiter.pane")) {
             waiters[waiter].p = pane_or_null(f.num);
+        } else if (waiter >= 0 && waiter < LEN(waiters) && !strcmp(k, "waiter.text")) {
+            free(waiters[waiter].text);
+            waiters[waiter].text = xstrdup(f.data);
+        } else if (waiter >= 0 && waiter < LEN(waiters) && !strcmp(k, "waiter.end")) {
+            waiters[waiter].end = (uint64_t)f.num;
+        } else if (waiter >= 0 && waiter < LEN(waiters) && !strcmp(k, "waiter.from")) {
+            waiters[waiter].from = f.num;
+        } else if (!strcmp(k, "question.fd") && nquestions < QUESTIONS) {
+            questions[nquestions++] = (Question){.fd = (int)f.num, .text = xstrdup(""), .told = true};
+        } else if (nquestions && !strcmp(k, "question.text")) {
+            free(questions[nquestions - 1].text);
+            questions[nquestions - 1].text = xstrdup(f.data);
+        } else if (nquestions && !strcmp(k, "question.choice") && questions[nquestions - 1].n < CHOICES) {
+            questions[nquestions - 1].choice[questions[nquestions - 1].n++] = xstrdup(f.data);
+        } else if (nquestions && !strcmp(k, "question.end")) {
+            questions[nquestions - 1].end = (uint64_t)f.num;
+        } else if (!strcmp(k, "events.fd") && nlisteners < LEN(listeners)) {
+            listeners[nlisteners++] = (int)f.num;
         }
     }
     for (int i = 0; i < npanes; i++)
@@ -10344,6 +11030,10 @@ static void inherit_all(bool yes)
     for (int i = 0; i < LEN(waiters); i++)
         if (waiters[i].p)
             inherit(waiters[i].fd, yes);
+    for (int i = 0; i < nquestions; i++)
+        inherit(questions[i].fd, yes);
+    for (int i = 0; i < nlisteners; i++)
+        inherit(listeners[i], yes);
 }
 
 /* Can the new version go on from here? It tries, without touching anything. */
@@ -10523,6 +11213,13 @@ static int take_over(const char *number, bool check, bool back)
     for (int i = 0; i < LEN(waiters); i++)
         if (waiters[i].p)
             term_watch(waiters[i].fd, waiter_gone, (void *)(intptr_t)i);
+    for (int i = 0; i < nquestions; i++)
+        term_watch(questions[i].fd, asker_gone, (void *)(intptr_t)questions[i].fd);
+    for (int i = 0; i < nlisteners; i++)
+        term_watch(listeners[i], listener_gone, (void *)(intptr_t)listeners[i]);
+    for (int i = 0; i < npanes; i++)
+        panes[i]->heard = true;
+    was_chosen = in_program && pane() ? pane()->pid : 0;
     tell_name();
     if (listener >= 0) {
         session_go_on();
@@ -10852,12 +11549,13 @@ int main(int argc, char **argv)
     }
     add_new_parts();
     load_own();
+    load_timed();
     if (apps_problem[0])
         complain("%s", apps_problem);
     else if (settings_problem)
         complain("~/.config/dcos/config: %s has a value that is not understood", settings_problem);
 
-    uint64_t drawn = 0, load_at = 0, turn_at = 0, levels_at = 0, theme_at = 0; /* when to read them next */
+    uint64_t drawn = 0, load_at = 0, timed_at = 0, turn_at = 0, levels_at = 0, theme_at = 0; /* when to read them next */
     uint64_t born = now_ms(), answer_at = 0; /* when a program began to answer a key, or 0 */
     uint64_t picture_at = 0;                 /* when to try again to give one to the terminal */
     bool begun = false, asked = false;      /* a key has gone, and its answer has not been drawn */
@@ -10874,6 +11572,8 @@ int main(int argc, char **argv)
         look_after_own();
         look_after_modules();
         tell_waiters(NULL, false);
+        look_after_questions();
+        tell_news_of_tabs();
         look_after_saver();
         look_after_film();
         check_mpv();
@@ -10973,6 +11673,12 @@ int main(int argc, char **argv)
             rss_ask(app_rss->path, redraw);
             rss_at = t + NEWS_EVERY;
         }
+        bool timed = term_attached() && panel_seen() && panel_has(PART_MODULES) && !saver && !film;
+        if (timed && mode == M_MAIN && t >= timed_at) {
+            load_timed();
+            timed_at = t + 1000;
+        }
+        int next_timed = timed_run(t, timed, redraw);
         /* Another dc program, such as one in a tab, may save a theme for all. */
         bool follows = theme_pick == DK_SHARED && mode != M_THEMES && term_attached();
         if (follows && t >= theme_at) {
@@ -11056,6 +11762,11 @@ int main(int argc, char **argv)
             wait = (int)(docker_at - t);
         if (levels && !song_no_levels() && (wait < 0 || t + (uint64_t)wait > levels_at))
             wait = (int)(levels_at - t);
+        if (next_timed >= 0 && (wait < 0 || wait > next_timed))
+            wait = next_timed;
+        int asked_for = orders_wait(t);
+        if (asked_for >= 0 && (wait < 0 || wait > asked_for))
+            wait = asked_for;
         if (split_save_at && t >= split_save_at)
             save_split();
         if (split_save_at && (wait < 0 || t + (uint64_t)wait > split_save_at))
