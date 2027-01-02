@@ -771,10 +771,11 @@ The Lanterns
 
 A click on a line selects that player, and one on its sign pauses it or lets it go on. The wheel
 changes the volume of the player that the mouse is on, whichever output it has. `!` and *no output*
-tell that the headphones of a player are not connected. On the low panel there is only the selected
-player, and a click on its name goes to the next one. Without a mouse, `:` and *Song: that of
-another player* does the same. The keys and the commands of dcamp without a name are for the
-selected player too.
+tell that the headphones of a player are not connected. On the low panel, and in a low window, there
+is only the selected player: `Anna +1` tells that there is one more, and a click on it goes to the
+next one. Without a mouse, `:` and *Song: that of another player* does the same. The keys and the
+commands of dcamp without a name are for the selected player too. A second dcamp that was started
+without `--name` is seen from dcamp 1.12 on, with the name of its output or a number.
 
 #### The order of the parts, and the room
 
@@ -846,7 +847,7 @@ started after coming back do.
 
 ```
 $ dcos --status
-dcos 0.66.0, detached
+dcos 0.66.1, detached
 
 TAB  PROGRAM     CPU   MEMORY
 1    shell      0.0%    5.1 M
@@ -865,7 +866,7 @@ of its numbers, and `tab` is what [`--do`](#orders-from-scripts) understands:
 
 ```json
 {
-  "version": "0.66.0",
+  "version": "0.66.1",
   "session": "default",
   "detached": true,
   "seconds": 3.0,

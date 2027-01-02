@@ -1134,8 +1134,20 @@ static int text_w; /* the columns of the text */
 
 enum { OTHERS = 4 }; /* so many other players have a line */
 
+/* When there is no room for the others, their number is after the name, before the song. */
 static int player_rows(int level) { return !song_others() || level == TIGHT ? 0 : 1 + imin(song_others(), OTHERS) + (song_others() > OTHERS); }
 static const char *player_of(const Song *s) { return s->player[0] ? s->player : "dcamp"; }
+static int player_and_others_w(const Song *s, int most) { return imin(scr_width(player_of(s)) + 2 + (song_others() > 9 ? 2 : 1), most); }
+
+static void player_and_others(int x, int y, int w, int bg, const Song *s)
+{
+    char t[16];
+    snprintf(t, sizeof t, " +%d", song_others());
+    Style st = scr_style(s->waiting ? DK_WARN : DK_ACCENT2, bg, VA_BOLD);
+    int room = imax(w - scr_width(t), 0);
+    scr_text(x, y, room, st, player_of(s));
+    scr_text(x + room, y, w - room, st, t);
+}
 
 /* The one whose song is shown: its name, where it plays and how loud. */
 static void player_line(int x, int y, int w, const Song *s)
@@ -1144,7 +1156,7 @@ static void player_line(int x, int y, int w, const Song *s)
     snprintf(v, sizeof v, s->muted ? "muted" : "%d%%", s->volume);
     int room = w - scr_width(v) - 1, n = imin(scr_width(player_of(s)), room);
     scr_text(x, y, n, scr_style(DK_ACCENT2, DK_BG, VA_BOLD), player_of(s));
-    if (s->output[0] && room - n > 4)
+    if (s->output[0] && strcmp(s->output, s->player) != 0 && room - n > 4)
         scr_text(x + n + 1, y, room - n - 1, scr_style(s->waiting ? DK_WARN : DK_DIM, DK_BG, 0), s->output);
     at_right(x + room, y, w - room, scr_style(DK_DIM, DK_BG, 0), v);
 }
@@ -1235,9 +1247,16 @@ static void side_song(int x, int y, int w, int level)
     const Song *s = song_get();
     int n, in = level != TIGHT ? 0 : scr_text(x, y, 2, scr_style(DK_ACCENT2, DK_BG, 0), plain ? "" : icon_or(I_SONG " ", "\u266a "));
     bool artist = level <= ROOMY && s->artist[0], others = player_rows(level) > 0;
+    if (others) {
+        player_line(x, y, w, s);
+    } else if (song_others()) {
+        int nw = player_and_others_w(s, w / 2);
+        spot(ON_PLAYER, -1, x, y, in + nw, 1);
+        player_and_others(x + in, y, nw, DK_BG, s);
+        in += nw + 1;
+    }
     spot(ON_SONG, 0, x, y, w, 1 + artist + others);
-    if (others)
-        player_line(x, y++, w, s);
+    y += others;
     slide(x + in, y++, w - in, scr_style(s->playing ? DK_BRIGHT : DK_TEXT, DK_BG, VA_BOLD), s->title);
     if (artist)
         slide(x, y++, w, scr_style(DK_DIM, DK_BG, 0), s->artist);
@@ -1485,7 +1504,7 @@ static void low_song(int x, int y, int w)
     const Song *s = song_get();
     int bg = title_back(), at = x + title_in(), tw = w - 2 * title_in(), used = scr_width(s->title), in = plain ? 0 : 2;
     /* Of several players the name of this one, and a click on it goes to the next. */
-    int name = song_others() ? imin(scr_width(player_of(s)), tw / 3) + 1 : 0;
+    int name = song_others() ? player_and_others_w(s, tw / 3) + 1 : 0;
     in += name;
     int artist = s->artist[0] && tw - in - used > 5 ? scr_width(s->artist) + 2 : 0;
     if (name)
@@ -1495,7 +1514,7 @@ static void low_song(int x, int y, int w)
     if (!plain)
         scr_text(at, y, 2, scr_style(DK_ACCENT2, bg, 0), icon_or(I_SONG " ", "\u266a "));
     if (name)
-        scr_text(at + in - name, y, name - 1, scr_style(s->waiting ? DK_WARN : DK_ACCENT2, bg, VA_BOLD), player_of(s));
+        player_and_others(at + in - name, y, name - 1, bg, s);
     slide(at + in, y, tw - in, scr_style(s->playing ? DK_BRIGHT : DK_TEXT, bg, VA_BOLD), s->title);
     if (artist)
         scr_text(at + in + used + 2, y, tw - in - used - 2, scr_style(DK_DIM, bg, 0), s->artist);

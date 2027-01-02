@@ -6058,14 +6058,33 @@ def test_players_on_the_panel(t):
     put_panel(t, "Down")
     t.see("The panel is below")
     t.type(" ")
-    t.see("Anna Evening Walk")
+    t.see("Anna +1 Evening Walk")
     now["selected"], now2["selected"] = "no", "yes"
     click(t, *at(t, "Anna"))
-    t.see("Ville Sandstorm")
+    t.see("Ville +1 Sandstorm")
     s.close()                            # Anna goes home
     t.wait(lambda: "Ville" not in t.screen() and "Sandstorm" in t.screen(), "one alone needs no name", 9)
     s2.close()
     t.gone("Sandstorm")
+
+
+def test_players_in_a_low_window(t):
+    """No room for a line each: a number tells that there are others. One is named by its output."""
+    on = {"repeat": "off", "muted": "no", "waiting": "no"}
+    s, now, done, asked = play(t, False, output="WH-1000XM4", selected="yes", name="", **on)
+    s2, now2, done2, asked2 = play(t, False, "JBL Tune 760NC", title="Sandstorm", artist="Darude", output="JBL Tune 760NC", volume=40, selected="no", **on)
+    t.window()
+    t.start(h=13)                        # the lowest one where a song is seen
+    t.see("dcamp +1 Evening Wa")
+    t.see("\u25c2\u25c2")
+    assert "Sandstorm" not in t.screen(), t.screen()
+    now2["selected"], now["selected"] = "yes", "no"
+    click(t, *at(t, "dcamp +1"))
+    t.wait(lambda: re.search(r"JBL Tun.* \+1 Sands", t.screen()), "the number is not after the long name")
+    assert done2 == ["select"] and not done and "Evening" not in t.screen(), t.screen()
+    s.close()
+    t.wait(lambda: "+1" not in t.screen() and "Sandstorm" in t.screen(), "one alone needs no name", 9)
+    s2.close()
 
 
 def test_song(t):
